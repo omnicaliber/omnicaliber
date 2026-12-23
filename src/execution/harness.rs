@@ -5,7 +5,7 @@
 use crate::execution::fix;
 use crate::execution::run::{
     self, FixHost, FixedFile, Network, PlanRequest, Reject, Run, RunPlan, RunServices, RunSettings,
-    read_log::ReadLog,
+    read_log::ReadLog, reference_inputs::ReferenceInputs,
 };
 use crate::execution::run_input::RunInput;
 use crate::execution::run_results::{
@@ -18,6 +18,7 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A single expected interruption. The suite still checks all surviving findings.
@@ -343,6 +344,18 @@ pub struct Case {
     pub fixed: Option<String>,
 }
 
+/// Parse the process plugin IDs shared by both suite formats.
+///
+/// # Errors
+/// Reject anything other than a list of strings.
+pub fn reuse_workers<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeSet<String>, D::Error> {
+    BTreeSet::deserialize(d).map_err(|error| {
+        serde::de::Error::custom(format!(
+            r#"{error}. Use a list of plugin IDs, for example "reuse_workers": ["phrases"]"#
+        ))
+    })
+}
+
 /// Cases that share a configuration.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -350,7 +363,7 @@ pub struct Suite {
     /// Configuration enabling the rules under test, relative to the suite file.
     pub config: PathBuf,
     /// Process plugins whose exports handle independent requests across cases.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "reuse_workers")]
     pub reuse_workers: BTreeSet<String>,
     /// Each rule needs at least one silent case.
     pub cases: Vec<Case>,
@@ -634,6 +647,7 @@ impl Suite {
         let config = self.root.join(&self.config);
         let suite = SuiteWorkers::new(Host::load(registry, &config)?, &self.reuse_workers)?;
         let root = suite.host.configuration().root();
+        let project_validation = OnceLock::new();
         let mut cases = Vec::with_capacity(self.cases.len());
         for case in &self.cases {
             let prepare = |fixtures: &[Materialized]| {
@@ -642,7 +656,14 @@ impl Suite {
                 } else {
                     suite.case_host()?
                 };
-                Self::prepare(host, case, fixtures, network.clone(), cancellation)
+                Self::prepare(
+                    host,
+                    case,
+                    fixtures,
+                    network.clone(),
+                    cancellation,
+                    &project_validation,
+                )
             };
             let mut evaluation = None;
             let failure = self
@@ -667,12 +688,12 @@ impl Suite {
         fixtures: &[Materialized],
         network: Option<Network>,
         cancel: &Cancellation,
+        project_validation: &OnceLock<Result<(), String>>,
     ) -> Result<Run, String> {
         // A host reads every file in the format that it's given.
         let named = case.path.as_ref().and(case.format.as_deref());
         let host = host.with_format(named);
         let base = host.configuration().root().to_path_buf();
-        let project_inputs = host.configuration().project_inputs();
         let inputs: Vec<_> = fixtures
             .iter()
             .map(|file| RunInput::file(&base, &file.path))
@@ -699,6 +720,29 @@ impl Suite {
         )?;
         if case.files.is_some() && plan.file_sets().rules.is_empty() {
             return Err(format!("{}: files requires a file-set rule", case.rule));
+        }
+        let config = plan.host().configuration();
+        let mut project_inputs = config.project_inputs();
+        if let Some(path) = &project_inputs
+            && case.fixed.is_none()
+            && plan.file_sets().rules.is_empty()
+            && plan.selections().all(|selection| {
+                selection.workers.is_empty()
+                    && selection
+                        .builtin
+                        .iter()
+                        .all(|rule| !rule.metadata().needs(RuleService::ProjectFiles))
+            })
+        {
+            // Invalid project inputs fail even local cases. Share only the validation
+            // result within this suite. A reference check needs its own fixture text.
+            project_validation
+                .get_or_init(|| {
+                    ReferenceInputs::read(path, config, &ReadLog::default(), &Texts::default())
+                        .map(drop)
+                })
+                .clone()?;
+            project_inputs = None;
         }
         let services = RunServices {
             network,
@@ -746,6 +790,9 @@ impl Suite {
                 case.files.is_none().then_some(fixtures[0].path.as_path()),
             ) {
                 return Err(stop.mismatch(&outcome.report));
+            }
+            if let Some(detail) = evaluation {
+                *detail = format!("expected stop: {detail}");
             }
         } else if let Some(error) = evaluation {
             return Err(error.clone());
@@ -844,7 +891,7 @@ fn require_complete(report: &RunReport) -> Result<(), String> {
     } else if failures.is_empty() {
         Err("incomplete check".into())
     } else {
-        Err(format!("fixture failed: {}", failures.join("; ")))
+        Err(failures.join("; "))
     }
 }
 
@@ -1118,4 +1165,41 @@ fn excerpt(finding: &Diagnostic) -> String {
         text.push_str(&fragment.excerpt);
     }
     text
+}
+
+#[cfg(test)]
+#[tokio::test(flavor = "current_thread")]
+async fn local_cases_read_the_inventory_once_per_suite_run() -> Result<(), String> {
+    use super::run::reference_inputs::INVENTORY_READS;
+    use serde_json::json;
+
+    let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let write = |name: &str, data: serde_json::Value| {
+        fs::write(directory.path().join(name), data.to_string()).map_err(|error| error.to_string())
+    };
+    let registry = crate::rule_definition::Registry::new(crate::rules::suite())?;
+    let rule = "omnicaliber/suppression-reason";
+    write(
+        "config.json",
+        json!({"project":"refs.json","rules":{rule:{}}}),
+    )?;
+    let cases = ["one", "two"].map(|name| {
+        json!({
+            "rule": rule, "name": name, "path": "input.md", "text": "Hello", "expect": []
+        })
+    });
+    write("suite.json", json!({"config":"config.json", "cases":cases}))?;
+    let suite = Suite::load(&directory.path().join("suite.json"))?;
+    for root in [".", "missing", "."] {
+        write(
+            "refs.json",
+            json!({"projects":[{"name":"local","root":root,"revision":"test"}]}),
+        )?;
+        let before = INVENTORY_READS.get();
+        let outcome = suite.run(&registry, None, &Cancellation::default()).await?;
+        assert_eq!(outcome.cases.len(), 2);
+        assert_eq!(outcome.passed(), root == ".", "{outcome:?}");
+        assert_eq!(INVENTORY_READS.get() - before, 1, "{root}");
+    }
+    Ok(())
 }

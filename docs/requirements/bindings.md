@@ -1144,6 +1144,26 @@ Evidence: [shared comparators](../../src/artifacts/structured/scalar.rs),
 [shared behavioral cases](../../tests/fixtures/scalar-comparisons.json), consumed
 by Rust, Python, and JavaScript tests.
 
+### Declaration trees in workers
+
+Both SDKs shall expose [declaration facts](rules.md#declaration-facts)
+through `declarations(name)` and file-set members. Read `parts` for an
+initializer and `operator` and `operand` for a possible write. The latter
+tree has its own root. An empty tree supplies no evidence of an empty
+collection. A named leaf carries `reference` even for a dotted path.
+Use `computed_key_text` and, when available, `computed_key_reference`
+on the value part. Its `evidence` still cites the value. Cite the key
+with Python's `computed_key_evidence` or TypeScript's `computedKeyEvidence`.
+
+We keep the ordered parts instead of decoding every object to a native
+dictionary. A dictionary would discard duplicate keys and a failed
+conversion could hide a known URL. A future strict decoder would need
+to return the offending part and reason for a duplicate, spread,
+computed key or unknown leaf, and preserve exact decimal strings.
+Neither SDK supplies that conversion. The [Python tests](../../python/tests/test_worker_views.py)
+and [TypeScript tests](../../javascript/tests/worker-views.test.ts) check
+the separate evidence handles.
+
 ### Code-analysis worker inputs
 
 Python and TypeScript worker SDKs shall expose `code-dependencies@1` and

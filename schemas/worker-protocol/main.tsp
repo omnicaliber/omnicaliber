@@ -927,16 +927,22 @@ model LiteralPart {
   id: string;
   parent?: string;
   key?: string;
-  kind: "array" | "object" | "leaf" | "spread";
+  computed_key_id?: string;
+  computed_key_text?: string;
+  computed_key_reference?: string;
+  kind: "array" | "object" | "set" | "leaf" | "spread";
   /** Leaves include a reason when their value is unknown. */
   value?: DeclarationValue;
-  /** A bare identifier, without name resolution. */
+  /** A bare or dotted name, without binding resolution. */
   reference?: string;
 }
 /** Host-validated declaration evidence for rules. */
 model DeclarationFact {
-  /** Preorder traversal of an array or object initializer, including its root. */
+  /** Initializer syntax in preorder, including the root. */
   parts?: LiteralPart[];
+  /** An update exposes its right operand separately from the unknown result. */
+  operator?: string;
+  operand?: LiteralPart[];
   /** Evidence for the whole declaration. */
   id: string;
   name: string;

@@ -34,6 +34,13 @@ Directives shall apply to whole physical lines, including their own line.
 `disable-next-line` shall target the line after the comment's last line, as in
 [ESLint](https://eslint.org/docs/latest/use/configure/rules#comment-descriptions). For a plain directive inside a block comment, the next line is the one after
 the directive itself.
+
+When `omnicaliber/unused-suppression` reports a next-line directive, its
+message shall name the physical target line. If a formatter inserts a blank
+line after a directive ending on line 4, the message names line 5. A finding
+on line 6 remains visible. Skipping blank lines would silently widen the
+author's exemption.
+
 Region directives on one line shall apply in source order. Line and next-line
 directives shall suppress their target regardless of region state. Examples in
 code or escaped comments shall have no effect.
@@ -826,8 +833,9 @@ and stored scope differences. After the findings, text shall group identical
 old and new evaluation sets by check and count documents once per group. A
 rename counts once. These counts are independent of `affected_files`. With
 one scope on each side, show only differing fields. With multiple scopes,
-show set differences without pairing evaluations. A one-sided record shall
-identify only which baseline contains it. Both formats shall order groups by rule
+show set differences without pairing evaluations. For one-sided records,
+group by check and side alone and count each file once, even when it has
+multiple scopes. Retain all settings per file in JSON. Both formats shall order groups by rule
 then file. The command
 shall exit 0 for a completed report, including differences and reported
 uncertainty; it is a review command, not a lint gate. Invalid input, unsupported
@@ -835,6 +843,13 @@ versions, incomplete stored acceptances, I/O errors, and matcher limits shall
 exit 2. JSON-mode read/validation/comparison errors shall produce
 `{"version":2,"error":"..."}` instead of empty counts. Argument errors shall use
 the CLI's normal stderr diagnostics and exit 2. Exit 1 is unused.
+
+One baseline comparison showed six identical old-only lines because settings that differed
+in storage never appeared in the text. We adapt [Sentry's issue grouping](https://docs.sentry.io/concepts/data-management/event-grouping/)
+by choosing a key for the review question. Sentry can use a stack trace or
+message to group events. We reject message matching here because different
+checks can share the same wording. A one-sided entry tells us where the
+record exists. It cannot explain why the other baseline lacks it.
 
 The [three-file CLI fixture](../../omnicaliber-cli/tests/baseline_diff.rs)
 changes the preferred replacement for `utilize` from `use` to `employ`.

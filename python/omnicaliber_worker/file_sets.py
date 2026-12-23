@@ -316,3 +316,68 @@ class FileSetRule:
         if sets._subject_dependencies is not None:
             result["subject_dependencies"] = sets._subject_dependencies
         return result
+
+
+def validate_replacements(records: CollectedSet) -> Iterator[SetFinding | Incomplete]:
+    """Check one fact per record, located at its replacement declaration.
+
+    Each fact holds [identifier, successor] with exact string IDs and None
+    for a terminal record. Include terminal records in the same set.
+    """
+    declarations: dict[str, CollectedFact] = {}
+    duplicates: set[str] = set()
+    complete = records.complete
+    for fact in records.facts:
+        pair = fact.value
+        if not (
+            isinstance(pair, list)
+            and len(pair) == 2
+            and isinstance(pair[0], str)
+            and pair[0].strip()
+            and (pair[1] is None or (isinstance(pair[1], str) and pair[1].strip()))
+        ):
+            complete = False
+            yield Incomplete(f"Invalid replacement record in {fact.path}")
+            continue
+        identifier, _ = pair
+        if identifier in declarations:
+            duplicates.add(identifier)
+            yield fact.finding(
+                f"Duplicate record {identifier}",
+                related=[declarations[identifier]],
+                requires_complete=[],
+            )
+        else:
+            declarations[identifier] = fact
+
+    if not complete:
+        yield Incomplete("Cannot check missing replacements with an incomplete index")
+
+    # Each record names at most one successor. A revisit on this walk
+    # closes a cycle. A revisit from an earlier walk needs no more work.
+    visited: set[str] = set()
+    for start in declarations:
+        current = start
+        positions: dict[str, int] = {}
+        path: list[str] = []
+        while current not in visited and current not in duplicates:
+            visited.add(current)
+            positions[current] = len(path)
+            path.append(current)
+            fact = declarations[current]
+            successor = fact.value[1]
+            if successor is None:
+                break
+            if successor not in declarations:
+                if complete:
+                    yield fact.finding(
+                        f"Missing replacement {successor}", requires_complete=[fact.set]
+                    )
+                break
+            if successor in positions:
+                for member in path[positions[successor] :]:
+                    yield declarations[member].finding(
+                        f"Replacement cycle at {member}", requires_complete=[]
+                    )
+                break
+            current = successor

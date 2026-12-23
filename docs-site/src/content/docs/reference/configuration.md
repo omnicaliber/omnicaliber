@@ -101,7 +101,7 @@ When the input is a directory that contains the configuration file, the CLI
 writes a warning for each item that has such a pattern:
 
 ```text
-overrides[1] applies to no checked file: "old-docs/**" matches no file
+overrides[1] applies to no eligible project path: "old-docs/**" matches no file
 ```
 
 The number is the position of the item. The first item is 0. The warning also
@@ -115,19 +115,35 @@ and for other files that the CLI skips. To prevent this, give these files by
 name together with the directory.
 
 The warning does not change the exit code. With the
-`--error-on unmatched-override` option, the exit code is 2. This option needs a
+`--error-on unmatched-override` option, the exit code is 2. Through 0.15.0, this option needs a
 directory that contains the configuration file. You cannot use it with `--watch`.
+See [discovery warnings](/reference/command-line/#fail-on-discovery-warnings) for focused checks.
 
 JSON and SARIF reports also contain each pattern and the reason. In JSON, read
 `command.notifications`. With the option, such a pattern makes the value of
 `command.outcome` `failed`. In SARIF, read `toolConfigurationNotifications` and `executionSuccessful`.
+
+## Optional file patterns
+
+<!-- TODO(release:0.16.0): Verify that focused checks shipped. -->
+
+**Unreleased.** To try this option, [build the CLI from `main`](/how-to/build-cli/).
+
+In a worker rule, use this entry to compare the main settings with local settings when present.
+
+```json
+{"sets": {"settings": {"files": ["settings.json"], "optional_files": ["settings.local.json"]}}}
+```
+
+Every pattern in `files` must match. A pattern in `optional_files` can match zero files.
+The rule must still read every matching file. Use at least one pattern across the two lists.
 
 ## Rule selection
 
 <!-- TODO(release:0.16.0): Verify that the new defaults shipped. -->
 
 **Unreleased.** To try these defaults, [build the CLI from `main`](/how-to/build-cli/).
-Earlier versions also enable `omnicaliber/no-em-dash`.
+Version 0.15.0 also enables `omnicaliber/no-em-dash` by default.
 
 These rules are on by default:
 
@@ -156,6 +172,37 @@ check these files without their text, disable the rule.
 Some rules cannot check some types of file. Use `--verbose` to see which
 rules the CLI skips and why. If `--rule` selects a rule that cannot check
 any of the files, the CLI gives an error.
+
+### Keep the em dash check
+
+<!-- TODO(release:0.16.0): Verify that the em dash check is off by default. -->
+
+**Unreleased.** To try the new defaults, [build the CLI from `main`](/how-to/build-cli/).
+With these defaults, the CLI skips `omnicaliber/no-em-dash` unless you enable it.
+
+To keep the warning from version 0.15.0, add `"omnicaliber/no-em-dash": { "enabled": true }`
+to the `rules` object in `omnicaliber.json`. Keep the other settings.
+This example keeps the check for repeated sentences.
+
+```json
+{
+  "rules": {
+    "omnicaliber/repeated-sentence": {},
+    "omnicaliber/no-em-dash": { "enabled": true }
+  }
+}
+```
+
+If the rule already has an entry, set `enabled` to `true` in that entry.
+An empty entry (`{}`) also enables the rule.
+
+For example, put `One &mdash; two.` in `note.md`.
+Run `omnicaliber check note.md`. With this configuration, the CLI gives one warning and exit code 0.
+With the new defaults alone, it gives no warning and the same exit code.
+To get exit code 1 for this finding, set `"severity": "error"` in the rule entry.
+
+`--rule` selects only rules that the configuration or the defaults enable for the file.
+If the rule is off, `omnicaliber check --rule omnicaliber/no-em-dash note.md` gives exit code 2.
 
 ## Markdown frontmatter
 
@@ -270,6 +317,7 @@ in the source repository gives the full contract.
 A suppression comment in a document hides the findings of a rule for a part of the
 file. The comment contains a directive and the rule IDs, with spaces between them.
 By default, you must give a reason after a colon when you disable a rule.
+The em dash examples assume that you [enabled the rule](#keep-the-em-dash-check).
 
 ```markdown
 <!-- omnicaliber-disable-next-line omnicaliber/no-em-dash: quoted from the style guide -->

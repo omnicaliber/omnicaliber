@@ -162,6 +162,27 @@ fn project_links_report_the_documented_findings_until_corrected() {
 }
 
 #[test]
+fn published_route_example_checks_posts_and_landing_page() {
+    let project = Project::without_packages("project-links");
+    let root = project.0.path();
+    let path = root.join("project.json");
+    let mut inputs: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    inputs["projects"][0]["site_routes"] = serde_json::json!([{"prefix":"/posts/","source":"posts","landing_page":"index.astro","extensions":["md","mdx"]}]);
+    fs::write(path, inputs.to_string()).unwrap();
+    fs::write(
+        root.join("README.md"),
+        "[Index](/posts/) [Post](/posts/first/)",
+    )
+    .unwrap();
+    fs::create_dir(root.join("posts")).unwrap();
+    fs::write(root.join("posts/first.mdx"), "# Post").unwrap();
+    assert_eq!(check(&project, "README.md").0, Some(1));
+    fs::write(root.join("index.astro"), "<main />").unwrap();
+    assert_eq!(check(&project, "README.md"), (Some(0), String::new()));
+}
+
+#[test]
 fn path_references_report_the_documented_finding_until_corrected() {
     let project = Project::without_packages("path-references");
     assert_eq!(
@@ -359,6 +380,18 @@ async fn required_sections_exempt_only_the_moved_records() {
     let mut policy: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
     let rule = "omnicaliber/required-sections";
+    policy["rules"][rule]["options"]["require_body"] = true.into();
+    fs::write(&config, policy.to_string()).unwrap();
+    let (code, findings, errors) = check_records().await;
+    assert_eq!(code, Some(1), "{errors}");
+    assert_eq!(findings.matches("Empty required").count(), 3, "{findings}");
+    fs::write(
+        &record,
+        "# Storage\n## Context\nSlow reads.\n## Decision\nCache.\n## Consequences\nMore memory.\n",
+    )
+    .unwrap();
+    let (code, findings, errors) = check_records().await;
+    assert_eq!(code, Some(0), "{findings}{errors}");
     let mut settings = policy["rules"]
         .as_object_mut()
         .unwrap()

@@ -7,7 +7,7 @@ use super::{
 use clap::Parser;
 use omnicaliber_core::{
     Severity,
-    execution::harness::{ExpectedStop, RuleScope, SuiteWorkers, rule_scope},
+    execution::harness::{ExpectedStop, RuleScope, SuiteWorkers, reuse_workers, rule_scope},
 };
 use omnicaliber_core::{execution::run_results::Completion, reporting::escape_line};
 use serde::Deserialize;
@@ -21,7 +21,7 @@ use std::{
 #[serde(deny_unknown_fields)]
 struct Suite {
     config: PathBuf,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "reuse_workers")]
     reuse_workers: BTreeSet<String>,
     cases: Vec<Case>,
 }
@@ -49,7 +49,10 @@ impl<'a> Policy<'a> {
 struct Case {
     name: String,
     path: PathBuf,
-    text: String,
+    #[serde(default, deserialize_with = "present")]
+    text: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    fixture: Option<PathBuf>,
     #[serde(default)]
     expect: Vec<Expectation>,
     #[serde(default, deserialize_with = "present")]
@@ -86,26 +89,34 @@ fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
 fn levels(items: &[Level]) -> String {
     items
         .iter()
-        .map(|f| format!("{} {}", f.line, f.severity))
+        .map(|f| format!("line {} {}", f.line, f.severity))
         .collect::<Vec<_>>()
         .join(", ")
 }
 
 type Scopes = HashMap<String, Result<RuleScope, String>>;
 
+fn validate_path(path: &Path) -> Result<(), String> {
+    if path.file_name().is_none()
+        || path.to_string_lossy().ends_with(std::path::is_separator)
+        || !path
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err("expected a project-relative file path".into());
+    }
+    Ok(())
+}
+
 impl Case {
     fn validate(&mut self) -> Result<(), String> {
-        if self.path.file_name().is_none()
-            || self
-                .path
-                .to_string_lossy()
-                .ends_with(std::path::is_separator)
-            || !self
-                .path
-                .components()
-                .all(|part| matches!(part, Component::Normal(_)))
-        {
-            return Err("expected a project-relative file path".into());
+        validate_path(&self.path)?;
+        match (&self.text, &self.fixture) {
+            (Some(_), None) => {}
+            (None, Some(path)) => {
+                validate_path(path).map_err(|_| "expected a suite-relative fixture path")?;
+            }
+            _ => return Err("expected exactly one of text or fixture".into()),
         }
         if self.expect.is_empty() && self.stop.is_none() {
             return Err("expected at least one assertion".into());
@@ -135,8 +146,13 @@ impl Case {
                     lines.sort_unstable();
                 }
                 (None, Some(items), None, None) => {
-                    if items.is_empty() || items.iter().any(|item| item.line == 0) {
-                        return Err("expected nonempty findings with positive lines".into());
+                    if items.is_empty() {
+                        return Err(
+                            r#"findings cannot be empty. For a clean case use "lines": []"#.into(),
+                        );
+                    }
+                    if items.iter().any(|item| item.line == 0) {
+                        return Err("line numbers start at 1".into());
                     }
                     items.sort_unstable();
                 }
@@ -156,8 +172,19 @@ impl Case {
         Ok(())
     }
 
+    fn source(&self, suite: &Path) -> Result<std::borrow::Cow<'_, str>, String> {
+        if let Some(text) = &self.text {
+            return Ok(text.into());
+        }
+        let path = suite.with_file_name(self.fixture.as_ref().ok_or("missing fixture")?);
+        std::fs::read_to_string(&path)
+            .map(Into::into)
+            .map_err(|error| format!("{}: {error}", path.display()))
+    }
+
     async fn check(
         &self,
+        source: &str,
         args: &Arguments,
         policy: &Policy<'_>,
         cancel: Cancellation,
@@ -169,7 +196,7 @@ impl Case {
         if !inputs::is_text(None, &input) {
             return Err("expected a text fixture".into());
         }
-        let texts = Texts::new([(root.join(&self.path), self.text.as_bytes())]);
+        let texts = Texts::new([(root.join(&self.path), source.as_bytes())]);
         let PreparedRun { plan, models } =
             prepare_run(args, &[input], None, account, cache, Some((&texts, policy))).await?;
         let mut scopes = Scopes::new();
@@ -199,7 +226,7 @@ impl Case {
         Ok((outcome.report, scopes))
     }
 
-    fn compare(&self, report: &RunReport, scopes: &Scopes) -> Vec<String> {
+    fn compare(&self, source: &str, report: &RunReport, scopes: &Scopes) -> Vec<String> {
         let mut errors = Vec::new();
         let path = self.path.to_string_lossy();
         for assertion in &self.expect {
@@ -270,7 +297,7 @@ impl Case {
                 errors.push(format!(
                     "{rule}: expected lines {lines:?}, actual {actual:?}"
                 ));
-            } else if actual.is_empty() && self.text.trim().is_empty() {
+            } else if actual.is_empty() && source.trim().is_empty() {
                 errors.push(format!("{rule}: expected clean, empty fixture"));
             } else if actual.is_empty() && !checked {
                 errors.push(format!(
@@ -282,7 +309,7 @@ impl Case {
     }
 }
 
-pub(super) async fn run(path: &Path, budget: Option<PathBuf>) -> Result<u8, String> {
+fn load_suite(path: &Path, selected: Option<&str>) -> Result<Suite, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let mut suite: Suite =
         serde_json::from_slice(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -301,6 +328,21 @@ pub(super) async fn run(path: &Path, budget: Option<PathBuf>) -> Result<u8, Stri
             .map_err(|error| format!("{} ({}): {error}", case.name, case.path.display()))?;
     }
 
+    if let Some(name) = selected {
+        suite.cases.retain(|case| case.name == name);
+        if suite.cases.is_empty() {
+            return Err(format!("no case named {name:?} in {}", path.display()));
+        }
+    }
+    Ok(suite)
+}
+
+pub(super) async fn run(
+    path: &Path,
+    budget: Option<PathBuf>,
+    selected: Option<&str>,
+) -> Result<u8, String> {
+    let suite = load_suite(path, selected)?;
     let mut args = Arguments::try_parse_from(["check", "--no-env-file", "--", "-"])
         .map_err(|error| error.to_string())?;
     args.config = Some(path.with_file_name(suite.config));
@@ -312,9 +354,25 @@ pub(super) async fn run(path: &Path, budget: Option<PathBuf>) -> Result<u8, Stri
     let mut status = 0;
     for case in suite.cases {
         let label = escape_line(&format!("{} ({})", case.name, case.path.display()));
+        let source = match case.source(path) {
+            Ok(source) => source,
+            Err(error) => {
+                status = 2;
+                eprintln!("FAIL {label}: {}", escape_line(&error));
+                policy.workers.finish_case(false, &Cancellation::default());
+                continue;
+            }
+        };
         let cancel = Cancellation::default();
         let result = case
-            .check(&args, &policy, cancel.clone(), account.as_ref(), &cache)
+            .check(
+                &source,
+                &args,
+                &policy,
+                cancel.clone(),
+                account.as_ref(),
+                &cache,
+            )
             .await;
         let complete = result
             .as_ref()
@@ -324,14 +382,19 @@ pub(super) async fn run(path: &Path, budget: Option<PathBuf>) -> Result<u8, Stri
                 if scopes.values().any(Result::is_err) {
                     status = 2;
                 }
-                let mut errors = case.compare(&report, &scopes);
+                let mut errors = case.compare(&source, &report, &scopes);
                 let matched = case
                     .stop
                     .as_ref()
                     .is_some_and(|s| s.matches(&report, Some(&case.path)));
                 if report.completion() != Completion::Complete {
                     let details = errors_with_worker_hint(&report).join("; ");
-                    eprintln!("INCOMPLETE {label}: {}", escape_line(&details));
+                    let outcome = if matched {
+                        "EXPECTED STOP"
+                    } else {
+                        "INCOMPLETE"
+                    };
+                    eprintln!("{outcome} {label}: {}", escape_line(&details));
                     if !matched {
                         status = 2;
                         errors.push("unexpected incomplete check".into());
@@ -415,12 +478,12 @@ async fn cancellation_retires_idle_workers_before_the_next_policy_case() -> Resu
             let cancel = Cancellation::default();
             let (report, scopes) = tokio::time::timeout(
                 Duration::from_secs(15),
-                Box::pin(case.check(&args, &policy, cancel.clone(), None, &cache)),
+                Box::pin(case.check("good", &args, &policy, cancel.clone(), None, &cache)),
             )
             .await
             .map_err(|_| "policy case timed out")??;
             assert_eq!(report.completion(), Completion::Complete);
-            assert_eq!(case.compare(&report, &scopes), Vec::<String>::new());
+            assert_eq!(case.compare("good", &report, &scopes), Vec::<String>::new());
             // Cancellation can arrive after the last reply but before the case ends.
             if interrupted {
                 cancel.cancel();

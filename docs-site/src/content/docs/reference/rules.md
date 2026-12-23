@@ -627,7 +627,7 @@ Limitations:
 - The rule needs project inputs that contain the checked document: the configuration's project key or --project. Without them it reports an execution failure rather than passing. Editor (LSP) diagnostics skip it, like other rules that need an asynchronous host service.
 - References are what the Markdown parser and configured reference types find in Markdown documents and in code comment bodies: inline, reference-style, and image links, and text or inline code that a reference type matches. A reference type that sets code_blocks also matches each line of a code block. In MDX, JavaScript comments in expressions and in import and export blocks are read too, but comments in component props are not. Links written as raw HTML, and references in other formats, are not extracted.
 - Remote URLs are outside the check; omnicaliber/url-reachability covers them.
-- With site_routes, an extensionless link under a configured URL prefix needs a unique Markdown page or directory index. Otherwise a link to a directory passes when the inventory has a file or symlink in it. A directory that is empty is missing, and so is one that holds only ignored files when the project sets gitignore to true. An image that names a directory is a finding. GitHub shows a page for a directory, but a published site might not serve that URL.
+- With site_routes, an extensionless link under a configured URL prefix needs a unique source file among the configured pages and directory indexes. Otherwise a link to a directory passes when the inventory has a file or symlink in it. A directory that is empty is missing, and so is one that holds only ignored files when the project sets gitignore to true. An image that names a directory is a finding. GitHub shows a page for a directory, but a published site might not serve that URL.
 - Link fragments are checked only where the project inputs enable them. heading_anchors checks headings and explicit anchors in .md and .markdown files, in GitHub's style. line_links checks line fragments such as #L10 in files that GitHub shows as source. Other fragments are execution failures.
 - Links follow symlinks to files and directories inside the project root. A link through a symlink that is broken or leaves the root is an execution failure. GitHub doesn't follow directory symlinks, so a link through one passes here and returns 404 there.
 - File paths in inline code and code blocks are checked only with a reference type that sets paths_from. Its pattern decides which code is a path, and whether to leave out a suffix such as :42. For these paths, the rule never checks that a line or an anchor in the file exists. A path in a link label is not checked, because the link destination names the file.
@@ -655,15 +655,15 @@ Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
 
 ## `omnicaliber/required-sections`
 
-A required section heading is missing at the configured level.
+A required section is missing or lacks required content.
 
 A title and valid metadata can hide missing sections in a specification.
 
-Add the named heading or correct its spelling, case or level.
+Check the heading spelling, case and level. Add content when require_body is enabled.
 
 Limitations:
 
-- Allows extra, repeated and empty sections in any order. Markdown headings inside containers do not count.
+- Allows extra and repeated sections in any order. Heading checks ignore Markdown containers. Only Markdown and MDX support require_body. Subsection content counts.
 
 Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
@@ -768,8 +768,8 @@ Change one side so both values match, update the block's target alongside the bl
 Limitations:
 
 - The directive must be a comment directly above a declaration, with no blank line between. A target starting with \`/\` is relative to the checkout root; any other path is relative to the file. Without \`#name\`, the target name is the declaration's own name.
-- Values compare by type and meaning: \`10_000_000\`, \`1e7\`, and \`10000000.0\` are equal, \`'a'\` equals \`"a"\`, and \`1000\` differs from \`"1000"\`. A declaration whose value is an expression or a reference is reported, because the directive can never compare it.
-- Compare TypeScript arrays with Python lists or tuples of scalar literals in order. Write \`omnicaliber-sync: unordered settings.py#CHANNELS\` to ignore order and keep duplicate counts. Select static entries with \`.url -> settings.py#SERVER.url\`. A spread or dynamic key can prevent comparison.
+- Values compare by type and meaning: \`10_000_000\`, \`1e7\`, and \`10000000.0\` are equal, \`'a'\` equals \`"a"\`, and \`1000\` differs from \`"1000"\`. TypeScript can refer to an earlier, unique scalar \`const\` in the same file. Unsupported expressions give \`not-literal\`.
+- Compare TypeScript arrays with Python lists or tuples of scalar literals in order. Write \`omnicaliber-sync: unordered settings.py#CHANNELS\` to ignore order and keep duplicate counts. For TypeScript \`new Set\` with an array literal or a Python set literal, ignore order and count each distinct set member once. Select static entries with \`.url -> settings.py#SERVER.url\`. A spread or dynamic key can prevent comparison.
 - A block is the lines between \`omnicaliber-sync-begin: path#label\` and \`omnicaliber-sync-end\`. Its target is the whole file, or the lines between \`omnicaliber-label: label\` and \`omnicaliber-label-end\` in that file. Without a base revision, only the target's existence is checked.
 - With \`omnicaliber check --base \<ref>\`, a block whose lines changed since the merge-base of HEAD and \`\<ref>\` is reported when its target region didn't change. Directive-only edits and blocks or labels added since the base don't fire. A block that can't be paired with the base, such as one in a file that may have moved from a deleted file, leaves co-change incomplete. Without \`--base\`, co-change is recorded as not run.
 - Only files with a first-party provider are read: Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML, TOML, Markdown, and MDX. Markdown holds blocks and labels in HTML comments but no declarations. MDX holds directives in \`{/\* \*/}\` comments and in import and export blocks, and its exported constants are declarations. Comments in component props are not read. Directives in other files are not read. A target with another extension is an execution failure, even when a worker adapter supports it.

@@ -1303,6 +1303,11 @@
           },
           "minItems": 1,
           "type": "array"
+        },
+        "require_body": {
+          "default": false,
+          "description": "Require content under each matching Markdown or MDX heading.",
+          "type": "boolean"
         }
       },
       "required": [

@@ -5,7 +5,9 @@ use std::ops::Range;
 
 use omnicaliber_core::{
     artifacts::markdown::Document,
-    execution::{Finding, FindingOrder as _, ProjectRelationships, RelatedLocation},
+    execution::{
+        ExecutionError, Finding, FindingOrder as _, ProjectRelationships, RelatedLocation,
+    },
     finding_management::suppressions::Suppressions,
     references::{ReferenceKind, Resolution},
     relationships::{
@@ -65,7 +67,7 @@ pub fn check(
                     EdgeKind::REFERENCES,
                     Some(reference.span.clone()),
                 );
-                record_links.push((at, target));
+                record_links.push((reference.span.clone(), target));
             }
             Resolution::Ambiguous(targets) if targets.iter().any(|t| overlay.contains(t)) => {
                 report.errors.push(
@@ -85,7 +87,7 @@ pub fn check(
     }
     let graph = builder.build();
     let mut unresolved = BTreeSet::new();
-    for (at, target) in &record_links {
+    for (span, target) in &record_links {
         let referenced = NodeRef::artifact(target.clone());
         // A record with an error has no successor, so it can only be a chain's
         // head and never sits inside a cycle. `stale_references` reports
@@ -96,13 +98,13 @@ pub fn check(
         };
         if let Some(error) = overlay.error(&head.artifact) {
             report.errors.push(
-                format!(
-                    "reference at byte {at} reaches {}: {error}",
-                    head.artifact.path
-                )
-                .into(),
+                ExecutionError::from(format!(
+                    "{:?}/{:?} field {:?}: {error}",
+                    head.artifact.project, head.artifact.path, overlay.field
+                ))
+                .at(span.clone()),
             );
-            unresolved.insert(*at);
+            unresolved.insert(span.start);
         }
     }
     report.findings = stale_references(&graph)

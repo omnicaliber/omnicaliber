@@ -1955,6 +1955,8 @@ fn published_routes_use_the_longest_mount_and_require_unique_pages() {
     let route = |prefix: &str, source: &str| SiteRoute {
         prefix: prefix.into(),
         source: source.into(),
+        extensions: vec!["md".into()],
+        landing_page: None,
     };
     data.projects[0].site_routes = vec![route("/site/", "pages"), route("/site/api/", "api")];
     for path in [
@@ -2055,7 +2057,7 @@ fn published_links_report_missing_pages_and_headings_at_the_link() {
 }
 
 #[test]
-fn unavailable_page_still_records_both_route_dependencies() {
+fn published_unavailable_page_still_records_every_route_dependency() {
     use omnicaliber_core::references::{SiteRoute, TargetSource};
     use std::sync::{Arc, Mutex};
 
@@ -2075,6 +2077,8 @@ fn unavailable_page_still_records_both_route_dependencies() {
     data.projects[0].site_routes.push(SiteRoute {
         prefix: "/".into(),
         source: "pages".into(),
+        extensions: vec!["md".into(), "mdx".into()],
+        landing_page: None,
     });
     data.symlinks.push(unfollowed("pages/guide.md", false));
     data.targets.push(target("local", "pages/guide/index.md"));
@@ -2088,7 +2092,12 @@ fn unavailable_page_still_records_both_route_dependencies() {
     );
     assert!(matches!(result, Resolution::Unavailable(_)));
     let paths = reads.0.lock().unwrap();
-    for path in ["pages/guide.md", "pages/guide/index.md"] {
+    for path in [
+        "pages/guide.md",
+        "pages/guide/index.md",
+        "pages/guide.mdx",
+        "pages/guide/index.mdx",
+    ] {
         assert!(paths.iter().any(|seen| seen == path), "{paths:?}");
     }
 }
@@ -2208,4 +2217,41 @@ async fn link_identity_checks_each_local_caption_against_its_own_target() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert_eq!(text.matches(rule).count(), 1, "{text}");
     assert!(text.contains("local:adr:9998"), "{text}");
+}
+
+#[test]
+fn published_posts_use_the_declared_landing_page_and_all_extensions() {
+    let mut data = inventory();
+    data.projects[0].site_routes = serde_json::from_str(r#"[{"prefix":"/posts/","source":"blog","extensions":["md","mdx"],"landing_page":"pages/posts.astro"}]"#).unwrap();
+    for path in [
+        "pages/posts.astro",
+        "blog/index.md",
+        "blog/post.mdx",
+        "blog/other.md",
+        "blog/other/index.mdx",
+    ] {
+        data.targets.push(target("local", path));
+    }
+    let index = ReferenceIndex::new(data.clone()).unwrap();
+    let resolve = |path: &str| {
+        index.resolve(
+            &ReferenceKind::File(path.into()),
+            &target("local", "README.md"),
+        )
+    };
+    assert_eq!(
+        resolve("/posts"),
+        Resolution::Resolved(target("local", "pages/posts.astro"))
+    );
+    assert_eq!(
+        resolve("/posts/post/"),
+        Resolution::Resolved(target("local", "blog/post.mdx"))
+    );
+    assert!(matches!(resolve("/posts/other"), Resolution::Ambiguous(_)));
+    assert!(matches!(resolve("/posts/missing"), Resolution::Missing(_)));
+    data.projects[0].site_routes[0].landing_page = Some("../escape".into());
+    assert!(ReferenceIndex::new(data.clone()).is_err());
+    data.projects[0].site_routes[0].landing_page = None;
+    data.projects[0].site_routes[0].extensions.clear();
+    assert!(ReferenceIndex::new(data).is_err());
 }

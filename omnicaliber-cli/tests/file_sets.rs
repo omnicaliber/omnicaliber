@@ -369,8 +369,7 @@ fn a_set_without_facts_is_still_compared() {
     );
 }
 
-#[test]
-fn missing_python_file_set_apis_get_one_hint() {
+fn python_file_set_project() -> Project {
     let project = Project(tempfile::tempdir().unwrap());
     let definition = json!({
         "sets": {"all": {"requires": ["source"]}},
@@ -391,6 +390,12 @@ fn missing_python_file_set_apis_get_one_hint() {
         "omnicaliber/no-em-dash": {"severity": "error"}
     }));
     project.write("a.md", "text");
+    project
+}
+
+#[test]
+fn missing_python_file_set_apis_get_one_hint() {
+    let project = python_file_set_project();
     let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../python");
     let run = |setup: &str, collect: &str, check: &str| {
         project.write("worker.py", format!(r#"
@@ -427,6 +432,15 @@ Worker("project", "1.0.0", {{name: FileSetRule(collect, compare) for name in ["c
         "{}",
         member.stderr
     );
+
+    let declaration = run(
+        "from omnicaliber_worker import Member\ndel Member.declaration_fact",
+        "member.declaration_fact(None, None)",
+        "return []",
+    );
+    assert_eq!(declaration.code, Some(2), "{}", declaration.stderr);
+    assert!(declaration.stderr.contains("Member.declaration_fact"));
+    assert!(declaration.stderr.contains("Worker version unknown"));
 
     let subjects = run(
         "from omnicaliber_worker import CollectedSets\ndel CollectedSets.report_subjects",
@@ -693,6 +707,86 @@ fn a_baseline_needs_every_member_below_the_current_directory() {
 }
 
 #[test]
+fn an_optional_set_can_be_empty_when_another_set_triggers_the_rule() {
+    let project = Project::example();
+    project.flags();
+    project.configure(&json!({"project/flag-has-entry": {"sets": {
+        "usages": {"optional_files": ["other/*.ts"]},
+        "registry": {"files": ["flags.json"]}
+    }}}));
+    let run = project.json(&["flags.json"]);
+    assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
+    let set = &run.report()["file_sets"][0]["sets"]["usages"];
+    assert_eq!(set["complete"], true);
+    assert_eq!(set["members"], json!([]));
+}
+
+#[test]
+fn optional_patterns_allow_absence_but_check_new_members() {
+    let project = Project::example();
+    project.configure(&json!({ACTIONS: {
+        "sets": {"workflows": {"files": ["ci/*.yml"], "optional_files": ["deploy/*.yml"]}}
+    }}));
+    project.write("ci/c.yml", workflow("actions/checkout@v5"));
+    let check = || project.json(&["ci/a.yml"]);
+    assert_eq!(check().code, Some(0));
+    project.write("deploy/new.yml", workflow("actions/checkout@v4"));
+    let added = project.json(&["--pre-commit", "--force-exclude", "--", "deploy/new.yml"]);
+    assert_eq!(added.code, Some(1), "{}", added.stdout);
+    assert!(
+        added
+            .findings()
+            .iter()
+            .any(|line| line.starts_with("deploy/new.yml:"))
+    );
+    project.write("deploy/new.yml", b"\xff");
+    let broken = check();
+    assert_eq!(broken.code, Some(2));
+    assert_eq!(
+        broken.report()["file_sets"][0]["sets"]["workflows"]["complete"],
+        false
+    );
+}
+
+#[test]
+fn selection_requires_each_rule_even_for_member_only_inputs() {
+    let project = Project::example();
+    project.write("project.json", hosts::source_actions().to_string());
+    project.configure(&json!({
+        ACTIONS: {"sets": {"workflows": {"files": ["ci/*"]}}},
+        "omnicaliber/no-em-dash": {},
+    }));
+    project.write("ci/d.unknown", workflow("actions/checkout@v5"));
+    for mode in [
+        &[][..],
+        &["--selection", "strict"],
+        &["--selection", "configured"],
+    ] {
+        for id in ["omnicaliber/no-em-dash", "omnicaliber/missing"] {
+            let args = [mode, &["--rule", ACTIONS, "--rule", id, "ci/d.unknown"]].concat();
+            let run = project.run(&args);
+            assert_eq!(run.code, Some(2), "{args:?}: {}", run.stdout);
+            assert!(run.stderr.contains(id), "{}", run.stderr);
+        }
+    }
+}
+
+#[test]
+fn an_empty_required_pattern_preserves_independent_override_errors() {
+    let project = Project::example();
+    project.configure_all(&json!({
+        "rules": {ACTIONS: {"sets": {"workflows": {"files": ["ci/*.yml", "missing/*.yml"]}}}},
+        "overrides": [{"files": ["old/*.md"], "rules": {}}]
+    }));
+    let run = project.json(&["--error-on", "unmatched-override", "ci/a.yml"]);
+    assert_eq!(run.code, Some(2));
+    assert!(run.stderr.contains("missing/*.yml"));
+    let notes = &run.report()["command"]["notifications"];
+    assert_eq!(notes.as_array().unwrap().len(), 1, "{notes}");
+    assert_eq!(notes[0]["kind"], "unmatched_override");
+}
+
+#[test]
 fn a_pattern_without_a_file_fails_every_run() {
     let project = Project::example();
     project.configure(&json!({ACTIONS: {
@@ -751,6 +845,9 @@ fn a_run_without_a_member_skips_the_rule() {
     let expected = format!("skipped {ACTIONS}: checks sets of files");
     assert!(unchecked.stderr.contains(&expected), "{}", unchecked.stderr);
 
+    let configured = project.run(&["--selection", "configured", "--rule", ACTIONS, "readme.md"]);
+    assert_eq!(configured.code, Some(2), "{}", configured.stdout);
+    assert!(configured.stderr.contains(ACTIONS), "{}", configured.stderr);
     let named = project.run(&["--rule", ACTIONS, "readme.md"]);
     assert_eq!(named.code, Some(2), "{}", named.stdout);
     assert!(named.stderr.contains(ACTIONS), "{}", named.stderr);
@@ -877,6 +974,10 @@ fn overrides_apply_to_the_files_that_own_findings() {
         }));
     };
     configure(&json!({"severity": "warning"}));
+    project.write("readme.md", "Clean.");
+    let focused = project.json(&["--error-on", "unmatched-override", "readme.md"]);
+    assert_eq!(focused.code, Some(0), "{}", focused.stderr);
+    assert!(focused.report().get("file_sets").is_none());
     // The top-level `exclude` keeps the file out of the run, but not out of the set.
     let run = project.json(&["."]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
@@ -900,9 +1001,11 @@ fn filters_on_the_inputs_do_not_filter_the_sets() {
     project.configure_all(&json!({"exclude": ["ci/a.yml"], "rules": {ACTIONS: rule}}));
     let expected = [format!("ci/c.yml: {MISMATCH}")];
     // No file is left to check on its own.
-    let forced = project.json(&["--force-exclude", "ci/a.yml"]);
-    assert_eq!(forced.code, Some(1), "{}", forced.stderr);
-    assert_eq!(forced.findings(), expected);
+    for selection in [&[][..], &["--rule", ACTIONS]] {
+        let forced = project.json(&[selection, &["--force-exclude", "ci/a.yml"]].concat());
+        assert_eq!(forced.code, Some(1), "{}", forced.stderr);
+        assert_eq!(forced.findings(), expected);
+    }
 
     let unknown = project.json(&["ci/a.unknown"]);
     assert_eq!(unknown.code, Some(1), "{}", unknown.stderr);
@@ -1196,7 +1299,7 @@ fn mistakes_in_a_declaration_fail_loading() {
         (
             &declared,
             json!({"sets": {"all": {"files": []}}}),
-            "files must not be empty",
+            "files and optional_files must not both be empty",
         ),
         (
             &declared,
@@ -2511,6 +2614,39 @@ fn commit_fixture(dir: &Path, run: &impl Fn(&Path, &str, &[&str], i32) -> String
 #[cfg(unix)]
 #[test]
 #[ignore = "requires git and pre-commit on PATH"]
+fn staged_override_inventory_through_pre_commit() {
+    let project = Project(tempfile::tempdir().unwrap());
+    let root = project.0.path();
+    let scratch = tempfile::tempdir().unwrap();
+    let run = hook_commands(scratch.path());
+    configure_hook(&project, scratch.path(), &run);
+    let path = root.join(".pre-commit-config.yaml");
+    let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["repos"][0]["hooks"][0]["args"] = json!(["--error-on", "unmatched-override", "--"]);
+    fs::write(path, config.to_string()).unwrap();
+    project.write("omnicaliber.json5", "{rules: {}, overrides: [{files: ['docs/*.md'], rules: {'omnicaliber/no-em-dash': {severity: 'error'}}}]}");
+    project.write("docs/old.md", "a—b");
+    project.write("readme.md", "old");
+    commit_fixture(root, &run);
+    project.write("readme.md", "new");
+    run(root, "git", &["add", "readme.md"], 0);
+    let hook = |code| {
+        run(
+            root,
+            "pre-commit",
+            &["run", "omnicaliber", "--color=never"],
+            code,
+        )
+    };
+    assert!(hook(0).contains("Passed"));
+    run(root, "git", &["rm", "docs/old.md"], 0);
+    let output = hook(1);
+    assert!(output.contains("docs/*.md"), "{output}");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires git and pre-commit on PATH"]
 fn staged_pins_through_pre_commit() {
     use std::os::unix::fs::symlink;
     let project = overlapping_pins();
@@ -2831,12 +2967,12 @@ if r['operation'] == 'collect':
     projection = r['declarations']
     result = {'facts': [], 'errors': []}
     for menu in projection['declarations']:
-        if menu['name'] != 'MENUITEMS':
+        if menu['name'] not in ('MENUITEMS', 'FEATURED_ARTIFACT'):
             continue
         if not menu.get('parts'):
-            result['errors'].append('unreadable MENUITEMS')
-            continue
-        for part in menu['parts']:
+            result['errors'].append('unreadable ' + menu['name'])
+            assert menu['operator'] == '+=' and menu['value']['kind'] == 'not-evaluable'
+        for part in menu.get('parts') or menu['operand']:
             if part.get('value', {}).get('value') == '/pages/gone.html':
                 location = {'kind': 'declaration', 'identity': projection['identity'], 'fact': part['id']}
                 result['facts'].append({'value': 'missing-page', 'location': location})
@@ -2870,7 +3006,20 @@ else:
         "{valid}\n((MENUITEMS)) += (('Gone', '/pages/gone.html'),)"
     ));
     let unknown = check(&format!("{broken}\nMENUITEMS += load_menu()"));
-    for run in [&appended, &grouped, &unknown] {
+    let conditional = check(&format!(
+        "{valid}\nif True:\n    MENUITEMS += (('Gone', '/pages/gone.html'),)"
+    ));
+    let featured = format!("{valid}\nFEATURED_ARTIFACT = {{'url': '/pages/p.html'}}");
+    assert_eq!(check(&featured).code, Some(0));
+    let changed = check(&format!("{featured}\nFEATURED_ARTIFACT['url'] += '.bad'"));
+    assert_eq!(changed.code, Some(2), "{}", changed.stdout);
+    assert!(
+        changed
+            .failures()
+            .join(" ")
+            .contains("unreadable FEATURED_ARTIFACT")
+    );
+    for run in [&appended, &grouped, &unknown, &conditional] {
         assert_eq!(run.code, Some(2), "{}", run.stdout);
         assert!(
             run.failures().join(" ").contains("unreadable MENUITEMS"),
@@ -2879,6 +3028,9 @@ else:
         );
     }
     assert_eq!(unknown.findings(), original.findings());
+    for run in [&appended, &grouped, &conditional] {
+        assert_eq!(run.findings(), original.findings());
+    }
 }
 
 fn parity_project(path: &str) -> Project {

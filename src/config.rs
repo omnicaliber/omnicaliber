@@ -399,7 +399,7 @@ impl Config {
     /// Rejects invalid options, unavailable execution, unknown or disabled
     /// selections, and enabled worker rules.
     pub fn select(&self, registry: &Registry, selected: &[String]) -> Result<Vec<Rule>, String> {
-        let selected = self.prepare(registry, None, selected)?;
+        let selected = self.prepare(registry, None, selected, None)?;
         match selected.workers.first() {
             Some(rule) => Err(format!(
                 "{}: not a built-in rule, and this host doesn't run worker plugins",
@@ -414,15 +414,20 @@ impl Config {
         registry: &Registry,
         plugins: Option<&Plugins>,
         selected: &[String],
+        mut disabled: Option<&mut Vec<RuleId>>,
     ) -> Result<Selected, String> {
         self.validate(registry, plugins, None)?;
         let compares_files = |id: &str| plugins.is_some_and(|plugins| plugins.compares_files(id));
         for id in selected {
             // An override turns off a file-set rule only for findings in this file, so
             // the run can still name the rule. `ScopedConfig::select` checks the base.
-            if !compares_files(id) && !self.enables(id) {
-                return Err(unselectable(id));
+            if compares_files(id) || self.enables(id) {
+                continue;
             }
+            let Some(skipped) = &mut disabled else {
+                return Err(unselectable(id));
+            };
+            skipped.push(RuleId::new(id)?);
         }
         let mut rules = Selected::default();
         let known = Arc::new(registry.known_rules(plugins));
@@ -473,6 +478,15 @@ impl Config {
 
 fn unselectable(id: &str) -> String {
     format!("selected rule is unknown, disabled, or unconfigured: {id}")
+}
+
+/// Effective selection shared by paths that match the same overrides.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+pub(crate) struct PathSelection {
+    pub rules: Selected,
+    pub fields: bool,
+    pub disabled: Vec<RuleId>,
 }
 
 /// The enabled rules for one input. Each kind of rule has its own list, so a host
@@ -598,6 +612,26 @@ struct CompiledOverride {
     include: GlobSet,
     exclude: Exclusions,
     rules: BTreeMap<String, RuleOverride>,
+}
+
+#[derive(PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum OverrideMatch {
+    Unmatched,
+    Excluded,
+    Applied,
+}
+
+impl CompiledOverride {
+    fn status(&self, path: &Path, relative: &Path) -> OverrideMatch {
+        if !self.include.is_match(relative) {
+            OverrideMatch::Unmatched
+        } else if self.exclude.excludes_file(path) {
+            OverrideMatch::Excluded
+        } else {
+            OverrideMatch::Applied
+        }
+    }
 }
 
 /// A compiled deterministic signal: the type it sets and the matchers for it.
@@ -1351,7 +1385,7 @@ impl ScopedConfig {
             let path = normalized(path)?;
             if let Some(relative) = self.relative(&path) {
                 for (index, entry) in self.overrides.iter().enumerate() {
-                    if entry.include.is_match(&relative) && !entry.exclude.excludes_file(&path) {
+                    if entry.status(&path, &relative) == OverrideMatch::Applied {
                         matches.push(index);
                     }
                 }
@@ -1391,11 +1425,70 @@ impl ScopedConfig {
                 .entry(matches)
                 .or_insert_with_key(|key| {
                     self.resolve(key, |_, _, _| {})
-                        .prepare(&self.registry, Some(&self.plugins), &[])
+                        .prepare(&self.registry, Some(&self.plugins), &[], None)
                         .map(|rules| rules.builtin.iter().any(|rule| rule.id() == id))
                 })
                 .clone()
         }
+    }
+
+    /// Explain one rule's configuration without selecting it for execution.
+    ///
+    /// # Errors
+    /// Rejects unknown rules, relative paths and invalid merged settings.
+    pub fn explain_rule(&self, path: &Path, id: &str) -> Result<serde_json::Value, String> {
+        use serde_json::json;
+
+        let descriptor = self.registry.get(id);
+        if descriptor.is_none() && !self.plugins.rule_ids().contains(id) {
+            return Err(format!("unknown rule: {id}"));
+        }
+        let path = normalized(path)?;
+        let relative = self.relative(&path);
+        let (config, sources) = self.describe_config(Some(&path))?;
+        config.validate(&self.registry, Some(&self.plugins), None)?;
+        let base = self.base.rules.get(id).filter(|rule| !rule.unrequested);
+        let mut overrides = Vec::new();
+        for (index, entry) in self.overrides.iter().enumerate() {
+            let Some(change) = entry.rules.get(id) else {
+                continue;
+            };
+            let status = relative
+                .as_deref()
+                .map_or(OverrideMatch::Unmatched, |p| entry.status(&path, p));
+            overrides.push(json!({
+                "index": index, "files": entry.files, "status": status,
+                "enabled": change.enabled, "replaces_options": change.options.is_some()
+            }));
+        }
+        let settings = config.rules.get(id);
+        let options = match (descriptor, settings) {
+            (Some(rule), Some(settings)) => {
+                rule.validate(settings.options.clone())?.options().clone()
+            }
+            (None, Some(settings)) => settings.options.clone(),
+            (_, None) => serde_json::Value::Null,
+        };
+        let pointer = sources
+            .get(id)
+            .and_then(|source| source.options_pointer.as_deref());
+        let mut option_sources = BTreeMap::new();
+        if let (Some(values), Some(settings)) = (options.as_object(), settings) {
+            for key in values.keys() {
+                let source = pointer.filter(|_| settings.options.get(key).is_some());
+                option_sources.insert(key, source.unwrap_or("default"));
+            }
+        }
+        Ok(json!({
+            "default_enabled": descriptor.is_some_and(|rule| rule.metadata().on_by_default),
+            "base_enabled": base.map(|rule| rule.enabled),
+            "overrides": overrides,
+            "enabled": config.enables(id),
+            "configured": settings.is_some_and(|rule| !rule.unrequested),
+            "excluded_from_discovery": self.exclusions.excludes_file(&path),
+            "options": options, "option_sources": option_sources,
+            "options_pointer": pointer,
+        }))
     }
 
     pub(crate) fn describe_config(
@@ -1467,7 +1560,19 @@ impl ScopedConfig {
     pub fn select(&self, path: Option<&Path>, selected: &[String]) -> Result<Selected, String> {
         self.check_file_sets(selected)?;
         self.effective(path)?
-            .prepare(&self.registry, Some(&self.plugins), selected)
+            .prepare(&self.registry, Some(&self.plugins), selected, None)
+    }
+
+    /// Validate identities even if no input reaches per-path selection.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn check_selected_ids(&self, selected: &[String]) -> Result<(), String> {
+        self.check_file_sets(selected)?;
+        for id in selected {
+            if self.registry.get(id).is_none() && self.plugins.rule(id).is_err() {
+                return Err(unselectable(id));
+            }
+        }
+        Ok(())
     }
 
     fn check_file_sets(&self, selected: &[String]) -> Result<(), String> {
@@ -1484,7 +1589,8 @@ impl ScopedConfig {
     pub(crate) fn plan_selections<'a>(
         &'a self,
         selected: &'a [String],
-    ) -> impl FnMut(Option<&Path>) -> Result<(Selected, bool), String> + 'a {
+        only_enabled: bool,
+    ) -> impl FnMut(Option<&Path>) -> Result<PathSelection, String> + 'a {
         let valid = self.check_file_sets(selected);
         let mut prepared = BTreeMap::new();
         move |path| {
@@ -1494,8 +1600,18 @@ impl ScopedConfig {
                 .entry(matches)
                 .or_insert_with_key(|key| {
                     let config = self.resolve(key, |_, _, _| {});
-                    let rules = config.prepare(&self.registry, Some(&self.plugins), selected)?;
-                    Ok((rules, config.structured.compile()?.has_fields()))
+                    let mut disabled = Vec::new();
+                    let rules = config.prepare(
+                        &self.registry,
+                        Some(&self.plugins),
+                        selected,
+                        only_enabled.then_some(&mut disabled),
+                    )?;
+                    Ok(PathSelection {
+                        rules,
+                        fields: config.structured.compile()?.has_fields(),
+                        disabled,
+                    })
                 })
                 .clone()
         }
@@ -1645,10 +1761,12 @@ fn planned_selections_keep_overrides_and_per_file_changes_separate() -> Result<(
     .map_err(|error| error.to_string())?;
     let root = std::env::current_dir().map_err(|error| error.to_string())?;
     let config = config.compile(crate::test_registry(), &root)?;
-    let mut select = config.plan_selections(&[]);
+    let mut select = config.plan_selections(&[], false);
     for file in ["docs/a.json", "docs/a.md", "b.json", "docs/b.json"] {
         let path = root.join(file);
-        let (mut rules, fields) = select(Some(&path))?;
+        let PathSelection {
+            mut rules, fields, ..
+        } = select(Some(&path))?;
         assert_eq!(rules.ids(), config.select(Some(&path), &[])?.ids());
         assert_eq!(fields, config.structured(Some(&path))?.has_fields());
         rules.builtin.clear();

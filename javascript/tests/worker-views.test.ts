@@ -181,3 +181,31 @@ test('literal evidence belongs to the element in the captured declaration', asyn
   ]);
   assert.equal(result.findings[0].facts[0].fact, 'option');
 });
+
+test('right operands and computed keys retain their own evidence', () => {
+  const facts = inputs();
+  const projection = facts.declarations;
+  assert.equal(projection.capability, 'omnicaliber/declarations@1');
+  const [update] = projection.declarations;
+  update.operator = '+=';
+  update.operand = [
+    { id: 'mapping', kind: 'object' },
+    {
+      id: 'value',
+      parent: 'mapping',
+      kind: 'leaf',
+      reference: 'Flags.X',
+      computed_key_id: 'key',
+      computed_key_reference: 'Reasons.IDLE',
+    },
+  ];
+  const invocation = new Invocation(facts);
+  const [view] = invocation.declarations('declarations').declarations;
+  assert.equal(view.operator, '+=');
+  assert.equal(view.parts.length, 0);
+  const part = view.operand[1];
+  assert.equal(part.reference, 'Flags.X');
+  assert.equal(part.computed_key_reference, 'Reasons.IDLE');
+  assert.equal(part.computedKeyEvidence?.alias, 'key');
+  assert.equal(part.evidence.alias, 'value');
+});

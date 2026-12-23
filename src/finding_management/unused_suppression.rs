@@ -87,12 +87,16 @@ pub fn append(
             .whole
             .then(|| deletion_fix(source, unused.span.clone()))
             .flatten();
+        let mut message = message(&unused.dead_rules, unused.whole);
+        if let Some(line) = unused.next_line {
+            message = format!("{message} This directive targets line {line}.");
+        }
         findings.push(Finding {
             rule_id: crate::rule_id::RuleId::from_static(ID),
             finding_code: None,
             reference_type: None,
             structured: None,
-            message: message(&unused.dead_rules, unused.whole),
+            message,
             span: unused.span,
             related: Vec::new(),
             frequency: None,

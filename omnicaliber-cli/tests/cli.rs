@@ -540,6 +540,16 @@ fn clap_help_version_and_option_validation() {
         vec!["--error-on-unmatched-overrides", "."],
         vec!["--git-baseline", "HEAD", "."],
         vec!["--estimate-reuse-from", "HEAD", "."],
+        vec!["--selection", "configured", "-"],
+        vec!["--selection", "strict", "-"],
+        vec![
+            "--selection",
+            "unknown",
+            "--rule",
+            "omnicaliber/no-em-dash",
+            "-",
+        ],
+        vec!["--only-enabled", "--rule", "omnicaliber/no-em-dash", "-"],
         vec!["--rule=", "-"],
         vec!["--rule=omnicaliber/no-em-dash,", "-"],
         vec!["--config", "--rule", "omnicaliber/no-em-dash", "-"],
@@ -1012,6 +1022,9 @@ fn suite_preserves_word_boundaries_and_check_quotes_each_source_span() {
         std::fs::write(root.join("cases.json"), cases.to_string()).unwrap();
         command_output(root, &["plugin", "test-suite", "cases.json"], status)
     };
+    suite["reuse_workers"] = json!(false);
+    let error = String::from_utf8(run_suite(&suite, 2).stderr).unwrap();
+    assert!(error.contains(r#""reuse_workers": ["phrases"]"#), "{error}");
     suite["reuse_workers"] = json!(["unknown"]);
     run_suite(&suite, 2);
     suite["reuse_workers"] = json!(["phrases"]);
@@ -1099,6 +1112,83 @@ fn only_check_treats_command_names_as_lint_paths() {
     for name in ["plugin", "test-suite"] {
         assert!(output.contains(&format!("{name}/input.md")), "{output}");
     }
+}
+
+#[test]
+fn configured_selection_checks_articles_across_mixed_paths() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let rule = "omnicaliber/front-matter-schema";
+    let config = root.join("omnicaliber.json5");
+    std::fs::write(
+        &config,
+        r"{rules: {'omnicaliber/no-em-dash': {}}, overrides: [{files: ['*.md'], rules: {
+        'omnicaliber/front-matter-schema': {options: {schema: {required: ['title']}}}
+    }}]}",
+    )
+    .unwrap();
+    std::fs::create_dir(root.join(".claude")).unwrap();
+    let settings = ".claude/settings.json";
+    std::fs::write(root.join(settings), "{}").unwrap();
+    std::fs::write(root.join("post.md"), "---\nauthor: Ada\n---\n").unwrap();
+    let check = |paths: &[&str], code| {
+        discovery_output(
+            root,
+            &[
+                &[
+                    "--selection",
+                    "configured",
+                    "--rule",
+                    rule,
+                    "--output-format",
+                    "json",
+                ][..],
+                paths,
+            ]
+            .concat(),
+            code,
+        )
+    };
+    for paths in [
+        &["."][..],
+        &["post.md", settings],
+        &["--pre-commit", "--force-exclude", "--", "post.md", settings],
+    ] {
+        let output = check(paths, 1);
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let files = report["artifacts"].as_array().unwrap();
+        let file = |name| files.iter().find(|f| f["path"] == name).unwrap();
+        assert_eq!(file("post.md")["findings"][0]["rule_id"], rule);
+        assert_eq!(file(settings)["skipped"][0]["rule"], rule);
+    }
+    discovery_output(root, &["--rule", rule, "."], 2);
+    discovery_output(root, &["--selection", "strict", "--rule", rule, "."], 2);
+    discovery_output(
+        root,
+        &[
+            "--selection",
+            "configured",
+            "--rule",
+            "omnicaliber/missing",
+            ".",
+        ],
+        2,
+    );
+    let second = "omnicaliber/no-em-dash";
+    check(&["--rule", second, "post.md", settings], 1);
+    let empty = check(&["--rule", second, settings], 2);
+    assert!(String::from_utf8_lossy(&empty.stderr).contains("can't check any input"));
+    let missing = check(&["post.md", "missing.json"], 2);
+    let report: serde_json::Value = serde_json::from_slice(&missing.stdout).unwrap();
+    let files = report["artifacts"].as_array().unwrap();
+    let file = |name| files.iter().find(|f| f["path"] == name).unwrap();
+    assert_eq!(file("post.md")["findings"][0]["rule_id"], rule);
+    assert_ne!(
+        file("missing.json")["failures"].as_array().unwrap().len(),
+        0
+    );
+    std::fs::write(&config, "{rules: {}, overrides: [{files: ['*.md'], rules: {'omnicaliber/front-matter-schema': {options: {schema: 42}}}}]}").unwrap();
+    check(&["post.md"], 2);
 }
 
 #[test]
@@ -3373,11 +3463,15 @@ fn force_exclude_applies_to_named_files() {
         "`exclude` in the configuration skipped 2 named files\n"
     );
 
-    // With nothing left to check the run succeeds and says so, even when it
-    // selects a rule or would otherwise watch.
+    for mode in [&[][..], &["--selection", "configured"]] {
+        let args = [mode, &["--rule", "omnicaliber/no-em-dash", "vendor/x.md"]].concat();
+        for flags in [&["--force-exclude"][..], &["--force-exclude", "--watch"]] {
+            let output = discovery_output(root, &[flags, &args].concat(), 2);
+            assert!(String::from_utf8_lossy(&output.stderr).contains("can't check any input"));
+        }
+    }
     for args in [
         &["vendor/x.md"][..],
-        &["--rule", "omnicaliber/no-em-dash", "vendor/x.md"],
         &["--fix", "vendor/x.md"],
         &["--watch", "vendor/x.md"],
     ] {
@@ -5251,6 +5345,187 @@ fn rules_that_cannot_check_a_file_are_skipped_and_reported() {
     let output = invoke(&[rule[0], rule[1], "package.json", "tsconfig.json"]);
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("can't check any input"));
+}
+
+#[test]
+fn rule_explain_reports_disabled_and_excluded_rules_without_selecting_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = "omnicaliber/required-sections";
+    let config = dir.path().join("omnicaliber.json");
+    let mut policy = serde_json::json!({
+        "rules": {id: {"enabled":false, "options":{"level":2}}},
+        "exclude":["archive"],
+        "overrides":[
+            {"files":["docs/**"],"exclude":["docs/draft.md"],"rules":{id:{"enabled":true}}},
+            {"files":["docs/api.md"],"rules":{id:{"options":{"level":3,"names":["Returns"]}}}}
+        ]
+    });
+    std::fs::write(&config, policy.to_string()).unwrap();
+    let explain = [
+        "rule",
+        "explain",
+        id,
+        "--for",
+        "docs/guide.md",
+        "docs/draft.md",
+        "archive/a.md",
+        "docs/api.md",
+    ];
+    let invalid = command_output(dir.path(), &explain, 2);
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr).contains("names"),
+        "{invalid:?}"
+    );
+    policy["rules"][id]["options"]["names"] = serde_json::json!(["Usage"]);
+    std::fs::write(&config, policy.to_string()).unwrap();
+    let inspect = |args: &[&str]| {
+        let result = command_output(dir.path(), args, 0);
+        serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()["files"].clone()
+    };
+    let files = inspect(&explain);
+    let active = inspect(&["describe", "--rule", id, "docs/guide.md"]);
+    assert_eq!(active[0]["rules"][0]["id"], id);
+    let explicit = inspect(&[
+        "rule",
+        "explain",
+        id,
+        "--config",
+        "omnicaliber.json",
+        "--for",
+        "docs/guide.md",
+    ]);
+    assert_eq!(explicit[0], files[0]);
+    let guide = &files[0]["policy"];
+    assert_eq!(guide["default_enabled"], false);
+    assert_eq!(guide["base_enabled"], false);
+    assert_eq!(guide["configured"], true);
+    assert_eq!(guide["enabled"], true);
+    assert_eq!(guide["option_sources"]["require_body"], "default");
+    assert_eq!(
+        guide["option_sources"]["names"],
+        "/rules/omnicaliber~1required-sections/options"
+    );
+    assert_eq!(files[1]["policy"]["overrides"][0]["status"], "excluded");
+    assert_eq!(files[1]["policy"]["enabled"], false);
+    assert_eq!(files[2]["policy"]["excluded_from_discovery"], true);
+    assert_eq!(files[3]["policy"]["options"]["names"][0], "Returns");
+    assert_eq!(
+        files[3]["policy"]["option_sources"]["names"],
+        "/overrides/1/rules/omnicaliber~1required-sections/options"
+    );
+    let defaults = inspect(&[
+        "rule",
+        "explain",
+        "omnicaliber/suppression-reason",
+        "--for",
+        "a.md",
+    ]);
+    assert_eq!(defaults[0]["policy"]["default_enabled"], true);
+    assert_eq!(defaults[0]["policy"]["configured"], false);
+    assert_eq!(defaults[0]["policy"]["enabled"], true);
+    let inactive = inspect(&["rule", "explain", id, "--for", "docs/draft.md", "README.md"]);
+    assert!(
+        inactive
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|file| file["policy"]["enabled"] == false)
+    );
+    command_output(
+        dir.path(),
+        &["describe", "--rule", id, "docs/guide.md", "docs/draft.md"],
+        2,
+    );
+}
+
+#[test]
+fn rule_explain_rejects_invalid_paths_and_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = "omnicaliber/no-em-dash";
+    for args in [
+        &["rule", "explain", id, "--for"][..],
+        &["rule", "explain", id, "--config", "omnicaliber.json"],
+        &["rule", "explain", id, "--for", "-"],
+        &["rule", "explain", id, "--for", "."],
+        &["rule", "explain", id, "--for", "*.md"],
+        &[
+            "rule",
+            "explain",
+            id,
+            "--for",
+            "a.md",
+            "--output-format=text",
+        ],
+        &["rule", "explain", "bad/rule", "--for", "a.md"],
+        &["describe", "--explain-rule", id, "a.md"],
+    ] {
+        command_output(dir.path(), args, 2);
+    }
+}
+
+#[test]
+fn required_sections_guide_checks_enabled_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = "omnicaliber/required-sections";
+    let guide = std::fs::read_to_string(
+        workspace_root().join("docs-site/src/content/docs/how-to/configure-rules.md"),
+    )
+    .unwrap();
+    let (_, example) = guide.split_once("## Enable a rule for some files").unwrap();
+    let config = example
+        .split("```json")
+        .nth(1)
+        .unwrap()
+        .split("```")
+        .next()
+        .unwrap();
+    std::fs::write(dir.path().join("omnicaliber.json"), config).unwrap();
+    std::fs::create_dir(dir.path().join("docs")).unwrap();
+    for path in ["docs/guide.md", "docs/draft.md", "README.md"] {
+        std::fs::write(dir.path().join(path), "# Guide").unwrap();
+    }
+    let empty = discovery_output(
+        dir.path(),
+        &[
+            "--selection",
+            "configured",
+            "--rule",
+            id,
+            "docs/draft.md",
+            "README.md",
+        ],
+        2,
+    );
+    assert!(String::from_utf8_lossy(&empty.stderr).contains("can't check any input"));
+    let checked = discovery_output(
+        dir.path(),
+        &[
+            "--selection",
+            "configured",
+            "--rule",
+            id,
+            "--rule-coverage",
+            "--output-format",
+            "json",
+            "docs/guide.md",
+            "docs/draft.md",
+            "README.md",
+        ],
+        0,
+    );
+    let report: serde_json::Value = serde_json::from_slice(&checked.stdout).unwrap();
+    assert_eq!(report["rule_coverage"][id]["status"], "checked", "{report}");
+    assert_eq!(
+        report["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|a| a["findings"].as_array().unwrap())
+            .filter(|f| f["rule_id"] == id)
+            .count(),
+        1,
+        "{report}"
+    );
 }
 
 #[test]
@@ -7247,4 +7522,281 @@ fn option_schema_preserves_json_string_separators() {
         error.contains("\n  \"a\\u{2028}b\\u{2029}c\"}}}}\n  ^^^^^^^^^^^^^^^^^^^^^\n"),
         "{error}"
     );
+}
+
+#[test]
+fn json_indexes_visible_findings_among_clean_artifacts() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..100 {
+        std::fs::write(dir.path().join(format!("{i:02}.md")), "Clean.").unwrap();
+    }
+    std::fs::write(dir.path().join("last.md"), "A — B").unwrap();
+    std::fs::write(
+        dir.path().join("omnicaliber.json"),
+        r#"{"rules":{"omnicaliber/no-em-dash":{"severity":"warning"}}}"#,
+    )
+    .unwrap();
+    for level in ["warning", "error"] {
+        let output = run_with_input(
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(dir.path())
+                .args([
+                    "check",
+                    "--no-env-file",
+                    "--output-format",
+                    "json",
+                    "--min-severity",
+                    level,
+                    ".",
+                ]),
+            b"",
+        );
+        assert!(output.status.success(), "{output:?}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let indices = report["finding_artifacts"].as_array().unwrap();
+        assert!(report["artifacts"].as_array().unwrap().len() >= 101);
+        if level == "error" {
+            assert_eq!(report["finding_artifacts"], serde_json::json!([]));
+        } else {
+            assert_eq!(indices.len(), 1);
+            let index = usize::try_from(indices[0].as_u64().unwrap()).unwrap();
+            let file = &report["artifacts"][index];
+            assert_eq!(file["path"], "last.md");
+            assert_eq!(file["findings"][0]["severity"], "warning");
+        }
+    }
+}
+
+#[test]
+fn rule_cycle_examples_keep_case_inputs_separate_and_preview_configured_matches() {
+    let root = workspace_root().join("examples/rule-cycle");
+    let full = command_output(&root, &["test", "suite.json"], 0);
+    let full = String::from_utf8(full.stdout).unwrap();
+    assert_eq!(full.lines().count(), 2);
+    for name in ["runtime wording", "inline wording"] {
+        let one = command_output(&root, &["test", "suite.json", "--case", name], 0);
+        let line = format!("PASS {name} (post.md)");
+        assert_eq!(String::from_utf8(one.stdout).unwrap().trim(), line);
+        assert!(full.lines().any(|result| result == line));
+    }
+    let none = command_output(&root, &["test", "suite.json", "--case", "wording"], 2);
+    assert_eq!(none.stdout, b"");
+    assert!(
+        String::from_utf8(none.stderr)
+            .unwrap()
+            .contains("no case named")
+    );
+
+    let output = command_output(
+        &root,
+        &[
+            "reference",
+            "preview",
+            "--config",
+            "policy.json",
+            "sample.md",
+        ],
+        0,
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let matches = report["matches"].as_array().unwrap();
+    assert_eq!(matches.len(), 3);
+    assert_eq!(matches[0]["spelling"], "`.env`");
+    assert_eq!(matches[0]["line"], 3);
+    assert_eq!(matches[0]["column"], 6);
+    assert_eq!(matches[1]["resolution"]["target"]["path"], "sample.md");
+    assert_eq!(matches[2]["id"], "posts/${slug}.md");
+    assert_eq!(matches[2]["resolution"]["kind"], "missing");
+    assert_eq!(report["errors"], serde_json::json!([]));
+    command_output(
+        &root,
+        &[
+            "reference",
+            "preview",
+            "--config",
+            "policy.json",
+            "absent.md",
+        ],
+        2,
+    );
+}
+
+#[test]
+fn policy_fixture_reads_only_selected_inputs_and_preserves_the_checkout() {
+    use serde_json::json;
+    use std::fs;
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::create_dir(root.join("cases")).unwrap();
+    fs::write(root.join("real.md"), "original").unwrap();
+    fs::write(
+        root.join("policy.json"),
+        r#"{"rules":{},"overrides":[{"files":["real.md"],"rules":{"omnicaliber/no-em-dash":{}}}]}"#,
+    )
+    .unwrap();
+    let case = json!({"name":"selected","fixture":"input.txt","path":"real.md",
+        "expect":[{"rule":"omnicaliber/no-em-dash","lines":[2]}]});
+    let mut sibling = case.clone();
+    sibling["name"] = json!("other");
+    sibling["fixture"] = json!("missing.txt");
+    let write = |first: &serde_json::Value| {
+        fs::write(
+            root.join("cases/suite.json"),
+            json!({"config":"../policy.json","cases":[first,sibling]}).to_string(),
+        )
+        .unwrap();
+    };
+    write(&case);
+    let input = root.join("cases/input.txt");
+    fs::write(&input, "first\nsecond—line").unwrap();
+    let focused = ["test", "cases/suite.json", "--case", "selected"];
+    command_output(root, &focused, 0);
+    let full = command_output(root, &["test", "cases/suite.json"], 2);
+    assert!(
+        String::from_utf8(full.stdout)
+            .unwrap()
+            .contains("PASS selected")
+    );
+    assert!(
+        String::from_utf8(full.stderr)
+            .unwrap()
+            .contains("missing.txt")
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("real.md")).unwrap(),
+        "original"
+    );
+    fs::write(&input, [0xff]).unwrap();
+    let bad = command_output(root, &focused, 2);
+    assert!(String::from_utf8(bad.stderr).unwrap().contains("input.txt"));
+    fs::write(&input, "first\nsecond—line").unwrap();
+    for invalid in [
+        json!({"text":"extra"}),
+        json!({"fixture":"../real.md"}),
+        json!({"fixture":null}),
+    ] {
+        let mut changed = case.clone();
+        changed
+            .as_object_mut()
+            .unwrap()
+            .extend(invalid.as_object().unwrap().clone());
+        write(&changed);
+        command_output(root, &focused, 2);
+    }
+}
+
+#[test]
+fn reference_preview_requires_an_action_and_explains_its_limits() {
+    let root = workspace_root().join("examples/rule-cycle");
+    for args in [
+        &["--help"][..],
+        &["reference", "--help"],
+        &["reference", "preview", "--help"],
+    ] {
+        let help = String::from_utf8(command_output(&root, args, 0).stdout).unwrap();
+        assert!(help.contains("without validating targets"), "{help}");
+    }
+    for args in [
+        &["preview-references", "sample.md", "--config", "policy.json"][..],
+        &["reference", "sample.md", "--config", "policy.json"],
+        &["reference", "preview"],
+        &["reference", "preview", "sample.md", "sample.md"],
+    ] {
+        command_output(&root, args, 2);
+    }
+}
+
+#[test]
+fn reference_preview_respects_sandbox_only_policy() {
+    let host = tempfile::tempdir().unwrap();
+    let policy = host.path().join("policy.json");
+    std::fs::write(
+        &policy,
+        serde_json::json!({
+            "repository": "example/notes",
+            "workflow": "example/notes/.github/workflows/release.yml",
+            "cache": host.path().join("cache"),
+            "sandbox_only": true,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let output = run_with_input(
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(workspace_root())
+            .env("OMNICALIBER_PLUGIN_POLICY", policy)
+            .args(["reference", "preview", "guide.md"]),
+        b"",
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("sandbox-only policy"));
+}
+
+#[test]
+fn preview_distinguishes_no_matches_from_an_incomplete_resolution() {
+    use std::fs;
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::write(
+        root.join("project.json"),
+        serde_json::json!({
+            "projects":[{"name":"p","root":".","revision":"work"}],
+            "reference_types":[{"name":"path","paths_from":"project",
+                "references":r"(?P<project>\w+):(?P<id>\w+\.md)"}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let preview = |text: &str, status| {
+        fs::write(root.join("guide.md"), text).unwrap();
+        let output = command_output(
+            root,
+            &[
+                "reference",
+                "preview",
+                "--project",
+                "project.json",
+                "guide.md",
+            ],
+            status,
+        );
+        let notice = String::from_utf8_lossy(&output.stderr);
+        assert!(notice.contains("using the default rules"), "{notice}");
+        assert!(notice.contains("omnicaliber.json5"), "{notice}");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let empty = preview("guide.md", 0);
+    assert_eq!(empty["matches"], serde_json::json!([]));
+    let partial = preview("p:guide.md other:target.md", 2);
+    assert_eq!(partial["matches"][0]["resolution"]["kind"], "resolved");
+    assert_eq!(partial["matches"][1]["resolution"]["kind"], "unavailable");
+    assert_ne!(partial["errors"], serde_json::json!([]));
+}
+
+#[test]
+fn reference_preview_discovers_config_and_prefers_explicit_project() {
+    use std::fs;
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let examples = workspace_root().join("examples/rule-cycle");
+    for file in ["project.json", "sample.md"] {
+        fs::copy(examples.join(file), root.join(file)).unwrap();
+    }
+    let config = root.join("omnicaliber.json");
+    fs::write(&config, r#"{"project":"project.json","rules":{}}"#).unwrap();
+    let discovered = command_output(root, &["reference", "preview", "sample.md"], 0);
+    fs::write(&config, r#"{"project":"missing.json","rules":{}}"#).unwrap();
+    command_output(root, &["reference", "preview", "sample.md"], 2);
+    let explicit = command_output(
+        root,
+        &[
+            "reference",
+            "preview",
+            "sample.md",
+            "--project",
+            "project.json",
+        ],
+        0,
+    );
+    assert_eq!(explicit.stdout, discovered.stdout);
 }

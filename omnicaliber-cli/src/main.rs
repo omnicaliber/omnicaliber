@@ -66,7 +66,9 @@ use omnicaliber_core::{
     execution::{
         fix,
         run_input::RunInput,
-        run_results::{Condition, Failure, Notification, NotificationLevel, RunReport},
+        run_results::{
+            ArtifactReport, Condition, Failure, Notification, NotificationLevel, RunReport,
+        },
         views::skips_media,
     },
     formats::Format,
@@ -81,8 +83,19 @@ use omnicaliber_core::{
 enum DiscoveryWarning {
     /// Any symlink skipped during directory or glob discovery, even if another path reaches its target.
     SkippedSymlink,
-    /// An override pattern matches no checked file. Pass the configuration directory or a parent. Conflicts with --watch.
+    /// An override pattern matches no eligible project path. With overrides, a focused check
+    /// also walks the configuration directory. This can take time and report errors outside
+    /// the requested files. --verbose shows the path count. The walk adds no lint or fix
+    /// targets. Conflicts with --watch.
     UnmatchedOverride,
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum Selection {
+    /// Fail if any path disables or omits a requested rule (default).
+    Strict,
+    /// Report those paths as skips. Exit 2 if any rule has no eligible input.
+    Configured,
 }
 
 /// Check documents, data, images, and audio with the configured rules.
@@ -137,9 +150,12 @@ struct Arguments {
     accounting_report: Option<PathBuf>,
     #[command(flatten)]
     host: HostArguments,
-    /// Run only these enabled rules; repeat or separate IDs with commas.
+    /// Require these rules on every path by default. Repeat or separate IDs with commas.
     #[arg(long = "rule", value_name = "ID", value_delimiter = ',', value_parser = clap::builder::NonEmptyStringValueParser::new())]
     selected: Vec<String>,
+    /// Choose how --rule handles disabled or unconfigured rules.
+    #[arg(long, requires = "selected", value_enum, default_value_t = Selection::Strict)]
+    selection: Selection,
     /// Load projects declared in this JSON file as the inventory for
     /// project-relationship rules, such as omnicaliber/references-exist.
     #[arg(long, value_name = "FILE.json")]
@@ -297,6 +313,50 @@ struct WatchArguments {
     refresh_seconds: u64,
 }
 
+fn preview_references(
+    file: &std::path::Path,
+    config: Option<&std::path::Path>,
+    project: Option<PathBuf>,
+) -> Result<u8, String> {
+    use omnicaliber_core::{
+        artifacts::text::{SourceSnapshot, TextSource},
+        execution::{file_sets::file_references, run::reference_inputs::ReferenceInputs},
+    };
+    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+    let loaded = read_config_from(config, &cwd)?;
+    if let Some(notice) = loaded.notice {
+        eprintln!("{notice}");
+    }
+    let (host, _) = compile_policy(loaded.config, &loaded.root)?;
+    let project = project
+        .or_else(|| host.configuration().project_inputs())
+        .ok_or("preview requires --project or a configured project")?;
+    let source = SourceSnapshot::new(
+        std::fs::read_to_string(file).map_err(|error| format!("{}: {error}", file.display()))?,
+    );
+    let inputs = ReferenceInputs::read(
+        &project,
+        host.configuration(),
+        &ReadLog::default(),
+        &Texts::default(),
+    )?;
+    let (references, errors) = file_references(&host, &inputs, &cwd.join(file), source.source())?;
+    let mut matches = Vec::new();
+    for item in references.matches {
+        let start = usize::try_from(item.span.start).map_err(|error| error.to_string())?;
+        let position = source.position(start).ok_or("invalid reference offset")?;
+        let mut row = serde_json::to_value(item).map_err(|error| error.to_string())?;
+        row["line"] = position.line.into();
+        row["column"] = position.column.into();
+        matches.push(row);
+    }
+    println!(
+        "{}",
+        serde_json::json!({"origin": references.origin, "matches": matches, "errors": errors})
+    );
+    Ok(if errors.is_empty() { 0 } else { 2 })
+}
+
 fn print_builtin_rules() -> Result<(), String> {
     for descriptor in composition::registry()?.definitions() {
         println!("{}", descriptor.metadata().id());
@@ -379,7 +439,7 @@ fn print_rule_explanation(id: &str) -> Result<(), String> {
 }
 
 async fn run(command: plugin_cli::Command) -> Result<u8, String> {
-    use plugin_cli::{Command, PluginCommand};
+    use plugin_cli::{Command, PluginCommand, ReferenceCommand};
     if !matches!(
         command,
         Command::Check(_)
@@ -391,7 +451,17 @@ async fn run(command: plugin_cli::Command) -> Result<u8, String> {
         return Err("subcommand unavailable under sandbox-only policy".into());
     }
     match command {
-        Command::Test { suite, budget } => project_tests::run(&suite, budget)
+        Command::Reference(ReferenceCommand::Preview {
+            file,
+            config,
+            project,
+        }) => preview_references(&file, config.as_deref(), project)
+            .map_err(|error| escape_lines(&error)),
+        Command::Test {
+            suite,
+            budget,
+            case,
+        } => project_tests::run(&suite, budget, case.as_deref())
             .await
             .map_err(|error| escape_lines(&error)),
         Command::Pack(command) => packs::run(command).await,
@@ -418,8 +488,12 @@ async fn run(command: plugin_cli::Command) -> Result<u8, String> {
         }
         Command::Plugin(options) => Box::pin(plugin_cli::run(options)).await,
         Command::Rule(plugin_cli::RuleCommand::List) => print_builtin_rules().map(|()| 0),
-        Command::Rule(plugin_cli::RuleCommand::Explain { id }) => {
-            print_rule_explanation(&id).map(|()| 0)
+        Command::Rule(plugin_cli::RuleCommand::Explain { id, files, config }) => {
+            if files.is_empty() {
+                print_rule_explanation(&id).map(|()| 0)
+            } else {
+                describe_cli::explain(&id, &files, config.as_deref())
+            }
         }
         Command::ComponentHost => sandbox::serve().await,
         Command::RunDiff(options) => run_diff::run(&options),
@@ -521,8 +595,8 @@ async fn lint_once(
     let PreparedInputs {
         inputs,
         loaded,
-        whole_project,
-        discovery_notes,
+        override_inventory,
+        mut discovery_notes,
     } = selected;
     args.dependencies.validate_output(&args, &inputs, &cwd)?;
     let git_baseline = args.resolve_git_baseline()?;
@@ -533,7 +607,12 @@ async fn lint_once(
     let dependencies = args.dependencies.prepare(plan, &cwd);
     let expected =
         (args.rule_coverage || args.save_run.is_some()).then(|| rule_coverage::Expected::new(plan));
-    let unmatched = warn_unmatched_overrides(whole_project, plan, &inputs);
+    let unmatched = warn_unmatched_overrides(
+        override_inventory.as_deref(),
+        plan,
+        &inputs,
+        &mut discovery_notes,
+    );
     if args.uses_baseline() {
         file_sets::require_baseline_paths(plan.file_sets(), &cwd)?;
     }
@@ -631,7 +710,11 @@ fn can_watch(
 ) -> Result<bool, String> {
     match loaded {
         Some((config, root)) if inputs.is_empty() => {
-            file_sets::reaches(config, root, &args.selected, &args.files)
+            let due = file_sets::reaches(config, root, &args.selected, &args.files)?;
+            if !due && let Some(id) = args.selected.first() {
+                return Err(format!("{id} can't check any input"));
+            }
+            Ok(due)
         }
         _ => Ok(true),
     }
@@ -698,18 +781,30 @@ fn finalize(
     Ok(finalized)
 }
 
-/// Print and return the stale overrides. A run that covers only part of the
-/// project normally leaves some unmatched, so it has none to report.
+/// Report stale patterns only after both discovery passes succeeded.
 fn warn_unmatched_overrides(
-    whole_project: bool,
+    inventory: Option<&[PathBuf]>,
     plan: &RunPlan,
     inputs: &[RunInput],
+    notes: &mut DiscoveryNotes,
 ) -> Vec<unmatched_overrides::StaleOverride> {
-    if !whole_project {
+    let Some(inventory) = inventory else {
+        return Vec::new();
+    };
+    for rule in plan.file_sets().inventory() {
+        if let Some(error) = rule.inventory_error() {
+            notes.error(format!("Incomplete override inventory: {error}"));
+        }
+    }
+    if notes.traversal_failed() {
         return Vec::new();
     }
-    let stale =
-        unmatched_overrides::find(plan.host().configuration(), inputs, &plan.file_sets().rules);
+    let stale = unmatched_overrides::find(
+        plan.host().configuration(),
+        inputs,
+        inventory,
+        plan.file_sets().inventory(),
+    );
     for entry in &stale {
         eprintln!("{}", entry.line());
     }
@@ -789,11 +884,14 @@ fn check_run(
     let streams = presentation.streams(plan.host());
     let planning = settings.planning;
     let run = Run::new(plan, models.into_services(network), settings)?;
-    Ok(Box::pin(run.check(print_file(
-        presentation,
-        streams,
-        planning,
-    ))))
+    Ok(Box::pin(async move {
+        let mut citations = CitationErrors::default();
+        let result = run
+            .check(print_file(presentation, streams, planning, &mut citations))
+            .await;
+        citations.print();
+        result
+    }))
 }
 
 /// Set up the fixes and the check of each file, and return their work.
@@ -809,8 +907,11 @@ fn fix_run(
     let (tier, dry_run) = (args.fix_tier(), args.fix_dry_run);
     Ok(Box::pin(async move {
         let mut writer = fix_writeback::Writer::new(dry_run);
-        let print = print_file(presentation, streams, false);
-        run.fix(tier, &mut writer, print).await
+        let mut citations = CitationErrors::default();
+        let print = print_file(presentation, streams, false, &mut citations);
+        let result = run.fix(tier, &mut writer, print).await;
+        citations.print();
+        result
     }))
 }
 
@@ -819,13 +920,14 @@ fn print_file(
     presentation: &Presentation,
     streams: bool,
     planning: bool,
+    citations: &mut CitationErrors,
 ) -> impl FnMut(Option<&RunInput>, &mut RunReport) -> Result<(), String> {
     move |input, report| {
         let output = match input {
             Some(input) if streams => presentation.render(input, report),
             _ => Vec::new(),
         };
-        print_result(report, &output, planning)
+        print_result(report, &output, planning, citations)
     }
 }
 
@@ -1122,10 +1224,106 @@ fn project_inputs(
     args.project.clone().or_else(|| config.project_inputs())
 }
 
+#[derive(Default)]
+struct CitationErrors(std::collections::BTreeMap<String, CitationGroup>);
+
+#[derive(Default)]
+struct CitationGroup {
+    first_seen: usize,
+    references: Vec<String>,
+    unjudged: Vec<String>,
+}
+
+fn citation(failure: &Failure) -> bool {
+    failure.location.is_some()
+        && failure
+            .rule_id()
+            .is_some_and(|id| id.as_str() == "omnicaliber/stale-adr-reference")
+}
+
+fn unjudged(failure: &Failure) -> bool {
+    failure
+        .rule_id()
+        .is_some_and(|id| id.as_str() == "omnicaliber/unused-suppression")
+        && failure.message == omnicaliber_core::execution::rule_executor::INCOMPLETE_FINALIZATION
+}
+
+impl CitationErrors {
+    fn group(&mut self, cause: &str) -> &mut CitationGroup {
+        let first_seen = self.0.len();
+        self.0
+            .entry(cause.to_owned())
+            .or_insert_with(|| CitationGroup {
+                first_seen,
+                ..CitationGroup::default()
+            })
+    }
+
+    fn collect(&mut self, file: &ArtifactReport, failure: &Failure) -> bool {
+        if citation(failure) {
+            self.group(&failure.message)
+                .references
+                .push(failure.anchor(file.path()));
+            return true;
+        }
+        if !unjudged(failure) {
+            return false;
+        }
+        // Attribute the blocked suppression check only when one field explains it.
+        let Some(first) = file.failures().iter().find(|f| citation(f)) else {
+            return false;
+        };
+        if file
+            .failures()
+            .iter()
+            .all(|f| unjudged(f) || (citation(f) && f.message == first.message))
+            && file.unresolved().is_empty()
+        {
+            self.group(&first.message)
+                .unjudged
+                .push(file.path().clone());
+            return true;
+        }
+        false
+    }
+
+    fn lines(self) -> impl Iterator<Item = String> {
+        use std::fmt::Write as _;
+        let mut groups: Vec<_> = self.0.into_iter().collect();
+        groups.sort_unstable_by_key(|(_, group)| group.first_seen);
+        groups.into_iter().map(|(cause, group)| {
+            let mut message = format!("omnicaliber/stale-adr-reference: {cause}");
+            for reference in group.references {
+                let _ = write!(message, "\ncited at {reference}");
+            }
+            if !group.unjudged.is_empty() {
+                let _ = write!(
+                    message,
+                    "\nomnicaliber/unused-suppression: {}: {}",
+                    omnicaliber_core::execution::rule_executor::INCOMPLETE_FINALIZATION,
+                    group.unjudged.join(", ")
+                );
+            }
+            message
+        })
+    }
+
+    fn print(self) {
+        for line in self.lines() {
+            eprintln!("{}", escape_lines(&line));
+        }
+    }
+}
+
 /// Print what kept `report` from completing and, unless planning, its output.
-fn print_result(report: &RunReport, output: &[u8], planning: bool) -> Result<(), String> {
-    for error in escaped_errors(report) {
-        eprintln!("{error}");
+fn print_result(
+    report: &RunReport,
+    output: &[u8],
+    planning: bool,
+    citations: &mut CitationErrors,
+) -> Result<(), String> {
+    for error in streaming_errors(report, citations) {
+        eprintln!("{}", escape_lines(&error));
     }
     if planning {
         return Ok(());
@@ -1145,7 +1343,18 @@ fn escaped_errors(report: &RunReport) -> Vec<String> {
 }
 
 fn errors_with_worker_hint(report: &RunReport) -> Vec<String> {
-    let mut errors = report_errors(report);
+    let mut citations = CitationErrors::default();
+    let mut errors = streaming_errors(report, &mut citations);
+    errors.extend(citations.lines());
+    errors
+}
+
+fn streaming_errors(report: &RunReport, citations: &mut CitationErrors) -> Vec<String> {
+    let mut errors: Vec<_> =
+        located_errors(report, |file, failure| citations.collect(file, failure))
+            .into_iter()
+            .map(|error| error.message)
+            .collect();
     let mut missing = std::collections::BTreeSet::new();
     for record in report.file_sets() {
         if record.failures.is_empty() {
@@ -1163,19 +1372,22 @@ fn errors_with_worker_hint(report: &RunReport) -> Vec<String> {
             }
         }
         for member in record.sets.values().flat_map(|set| &set.members) {
-            if member.error.as_deref().is_some_and(|errors| {
-                errors.split("; ").any(|error| {
-                    error
-                        == "AttributeError: 'Member' object has no attribute 'declare_dependencies'"
-                })
-            }) {
-                missing.insert("Member.declare_dependencies");
+            for error in member.error.iter().flat_map(|errors| errors.split("; ")) {
+                match error {
+                    "AttributeError: 'Member' object has no attribute 'declare_dependencies'" => {
+                        missing.insert("Member.declare_dependencies");
+                    }
+                    "AttributeError: 'Member' object has no attribute 'declaration_fact'" => {
+                        missing.insert("Member.declaration_fact");
+                    }
+                    _ => {}
+                }
             }
         }
     }
     if !missing.is_empty() {
         errors.push(format!(
-            "hint: Python worker API missing ({}). Check the script's omnicaliber-worker pin against CLI {} and refresh the script lock (uv lock --script <script.py>).",
+            "hint: Python worker API missing ({}). Worker version unknown. Check the script's omnicaliber-worker pin against CLI {} and refresh the script lock (uv lock --script <script.py>).",
             missing.into_iter().collect::<Vec<_>>().join(", "),
             env!("CARGO_PKG_VERSION"),
         ));
@@ -1276,6 +1488,17 @@ fn report_errors_except(
     report: &RunReport,
     rules: &std::collections::BTreeSet<String>,
 ) -> Vec<server_context::LocatedError> {
+    located_errors(report, |_, failure| {
+        failure
+            .rule_id()
+            .is_some_and(|id| rules.contains(id.as_str()))
+    })
+}
+
+fn located_errors(
+    report: &RunReport,
+    mut omit: impl FnMut(&ArtifactReport, &Failure) -> bool,
+) -> Vec<server_context::LocatedError> {
     use server_context::LocatedError;
     let file_sets = report.file_sets().iter().flat_map(|record| {
         record.failures.iter().map(|failure| LocatedError {
@@ -1287,13 +1510,10 @@ fn report_errors_except(
         .artifacts()
         .iter()
         .flat_map(|artifact| {
-            let failures = artifact.failures().iter().filter(|failure| {
-                !matches!(
-                    &failure.subject,
-                    omnicaliber_core::execution::run_results::FailureSubject::Rule(id)
-                        if rules.contains(id.as_str())
-                )
-            });
+            let failures = artifact
+                .failures()
+                .iter()
+                .filter(|failure| !omit(artifact, failure));
             let failures = failures.map(|failure| LocatedError {
                 message: format!(
                     "{}: {}: {failure}",
@@ -1482,7 +1702,10 @@ async fn prepare_run(
             RuleServices::of(&RuleService::ALL)
         },
         shows_skips: true,
-        reject: Reject::Plan,
+        reject: match args.selection {
+            Selection::Strict => Reject::Plan,
+            Selection::Configured => Reject::SkipDisabled,
+        },
     };
     let plan = match (fixture, search) {
         (Some(texts), _) => RunPlan::for_fixture(host, request, texts),
@@ -1644,8 +1867,8 @@ struct PreparedInputs {
     inputs: Vec<RunInput>,
     /// The configuration, when discovery read it.
     loaded: Option<(Config, PathBuf)>,
-    /// Whether the arguments cover the whole project.
-    whole_project: bool,
+    /// Additional paths for override checks. An empty list means the inputs cover the project.
+    override_inventory: Option<Vec<PathBuf>>,
 }
 
 fn prepare_check(args: &mut Arguments, cwd: &std::path::Path) -> Result<PreparedInputs, String> {
@@ -1669,7 +1892,6 @@ struct HookPaths {
     files: Vec<PathBuf>,
     notes: DiscoveryNotes,
     project: bool,
-    rejected_directory: bool,
 }
 
 fn hook_paths(args: &mut Arguments) -> HookPaths {
@@ -1682,7 +1904,6 @@ fn hook_paths(args: &mut Arguments) -> HookPaths {
     args.files.retain_mut(|path| {
         match path.symlink_metadata() {
             Ok(meta) if meta.is_dir() => {
-                hook.rejected_directory = true;
                 let flags = if strict { " --error-on unmatched-override" } else { "" };
                 hook.notes.error(format!(
                     "{}: --pre-commit cannot check a directory. Run `omnicaliber check --force-exclude{flags} .` to check the whole project.",
@@ -1735,23 +1956,25 @@ fn prepare_inputs(
     {
         eprintln!("{notice}");
     }
-    let mut whole_project = false;
+    let strict = args.error_on.contains(&DiscoveryWarning::UnmatchedOverride);
+    let mut override_inventory = None;
     let mut discovery_notes = hook.notes;
     let literal_only = args.files_from.is_some() || (args.pre_commit && !hook.project);
-    let mut inputs = if args.pre_commit
+    let mut inputs = if strict
+        || args.pre_commit
         || args.force_exclude
         || (!literal_only && discovery::traverses(&args.files))
     {
         let (config, root) = read_config(args)?;
-        whole_project = !literal_only && unmatched_overrides::covers_project(&args.files, &root);
-        let lintable = discovery::lintable(config.format_extensions());
-        let discovered = discovery::resolve(
-            if args.pre_commit {
-                &hook.files
-            } else {
-                &args.files
-            },
-            &discovery::Filters {
+        let files = if args.pre_commit {
+            &hook.files
+        } else {
+            &args.files
+        };
+        let whole_project = !literal_only && unmatched_overrides::covers_project(files, &root);
+        let discovered = {
+            let lintable = discovery::lintable(config.format_extensions());
+            let filters = discovery::Filters {
                 literal_only,
                 respect_ignore: !args.no_ignore,
                 accepts: &move |path| {
@@ -1773,9 +1996,17 @@ fn prepare_inputs(
                     let argument = [argument.to_path_buf()];
                     file_sets::reaches(&config, &root, &args.selected, &argument)
                 },
-            },
-            cwd,
-        )?;
+            };
+            let mut discovered = discovery::resolve(files, &filters, cwd)?;
+            if !config.overrides.is_empty()
+                && discovered.errors.is_empty()
+                && !discovery_notes.traversal_failed()
+            {
+                override_inventory =
+                    override_paths(args, whole_project, &root, &filters, cwd, &mut discovered);
+            }
+            discovered
+        };
         loaded = Some((config, root));
         for error in discovered.errors {
             discovery_notes.error(error);
@@ -1791,9 +2022,6 @@ fn prepare_inputs(
             .map(|argument| inputs::from_argument(cwd, argument))
             .collect()
     };
-    if !hook.rejected_directory {
-        validate_override_scope(args, whole_project)?;
-    }
     validate_inputs(args, &inputs)?;
     if args.uses_baseline() {
         for input in &mut inputs {
@@ -1808,24 +2036,33 @@ fn prepare_inputs(
         validate_baseline_output(args, &inputs, cwd)?;
     }
     Ok(PreparedInputs {
-        whole_project: whole_project && !discovery_notes.traversal_failed(),
         discovery_notes,
         inputs,
         loaded,
+        override_inventory,
     })
 }
 
-fn validate_override_scope(args: &Arguments, whole_project: bool) -> Result<(), String> {
-    if args.error_on.contains(&DiscoveryWarning::UnmatchedOverride) && !whole_project {
-        if args.pre_commit {
-            return Err("--error-on unmatched-override needs a whole-project check. Run `omnicaliber check --force-exclude --error-on unmatched-override .` without --pre-commit.".into());
-        }
-        return Err(
-            "--error-on unmatched-override requires a directory input that contains the configuration's directory"
-                .into(),
-        );
+/// Search unchanged paths without adding them to the check or fix list.
+fn override_paths(
+    args: &Arguments,
+    whole_project: bool,
+    root: &std::path::Path,
+    filters: &discovery::Filters<'_>,
+    cwd: &std::path::Path,
+    discovered: &mut discovery::Discovery,
+) -> Option<Vec<PathBuf>> {
+    if whole_project {
+        return Some(Vec::new());
     }
-    Ok(())
+    if !args.error_on.contains(&DiscoveryWarning::UnmatchedOverride) {
+        return None;
+    }
+    let walk = discovery::walk(root, None, filters, cwd);
+    if args.verbose {
+        eprintln!("Override inventory: {} project paths", walk.found.len());
+    }
+    Some(discovered.add_inventory(walk, cwd))
 }
 
 fn validate_inputs(args: &Arguments, inputs: &[RunInput]) -> Result<(), String> {
@@ -2074,6 +2311,9 @@ mod tests {
 
     use super::*;
 
+    // Use the configuration review checklist before accepting a new command surface.
+    // Which controls overlap or conflict? What paths does each cover?
+    // What happens when the selection is empty?
     #[test]
     fn reviewed_command_surface() {
         fn visit(command: &clap::Command, path: &str, rows: &mut Vec<String>) {
@@ -2083,7 +2323,7 @@ mod tests {
                 && path != "omnicaliber"
             {
                 assert!(
-                    matches!(command.get_name(), "pack" | "plugin" | "rule"),
+                    matches!(command.get_name(), "pack" | "plugin" | "reference" | "rule"),
                     "review new command group {path} for overlap"
                 );
             }
@@ -2143,7 +2383,7 @@ mod tests {
             rows.join("\n"),
             r"omnicaliber
 omnicaliber baseline-diff <old> <new> output-format=text|json
-omnicaliber check <files> accounting-report base baseline budget cache-diagnostics cache-dir cache-namespace cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet rule rule-coverage sandbox-only save-run show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds worker-cache worker-cache-scope worktree-cache write-baseline
+omnicaliber check <files> accounting-report base baseline budget cache-diagnostics cache-dir cache-namespace cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet rule rule-coverage sandbox-only save-run selection=strict|configured show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds worker-cache worker-cache-scope worktree-cache write-baseline
 omnicaliber component-host
 omnicaliber describe <files> check-guidance config format no-ignore output-format=json|text|markdown|guidance rule
 omnicaliber mcp allow-config-commands budget cache-dir cache-namespace cache-ttl-seconds env-file no-cache no-env-file root
@@ -2161,13 +2401,15 @@ omnicaliber plugin read-source <fetcher> <url> config enumerate
 omnicaliber plugin test-component <manifest> <files> output-format=text|json|sarif
 omnicaliber plugin test-suite <suites> cache-dir no-cache
 omnicaliber plugin update <repository> approve export tag
+omnicaliber reference
+omnicaliber reference preview <file> config project
 omnicaliber rule
-omnicaliber rule explain <id>
+omnicaliber rule explain <id> config for
 omnicaliber rule list
 omnicaliber run-diff <old> <new> output-format=text|json
 omnicaliber server allow-config-commands root
 omnicaliber suggest <files> budget cache cache-namespace config env-file generation-config max-candidates model no-env-file no-ignore output-format=text|json plan rule
-omnicaliber test <suite> budget"
+omnicaliber test <suite> budget case"
         );
     }
 

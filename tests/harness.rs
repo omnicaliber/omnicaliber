@@ -541,6 +541,54 @@ async fn a_case_reads_the_projects_that_the_configuration_names() {
     assert!(outcome.passed(), "{:?}", outcome.cases);
 }
 
+#[tokio::test]
+async fn local_cases_validate_project_inputs_for_each_suite_run() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let rule = "omnicaliber/json-schema";
+    fs::write(
+        root.join("config.json"),
+        json!({
+            "project": "references.json",
+            "rules": {rule: {"options": {"schema": {"type": "object"}}}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let cases = ["one", "two"].map(|name| {
+        json!({
+            "rule": rule, "name": name, "path": "input.yaml", "text": "key: value", "expect": []
+        })
+    });
+    let path = root.join("suite.json");
+    fs::write(
+        &path,
+        json!({"config":"config.json", "cases": cases}).to_string(),
+    )
+    .unwrap();
+    let suite = Suite::load(&path).unwrap();
+    let cancel = Cancellation::default();
+    let project = root.join("references.json");
+    for valid in [false, true, false] {
+        let inputs = json!({"projects": [{"name": "local", "root": if valid {"."} else {"missing-root"}, "revision":"test"}]});
+        fs::write(&project, inputs.to_string()).unwrap();
+        let result = suite.run(common::registry(), None, &cancel).await.unwrap();
+        assert_eq!(result.cases.len(), 2);
+        for case in result.cases {
+            if valid {
+                assert!(case.failure.is_none(), "{case:?}");
+            } else {
+                assert!(
+                    case.failure
+                        .as_deref()
+                        .is_some_and(|error| error.contains("missing-root")),
+                    "{case:?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn silence_is_required_for_each_rule() {
     let suite = Scratch::new(&json!({

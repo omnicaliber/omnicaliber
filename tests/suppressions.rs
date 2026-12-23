@@ -68,6 +68,13 @@ fn reports_only_directives_that_suppressed_nothing() {
     assert_eq!(dead.len(), 1);
     assert!(dead[0].message.contains("omnicaliber/no-em-dash"));
     assert!(dead[0].fix.is_some());
+    assert!(dead[0].message.contains("targets line 2"));
+    let dead = unused(
+        "<!-- omnicaliber-disable-next-line: temporary\nexception -->\n\nvisible—dash",
+        &rules,
+    );
+    assert_eq!(dead.len(), 1);
+    assert!(dead[0].message.contains("targets line 3"));
 }
 
 #[test]

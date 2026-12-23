@@ -77,6 +77,8 @@ pub struct SelectedInput {
 pub enum Reject {
     /// Fail the plan, so that nothing runs.
     Plan,
+    /// Skip disabled or unconfigured rules per input. All other selection errors fail the plan.
+    SkipDisabled,
     /// Fail the input and run the others. This also rejects an input that has no
     /// text to edit, for a host that proposes fixes.
     Input,
@@ -163,7 +165,7 @@ pub struct RunPlan {
     inputs: Vec<SelectedInput>,
     /// The inputs that only file-set rules can read, by their place among all inputs.
     members: BTreeMap<usize, RunInput>,
-    due: DueFileSets,
+    due: Box<DueFileSets>,
     skips: Applicability,
     /// The rules that the caller named.
     selected: Vec<String>,
@@ -286,7 +288,11 @@ impl RunPlan {
         let mut skips = Applicability::for_run(&due);
         let mut planned = Vec::new();
         let mut members = BTreeMap::new();
-        let mut select = host.configuration().plan_selections(selected);
+        let only_enabled = reject == Reject::SkipDisabled;
+        if only_enabled {
+            host.configuration().check_selected_ids(selected)?;
+        }
+        let mut select = host.configuration().plan_selections(selected, only_enabled);
         for (place, input) in inputs.into_iter().enumerate() {
             let target = host.plan_target(&input, &mut select, &due.rules, &due.skipped);
             let target = match target {
@@ -331,6 +337,16 @@ impl RunPlan {
             });
         }
         drop(select);
+        // A member without a document format never recorded a per-file skip.
+        if reject != Reject::Input
+            && planned.is_empty()
+            && let Some(id) = selected.iter().find(|id| {
+                Some(id.as_str()) != incoming
+                    && !due.rules.iter().any(|rule| rule.id().as_str() == *id)
+            })
+        {
+            return Err(format!("{id} can't check any input"));
+        }
         if let Some(incoming) = incoming {
             let ordinary: Vec<_> = selected
                 .iter()
@@ -350,7 +366,7 @@ impl RunPlan {
             incoming: None,
             inputs: planned,
             members,
-            due,
+            due: Box::new(due),
             skips,
             selected: selected.to_vec(),
             shows_skips,
@@ -533,7 +549,7 @@ pub struct Run {
     discovery: Option<Incoming>,
     host: Arc<Host>,
     inputs: Vec<SelectedInput>,
-    due: DueFileSets,
+    due: Box<DueFileSets>,
     skips: Applicability,
     shows_skips: bool,
     models: Models,

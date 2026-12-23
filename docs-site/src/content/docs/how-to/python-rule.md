@@ -536,6 +536,28 @@ Its span covers the right operand. It has no literal parts.
 If your rule needs the final menu, report an incomplete check.
 The first tuple alone cannot establish which links the menu contains.
 
+<!-- TODO(release:0.16.0): Verify that Python reports conditional and item writes. -->
+
+**Unreleased.** To try these checks, [build the CLI from `main`](/how-to/build-cli/).
+
+A write inside an `if` block gives the reason `conditional assignment`.
+A write to `POST["url"]` gives a declaration for `POST` with the reason `subscript assignment`.
+Both values are `not-evaluable`. Both leave `parts` empty.
+
+### Read an operand or a computed key
+
+<!-- TODO(release:0.16.0): Verify that workers receive operands and computed keys. -->
+
+**Unreleased.** [Build the CLI from `main`](/how-to/build-cli/) and use the matching worker package.
+
+For `MENU += ("News",)`, check that `declaration.operator` is `"+="`.
+Read `declaration.operand` for the tuple and its child string.
+Use the child's `evidence` to cite `"News"`. The final menu remains unknown.
+
+For `{ [AutomationReasons.OS_IDLE]: { weight: 0.5 } }`, find the object with `computed_key_reference` equal to `"AutomationReasons.OS_IDLE"`.
+Its `computed_key_evidence` points to the name. Its child with `key` equal to `"weight"` holds the number.
+For a dotted name in a value, read the leaf's `reference`.
+
 ### If a worker method is missing
 
 If Python reports an `AttributeError` for `declare_dependencies` or `report_subjects`, check the worker version that the script uses.

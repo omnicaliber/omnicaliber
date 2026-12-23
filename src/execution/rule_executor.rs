@@ -626,6 +626,9 @@ pub(crate) fn other_stage(rules: &[crate::rules::Rule]) -> Option<&OtherStage> {
     })
 }
 
+/// Diagnostic for directives left unjudged when a selected check fails.
+pub const INCOMPLETE_FINALIZATION: &str = "suppression finalization requires complete evaluation of selected checks; directives remain unjudged";
+
 pub(crate) fn incomplete_finalizer(
     document: &(impl TextSource + ?Sized),
     rules: &[crate::rules::Rule],
@@ -635,10 +638,14 @@ pub(crate) fn incomplete_finalizer(
         .iter()
         .filter(|rule| matches!(rule.executor(), Executor::SuppressionFinalizer(_)))
     {
-        result.merge(attribute(CheckResult {
-            errors: vec!["suppression finalization requires complete evaluation of selected checks; directives remain unjudged".into()],
-            ..CheckResult::default()
-        }, document, rule.id()));
+        result.merge(attribute(
+            CheckResult {
+                errors: vec![INCOMPLETE_FINALIZATION.into()],
+                ..CheckResult::default()
+            },
+            document,
+            rule.id(),
+        ));
     }
     result
 }

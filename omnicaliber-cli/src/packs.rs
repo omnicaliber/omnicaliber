@@ -8,33 +8,52 @@ const ID: &str = "adr@1";
 const CONFIG: &str = "omnicaliber.json";
 const PROJECT: &str = "omnicaliber-project.json";
 
+fn examples(action: &str, approval: &str) -> String {
+    format!(
+        r#"For local JSON and GitHub, review the rules with pack inspect and set DIGEST to source.sha256.
+Policy approval never authorizes executable plugins. Use plugin add separately.
+
+Examples (set REPO to https://github.com/OWNER/REPO and TAG to the release tag):
+  omnicaliber pack {action} adr@1 --records docs/decisions
+  omnicaliber pack {action} ./team.json{approval}
+  omnicaliber pack {action} "$REPO" --tag "$TAG"{approval}"#
+    )
+}
+
 #[derive(clap::Subcommand)]
 pub(crate) enum Command {
     /// List bundled policies as JSON.
     List,
     /// Print the effective configuration and check input availability.
+    #[command(after_help = examples("inspect", ""))]
     Inspect(Mapping),
     /// Run the selected rules without reading project configuration.
+    #[command(after_help = examples("try", r#" --approve "$DIGEST""#))]
     Try(Mapping),
     /// Create project files without overwriting existing policy.
+    #[command(after_help = examples("init", r#" --approve "$DIGEST""#))]
     Init(Mapping),
 }
 
 #[derive(clap::Args)]
 pub(crate) struct Mapping {
-    /// Bundled pack ID, JSON file path or GitHub repository URL.
+    /// Bundled adr@1, local .json file or GitHub repository URL.
     id: String,
-    /// Select an exact GitHub release instead of the latest stable release.
-    #[arg(long)]
+    /// Select a release by tag. Defaults to the latest stable release.
+    #[arg(long, help_heading = "GitHub only")]
     tag: Option<String>,
-    /// Require the inspected SHA-256 for files or GitHub packs. Mandatory for init.
-    #[arg(long)]
+    /// Match the policy SHA-256. Optional for inspect and try, required for init.
+    #[arg(
+        long,
+        help_heading = "Local JSON and GitHub only",
+        value_name = "SHA256"
+    )]
     approve: Option<String>,
-    /// Directory of numbered decisions. Defaults to docs/decisions for adr@1.
-    #[arg(long)]
+    /// Directory of numbered decisions. Defaults to docs/decisions.
+    #[arg(long, help_heading = "Bundled adr@1 only")]
     records: Option<String>,
     /// Required level-two heading. Repeat to replace the bundled set.
-    #[arg(long = "section")]
+    #[arg(long = "section", help_heading = "Bundled adr@1 only")]
     sections: Vec<String>,
 }
 
@@ -103,6 +122,24 @@ fn decisions(dir: &str, sections: &[String]) -> Result<Snapshot, String> {
     })
 }
 
+fn bundled(mapping: &Mapping) -> Result<Snapshot, String> {
+    if mapping.tag.is_some() {
+        return Err("--tag requires a GitHub URL".into());
+    }
+    if mapping.approve.is_some() {
+        return Err("--approve requires a local JSON file or GitHub URL. Omit it for adr@1".into());
+    }
+    let sections = if mapping.sections.is_empty() {
+        vec!["Context".into(), "Decision".into(), "Consequences".into()]
+    } else {
+        mapping.sections.clone()
+    };
+    decisions(
+        mapping.records.as_deref().unwrap_or("docs/decisions"),
+        &sections,
+    )
+}
+
 pub(crate) async fn run(command: Command) -> Result<u8, String> {
     let (Command::Inspect(mapping) | Command::Try(mapping) | Command::Init(mapping)) = &command
     else {
@@ -110,18 +147,7 @@ pub(crate) async fn run(command: Command) -> Result<u8, String> {
         return Ok(0);
     };
     let snapshot = if mapping.id == ID {
-        if mapping.tag.is_some() || mapping.approve.is_some() {
-            return Err("--tag and --approve require a GitHub URL".into());
-        }
-        let sections = if mapping.sections.is_empty() {
-            vec!["Context".into(), "Decision".into(), "Consequences".into()]
-        } else {
-            mapping.sections.clone()
-        };
-        decisions(
-            mapping.records.as_deref().unwrap_or("docs/decisions"),
-            &sections,
-        )?
+        bundled(mapping)?
     } else {
         github::resolve(mapping, matches!(command, Command::Init(_)))
             .await

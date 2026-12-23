@@ -1909,6 +1909,13 @@ async fn project_policy_distinguishes_levels_exemptions_and_silence() {
     for detail in ["1 error", "1 warning", "expected disabled"] {
         assert!(errors.contains(detail), "{errors}");
     }
+    let mut empty = cases.clone();
+    empty[0]["expect"][0]["findings"] = json!([]);
+    assert!(project.policy(empty, 2).await.contains(r#""lines": []"#));
+    let error = project
+        .policy_suite(json!({"cases":cases,"reuse_workers":true}), 2, &[])
+        .await;
+    assert!(error.contains(r#""reuse_workers": ["phrases"]"#), "{error}");
     let mut fewer = cases.clone();
     fewer[0]["expect"][0]["findings"]
         .as_array_mut()
@@ -2034,12 +2041,21 @@ async fn project_policy_checks_the_only_failure_and_surviving_findings() {
         "expect":[{"rule":"omnicaliber/no-em-dash","lines":[1]}]}]);
     let detail = project.policy(cases.clone(), 0).await;
     assert!(
-        detail.contains("INCOMPLETE") && detail.contains("missing title"),
+        detail.contains("EXPECTED STOP") && detail.contains("missing title"),
         "{detail}"
     );
-    let mut wrong = cases.clone();
-    wrong[0]["expect"][0]["lines"] = json!([2]);
-    project.policy(wrong, 1).await;
+    let mut wrong = cases[0].clone();
+    wrong["name"] = json!("wrong level");
+    wrong["expect"][0] =
+        json!({"rule":"omnicaliber/no-em-dash","findings":[{"line":2,"severity":"error"}]});
+    let mixed = project.policy(json!([cases[0], wrong]), 1).await;
+    assert_eq!(mixed.matches("FAIL ").count(), 1, "{mixed}");
+    assert!(
+        mixed.contains("FAIL wrong level")
+            && mixed.contains("expected [line 2 error], actual [line 1 warning]"),
+        "{mixed}"
+    );
+    assert!(!mixed.contains("INCOMPLETE"), "{mixed}");
     for (key, value) in [
         ("rule", "omnicaliber/no-em-dash"),
         ("status", "inconclusive"),
@@ -2092,7 +2108,11 @@ async fn plugin_suite_matches_a_worker_error_and_a_finding_together() {
         assert_eq!(output.status.code(), Some(status), "{output:?}");
         let stdout = String::from_utf8(output.stdout).unwrap();
         if status == 0 {
-            assert!(stdout.contains("title required"), "{stdout}");
+            assert!(
+                stdout.contains("expected stop:") && stdout.contains("title required"),
+                "{stdout}"
+            );
+            assert!(!stdout.contains("fixture failed"), "{stdout}");
             cases[1]["expect"][0]["severity"] = json!("error");
         } else if status == 1 {
             assert!(

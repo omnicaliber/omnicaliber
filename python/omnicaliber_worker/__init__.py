@@ -218,6 +218,9 @@ class LiteralPart:
     kind: str
     value: DeclaredValue | None
     reference: str | None
+    computed_key_text: str | None
+    computed_key_reference: str | None
+    computed_key_evidence: Field | Evidence | None
     evidence: Field | Evidence
 
 
@@ -230,6 +233,8 @@ class Declaration:
     value_evidence: Field | Evidence | None
     comment: LeadingComment | None
     parts: tuple[LiteralPart, ...]
+    operator: str | None
+    operand: tuple[LiteralPart, ...]
     evidence: Field | Evidence
 
 
@@ -315,7 +320,12 @@ class Invocation(_TargetCount):
                         item["id"],
                         item.get("value_id"),
                         item.get("comment_id"),
-                        *(part["id"] for part in item.get("parts", ())),
+                        *(
+                            identifier
+                            for field in ("parts", "operand")
+                            for part in item.get(field, ())
+                            for identifier in (part["id"], part.get("computed_key_id"))
+                        ),
                     )
                     if fact
                 ]
@@ -418,6 +428,25 @@ class Invocation(_TargetCount):
         def scalar(value: dict) -> DeclaredValue:
             return DeclaredValue(value["kind"], value.get("value"), value.get("reason"))
 
+        def parts(nodes: list[dict]) -> tuple[LiteralPart, ...]:
+            return tuple(
+                LiteralPart(
+                    part["id"],
+                    part.get("parent"),
+                    part.get("key"),
+                    part["kind"],
+                    scalar(part["value"]) if "value" in part else None,
+                    part.get("reference"),
+                    part.get("computed_key_text"),
+                    part.get("computed_key_reference"),
+                    self.evidence(name, part["computed_key_id"])
+                    if "computed_key_id" in part
+                    else None,
+                    self.evidence(name, part["id"]),
+                )
+                for part in nodes
+            )
+
         return DeclarationsView(
             projection["complete"],
             tuple(
@@ -435,18 +464,9 @@ class Invocation(_TargetCount):
                     if item.get("comment_id") is not None
                     and item.get("comment") is not None
                     else None,
-                    tuple(
-                        LiteralPart(
-                            part["id"],
-                            part.get("parent"),
-                            part.get("key"),
-                            part["kind"],
-                            scalar(part["value"]) if "value" in part else None,
-                            part.get("reference"),
-                            self.evidence(name, part["id"]),
-                        )
-                        for part in item.get("parts", ())
-                    ),
+                    parts(item.get("parts", [])),
+                    item.get("operator"),
+                    parts(item.get("operand", [])),
                     self.evidence(name, item["id"]),
                 )
                 for item in projection["declarations"]

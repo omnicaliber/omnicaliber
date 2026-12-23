@@ -1,0 +1,18 @@
+{
+  "config": "policy.json",
+  "reuse_workers": ["phrases"],
+  "cases": [
+    {
+      "name": "runtime wording",
+      "path": "post.md",
+      "fixture": "sample.md",
+      "expect": [{ "rule": "phrases/avoid", "lines": [4] }]
+    },
+    {
+      "name": "inline wording",
+      "path": "post.md",
+      "text": "Build each post at runtime.",
+      "expect": [{ "rule": "phrases/avoid", "lines": [1] }]
+    }
+  ]
+}

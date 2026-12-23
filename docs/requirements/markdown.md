@@ -37,6 +37,22 @@ visibility: public
   spans shall return `None`.
 - Parsing shall require no file access or network access.
 
+## Section bodies
+
+For [required sections](rules.md#required-sections), use the original bytes
+between top-level headings. Ignore Unicode whitespace, parsed HTML comments
+in Markdown and MDX expressions that contain only whitespace, line comments
+or block comments. Count any other source,
+including a code example or a list. A quoted heading belongs to the quote.
+It cannot end the surrounding section.
+
+[Research on book segmentation](https://aclanthology.org/D17-1077/) assigns
+structural labels to pages. We keep structure separate from content quality
+but use the explicit heading ranks in Markdown. Page classification gives
+no evidence that a subsection title alone answers a template question.
+Ignoring comments lets authors leave instructions in an empty section.
+Removing comment syntax from raw text would also hide literal examples.
+
 ## Acceptance cases
 
 For `Café`, EOF has byte offset 5 and column 6; an offset inside the two-byte

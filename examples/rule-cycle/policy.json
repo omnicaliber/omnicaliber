@@ -1,0 +1,7 @@
+{
+  "project": "project.json",
+  "plugins": [{ "manifest": "../plugins/phrases.json", "version": "1.0.0" }],
+  "rules": {
+    "phrases/avoid": { "options": { "phrase": "runtime" } }
+  }
+}

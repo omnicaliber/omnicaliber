@@ -4,6 +4,7 @@ import type {
   InputCheckRequest,
   InputFinding,
   InputsChecked,
+  LiteralPart,
   TargetOutcome,
 } from '../../../schemas/worker-protocol/typescript/worker-protocol.ts';
 import type { WorkerDecisions } from './decisions.ts';
@@ -217,7 +218,9 @@ export class Invocation {
             item.id,
             item.value_id,
             item.comment_id,
-            ...(item.parts ?? []).map((part) => part.id),
+            ...[...(item.parts ?? []), ...(item.operand ?? [])].flatMap(
+              (part) => [part.id, part.computed_key_id],
+            ),
           ].filter((id): id is string => id !== undefined),
         );
         return { ids, targets: ids };
@@ -383,6 +386,23 @@ export class Invocation {
   */
   declarations(name: string) {
     const projection = this.#projection(name, 'omnicaliber/declarations@1');
+    const parts = (nodes: LiteralPart[] = []) =>
+      Object.freeze(
+        nodes.map((part) =>
+          Object.freeze({
+            ...part,
+            value:
+              part.value === undefined
+                ? undefined
+                : Object.freeze({ ...part.value }),
+            evidence: this.evidence(name, part.id),
+            computedKeyEvidence:
+              part.computed_key_id === undefined
+                ? undefined
+                : this.evidence(name, part.computed_key_id),
+          }),
+        ),
+      );
     return Object.freeze({
       complete: projection.complete,
       errors: Object.freeze([...projection.errors]),
@@ -393,18 +413,9 @@ export class Invocation {
             name: item.name,
             kind: item.kind,
             value: Object.freeze({ ...item.value }),
-            parts: Object.freeze(
-              (item.parts ?? []).map((part) =>
-                Object.freeze({
-                  ...part,
-                  value:
-                    part.value === undefined
-                      ? undefined
-                      : Object.freeze({ ...part.value }),
-                  evidence: this.evidence(name, part.id),
-                }),
-              ),
-            ),
+            parts: parts(item.parts),
+            operator: item.operator,
+            operand: parts(item.operand),
             valueEvidence:
               item.value_id === undefined
                 ? undefined

@@ -117,6 +117,26 @@ In the Python example, change `("b", "a")` to `("b", "a", "a")`.
 Run the check again. The extra `"a"` causes a finding.
 The message shows each list in its original order, so you can compare it with the source.
 
+## Compare a list with a set
+
+<!-- TODO(release:0.16.0): Verify that sync compares constants and sets. -->
+
+**Unreleased.** To try these comparisons, [build the CLI from `main`](/how-to/build-cli/).
+
+```typescript
+const TIMEOUT = 408;
+// omnicaliber-sync: settings.py#RETRY
+const RETRY = new Set([TIMEOUT, 425, 429]);
+```
+
+In `settings.py`, write `RETRY = [429, 408, 425]`.
+Order can vary when either side is a set. Repeated set entries count once.
+Adding another `408` to the list causes a mismatch.
+
+Use an earlier TypeScript `const` with a scalar literal in the same file.
+Another binding or assignment to that name or `Set` can prevent comparison.
+Python set literals also work. Calls such as `frozenset(...)` and imported names remain unknown.
+
 ## Check only the changed setting
 
 Use CLI 0.12.0 or later.

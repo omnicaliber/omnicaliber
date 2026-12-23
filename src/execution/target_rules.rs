@@ -7,7 +7,7 @@ use super::{
     views::{self, Inapplicable},
 };
 use crate::{
-    config::Selected,
+    config::{PathSelection, Selected},
     formats::Format,
     plugins::{FileSetRule, Host},
     rule_id::RuleId,
@@ -52,7 +52,7 @@ impl Host {
     ) -> Result<TargetRules, String> {
         self.plan_target(
             input,
-            &mut self.configuration().plan_selections(selected),
+            &mut self.configuration().plan_selections(selected, false),
             file_sets,
             without_members,
         )
@@ -61,7 +61,7 @@ impl Host {
     pub(super) fn plan_target(
         &self,
         input: &RunInput,
-        select: &mut impl FnMut(Option<&std::path::Path>) -> Result<(Selected, bool), String>,
+        select: &mut impl FnMut(Option<&std::path::Path>) -> Result<PathSelection, String>,
         file_sets: &[FileSetRule],
         without_members: &[RuleId],
     ) -> Result<TargetRules, String> {
@@ -72,12 +72,20 @@ impl Host {
         {
             return Ok(TargetRules::MemberOnly);
         }
-        let (mut rules, fields) = select(path)?;
+        let PathSelection {
+            mut rules,
+            fields,
+            disabled,
+        } = select(path)?;
         let format = match format {
             Ok(format) => format,
             Err(error) => return Ok(TargetRules::Unreadable(error, rules.ids())),
         };
         let mut skipped = views::inapplicable(format, path, &rules.builtin, fields)?;
+        skipped.extend(disabled.into_iter().map(|rule| Inapplicable {
+            rule,
+            reason: "disabled or unconfigured for this path".into(),
+        }));
         for rule in &rules.workers {
             if let Some(reason) = self.worker_rejection(path, rule.id())? {
                 skipped.push(Inapplicable {

@@ -11,6 +11,9 @@ pub(crate) struct Options {
     /// Heading level shared by all required sections.
     #[schemars(range(min = 1, max = 6))]
     level: u8,
+    /// Require content under each matching Markdown or MDX heading.
+    #[serde(default)]
+    require_body: bool,
 }
 
 pub(crate) struct Definition;
@@ -25,11 +28,11 @@ impl RuleDefinition for Definition {
         Metadata {
             id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/required-sections"),
             docs: omnicaliber_core::rules::catalog::RuleDoc {
-                summary: "A required section heading is missing at the configured level.",
+                summary: "A required section is missing or lacks required content.",
                 rationale: "A title and valid metadata can hide missing sections in a specification.",
-                fix: "Add the named heading or correct its spelling, case or level.",
+                fix: "Check the heading spelling, case and level. Add content when require_body is enabled.",
                 limitations: &[
-                    "Allows extra, repeated and empty sections in any order. Markdown headings inside containers do not count.",
+                    "Allows extra and repeated sections in any order. Heading checks ignore Markdown containers. Only Markdown and MDX support require_body. Subsection content counts.",
                 ],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Headings,
@@ -42,7 +45,7 @@ impl RuleDefinition for Definition {
             available_in_browser: true,
             supports_comment_bodies: false,
             on_by_default: false,
-            semantics: "3".into(),
+            semantics: "4".into(),
         }
     }
 
@@ -74,6 +77,23 @@ impl RuleDefinition for Definition {
                         };
                     }
                 };
+                let mut result = CheckResult::default();
+                if options.require_body {
+                    match artifact.section_body_offsets() {
+                        Ok(offsets) => check_bodies(
+                            &options,
+                            facts.headings(),
+                            &offsets,
+                            &mut result,
+                            |start| suppressions.suppressed(source, RULE, start),
+                        ),
+                        Err(error) => {
+                            result.errors.push(
+                                format!("cannot check required section bodies: {error}").into(),
+                            );
+                        }
+                    }
+                }
                 let level = options.level;
                 let mut present = std::collections::HashSet::new();
                 let mut candidates = std::collections::HashMap::new();
@@ -86,7 +106,6 @@ impl RuleDefinition for Definition {
                         .and_modify(|candidate| *candidate = None)
                         .or_insert(Some(heading));
                 }
-                let mut result = CheckResult::default();
                 for name in &options.names {
                     if present.contains(name.as_str()) {
                         continue;
@@ -147,5 +166,59 @@ fn section_code(level: u8, name: &str) -> String {
 /// # Errors
 /// Rejects blank or repeated names, an empty list or a level outside 1 to 6.
 pub fn build(names: Vec<String>, level: u8) -> Result<omnicaliber_core::rules::Rule, String> {
-    omnicaliber_core::rule_definition::configure_typed::<Definition>(Options { names, level })
+    omnicaliber_core::rule_definition::configure_typed::<Definition>(Options {
+        names,
+        level,
+        require_body: false,
+    })
+}
+
+fn check_bodies(
+    options: &Options,
+    headings: &[omnicaliber_core::artifacts::headings::Heading],
+    offsets: &[usize],
+    result: &mut omnicaliber_core::rules::CheckResult,
+    suppressed: impl Fn(usize) -> bool,
+) {
+    use omnicaliber_core::{
+        artifacts::headings::HeadingLocation, execution::Finding, rule_id::RuleId,
+    };
+    let level = u32::from(options.level);
+    let mut boundary = usize::MAX;
+    for heading in headings
+        .iter()
+        .rev()
+        .filter(|h| h.top_level && h.level.get() <= level)
+    {
+        let HeadingLocation::Text(span) = &heading.location else {
+            result
+                .errors
+                .push("section bodies require text locations".into());
+            return;
+        };
+        let end = boundary;
+        boundary = span.start;
+        if heading.level.get() != level || !options.names.contains(&heading.text) {
+            continue;
+        }
+        let next = offsets.partition_point(|&offset| offset < span.end);
+        if offsets.get(next).is_some_and(|&offset| offset < end) || suppressed(span.start) {
+            continue;
+        }
+        result.findings.push(Finding {
+            rule_id: RuleId::from_static("omnicaliber/required-sections"),
+            finding_code: Some(
+                format!("empty-{}", section_code(options.level, &heading.text)).into(),
+            ),
+            reference_type: None,
+            structured: None,
+            message: format!("Empty required H{level} section “{}”.", heading.text),
+            span: span.clone(),
+            related: Vec::new(),
+            frequency: None,
+            confidence: None,
+            fix: None,
+        });
+    }
+    result.findings.reverse();
 }

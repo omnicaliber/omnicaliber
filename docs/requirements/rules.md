@@ -532,6 +532,44 @@ enabled. An em dash is ordinary punctuation in many projects. Checking
 produce no finding from this rule. Enabling it explicitly shall report
 the dash. This repository [enables it](../../omnicaliber.json5).
 
+#### Keeping the 0.15.0 em dash policy
+
+A project that prohibits em dashes can add
+`"omnicaliber/no-em-dash": {"enabled": true}` to its existing `rules` object.
+Keep the same ID so configurations and suppression comments still refer to
+the same check. The [configuration guide](../../docs-site/src/content/docs/reference/configuration.md#keep-the-em-dash-check)
+shows how to keep other settings.
+
+With a Markdown file containing only `One &mdash; two.`, the 0.15.0 CLI
+reported one warning by default. The new defaults give no finding.
+Both runs exit 0, so a script that checks only the exit code can miss the
+loss of coverage. With either version, enabling the rule restores the
+warning and setting its severity to `error` makes the run exit 1.
+`--rule omnicaliber/no-em-dash` only narrows the enabled rules for the file.
+With the new defaults alone, that selection fails with exit code 2.
+
+[Ruff's versioning policy](https://docs.astral.sh/ruff/versioning/) treats
+promotion to stable, addition to defaults and removal from defaults as
+separate changes. We follow that distinction so a stable prose preference
+doesn't automatically produce findings for every project.
+[RuboCop reports](https://docs.rubocop.org/rubocop/latest/versioning.html#pending-cops)
+that enabling new checks on upgrade broke CI builds. It now announces
+pending checks before enabling them in the next major release.
+We give advance notice but make no such commitment for opt-in rules.
+A project's punctuation policy need never become a default.
+
+[ESLint's v9 migration guide](https://eslint.org/docs/latest/use/migrate-to-9.0.0#-eslintrecommended-has-been-updated)
+lists both additions and removals from its recommended preset. Its migration
+tool can disable new checks while leaving removed checks off. We follow the
+guide's two-way review and show the explicit setting for a removed default
+so users can preserve coverage even when CI stays green.
+
+Stylelint [deprecated formatting checks](https://stylelint.io/migration-guide/to-15/)
+and [removed them in v16](https://stylelint.io/migration-guide/to-16/).
+Formatters could handle whitespace, freeing maintainers to work on error
+detection. We keep this check available because replacing punctuation can
+change a sentence's meaning. An author must choose the wording.
+
 #### Where a rule belongs
 
 Start with a [policy pack](cli.md#sharing-documentation-presets) if existing
@@ -663,7 +701,7 @@ other files in the same run store their results. Only a host grant enables
   `max_per_1000_words`, even when disabled. `omnicaliber/no-em-dash` and `omnicaliber/unslop-jev` shall
   reject that option.
 - Unknown rule IDs and unknown configuration fields shall fail validation.
-- Selection shall restrict the enabled set. Selecting an unknown or disabled rule
+- Selection shall restrict the enabled set. By default, selecting an unknown or disabled rule
   shall fail, and so shall selecting a rule that is neither configured nor on by
   default. Duplicate selections shall run once. An empty selection shall run every
   enabled rule.
@@ -1026,9 +1064,33 @@ Validate base rules and every override before checking input. Each override must
 be valid when applied to base rules alone, including disabled rules. Invalid
 patterns, unknown rules, invalid schemas, and invalid limits fail even if the
 override matches no input. An override cannot rely on an earlier override to
-supply a required option. Effective combinations are also validated. Explicit
-rule selection retains the existing strict semantics for each input: an unknown,
-unconfigured, or disabled selection fails rather than enabling that rule.
+supply a required option. Effective combinations are also validated. By default,
+explicit selection fails on each unknown, unconfigured or disabled rule.
+
+With `check --rule ID --selection configured`, skip a known rule where the effective
+configuration disables or omits it. Record the reason as `disabled or unconfigured for this path`. Apply the usual format and service checks.
+Each named rule must still have an eligible input. Unknown IDs, invalid
+options and unreadable inputs still fail. A file-set rule still requires
+an enabled base entry and a requested member. In both modes, a member with
+no document format can satisfy a file-set rule alone. It cannot satisfy
+a second rule that needs a document.
+
+For example, a disabled `omnicaliber/required-sections` with only
+`options.level` fails validation even if an override supplies `names`.
+Put both keys in the base and set only `enabled: true` in the override.
+[Inspect the policy](cli.md#inspecting-a-disabled-rule) to compare a guide
+with an excluded draft. Inspection accepts both paths even when neither
+enables the rule. Keeping explicit selection strict prevents an empty
+selection from passing as a successful check.
+
+[Ruff distinguishes replacing a selection from extending it](https://docs.astral.sh/ruff/linter/).
+Its [migration notes](https://github.com/astral-sh/ruff/blob/main/BREAKING_CHANGES.md)
+document a change where `--select F` can re-enable an ignored `F401`.
+We reject both replacement and extension for `check --rule`. It filters
+the enabled rules. `--selection strict` and `--selection configured` differ
+only in how they handle disabled or missing entries. Otherwise a focused
+check could turn on a rule the author disabled for drafts. That risk is
+our inference from Ruff's example.
 
 ### Overrides that match no file
 
@@ -1039,26 +1101,28 @@ override to standard error, with its position in `overrides` counted from zero.
 
 - A run covers the whole project when one input is a directory that contains the
   configuration's directory, or is that directory. Both are compared after
-  resolving symlinks. Any other run normally leaves overrides unmatched, so it
-  shall report nothing. That includes a glob, files named by a hook, editor
+  resolving symlinks. Other runs shall report nothing unless `check` requests a
+  [project inventory](cli.md#focused-override-checks). That includes a glob, files named by a hook, editor
   buffers, and MCP paths.
-- A pattern selects a file when it matches one of the run's files and the
+- A pattern selects a file when it matches an input or inventory path and the
   override's `exclude` doesn't. Files named beside the directory count. Stdin
-  doesn't, because overrides never apply to it. `--rule` has no effect on this.
+  doesn't, because overrides never apply to it. Members of selected file-set
+  rules also count for overrides that configure those rules, even when
+  the batch leaves the rule idle.
 - Each pattern counts as a whole. `{docs,old-docs}/**` selects a file while `docs`
   exists, so a stale alternative inside braces goes unreported. Separate patterns
   are each checked.
 - The line shall say whether the override still applies through another pattern.
 - The line shall give the reason for each pattern. Either no file matches it, it
   matches only files that the run skips, or the override's own `exclude` covers
-  every checked file that it matches. For skipped files it shall name one. A file
+  every candidate path that it matches. For skipped files it shall name one. A file
   can be skipped because it is ignored, excluded, or of a type that
   discovery leaves out.
 - To find the reason, the host shall search the configuration's directory without
   ignore files. It shall leave out `.git` and shall not follow symlinks below that
   directory. When it meets a linked directory that a pattern's path could pass
   through, or one that it can't read, the line may say only that the pattern
-  matches no checked file.
+  matches no eligible project path.
 
 The report is a warning and shall not change the exit status or the findings.
 With `--error-on unmatched-override`, `check` shall exit 2 when it reports a
@@ -1066,8 +1130,7 @@ pattern. It shall still check the files, report their findings, and write the fi
 that `--write-baseline` names. JSON and SARIF reports from `check` shall list
 each pattern as a [command notification](cli.md#command-outcome), at level `error`
 with the option and `warning` without it. The document from `describe` shall not,
-because it describes rules and has no outcome. The option shall fail at once when the run doesn't cover the whole
-project, because passing would claim a check that never ran. It conflicts with
+because it describes rules and has no outcome. The option shall collect project evidence on focused runs. It conflicts with
 `--watch`. Watch mode shall report no unmatched overrides, because it fixes its
 list of files when it starts.
 
@@ -1077,6 +1140,16 @@ Two other kinds of pattern get no such report:
   more files, so the mistake shows up in the findings.
 - **`documents` in a [reference type](references.md).** It matches files in the
   project inventory, which isn't the list of files that a run checks.
+
+The [ESLint migration guide](https://eslint.org/docs/latest/use/configure/migration-guide#ignoring-files)
+documents a change in scope. Matching a nested `temp.js` now requires
+`**/temp.js` in flat config. We reuse discovery filters for the extra walk
+because a separate matcher could count an ignored file and hide a stale
+pattern. [ESLint warns and skips](https://eslint.org/docs/latest/use/configure/ignore#ignored-file-warnings)
+when given an ignored file directly. We count explicit inputs because the
+CLI checks them. Otherwise an override could appear stale while it applies
+to a requested file. `--no-ignore` disables ignore files for the walk.
+`--force-exclude` extends top-level exclusions to explicit paths.
 
 #### Unmatched overrides in other tools
 
@@ -1459,6 +1532,22 @@ Save this suite beside the configuration.
 }
 ```
 
+For multiline input, replace `text` with `"fixture": "sample.md"`. Each case
+shall supply exactly one of these fields. Read the selected fixture as UTF-8
+relative to the suite. Report the case, logical path, source path and read
+error if loading fails. Continue with other selected cases. A missing file
+cannot supply evidence for a clean result.
+
+The [example suite](../../examples/rule-cycle/suite.json) checks two versions
+of `post.md`. The multiline sample puts the phrase on line four. Inline text
+puts it on line one. From the repository root, run both commands and compare
+the result for the first case.
+
+```sh
+omnicaliber test examples/rule-cycle/suite.json
+omnicaliber test examples/rule-cycle/suite.json --case 'runtime wording'
+```
+
 The runner shall resolve `config` from the suite directory and each literal
 `path` from the configuration directory. Absolute fixture paths and parent
 steps are invalid. Each case supplies one text file in memory. The host shall
@@ -1528,6 +1617,29 @@ worker on the same fixture.
   criteria concern access control. They do not establish how to merge
   file overrides or whether these two paths cover every intended filename.
 
+### How rule authors choose inputs and cases
+
+- [pytest fixtures](https://docs.pytest.org/en/stable/how-to/tmp_path.html)
+  give each test a private directory. Keep isolation in memory so an author
+  can test a checkout path without copying its neighbors. Adopt exact
+  [node selection](https://docs.pytest.org/en/stable/how-to/usage.html)
+  using the existing unique name. A substring could select both versions.
+- [ESLint RuleTester](https://eslint.org/docs/latest/integrate/nodejs-api#ruletester)
+  pairs code with a filename and supports `only` in some test frameworks.
+  Keep the logical filename. Put selection on the command line so a committed
+  debug edit cannot silently narrow the suite.
+- [Semgrep](https://docs.semgrep.dev/writing-rules/testing-rules) places
+  expectations in comments beside real source. Keep source files to spare
+  blog authors a JSON escaping script. Keep assertions outside them because
+  comments change line numbers and some formats forbid them.
+- [OPA](https://www.openpolicyagent.org/docs/policy-testing) can load data
+  files recursively and select tests by regular expression. Require explicit
+  sources and exact names so a neighboring file cannot become a case.
+  Selecting one case does not supply missing members of a comparison.
+  In the Shield example, an author still decides which patterns are
+  optional. Inventing filler files in the loader could hide a missing
+  required input.
+
 ### Reuse in project policy tests
 
 Add `reuse_workers` only for plugins that can handle independent requests.
@@ -1559,10 +1671,40 @@ A plugin that remembers the first phrase would miss the second finding.
 Leave it off the list. The [worker isolation rules](#worker-isolation-between-cases)
 apply to every export, including adapters that the case never names.
 
+### Time to rerun a policy case
+
+On an Apple Silicon checkout of this repository based on `da5b4155`, the
+unoptimized CLI took 116 ms for one selected case and 352 ms for ten with
+worker reuse. Without reuse the ten took 981 ms. Each figure is the median
+of five fresh invocations after one warmup on macOS. Each invocation followed
+an edit to the last paragraph. Timing excludes writing the file and building
+the CLI.
+
+To repeat the workload, copy the rule-cycle sample into a temporary suite,
+use ten differently named copies of the file case and point the project root
+at this checkout with Git ignores enabled. Run the phrases worker with its
+default interpreter. Log monotonic timestamps at module entry and around
+each call through the last yielded finding. Count module entries as launches.
+
+- Focused and full runs with reuse each launched one worker. The default
+  full run launched ten. Time from CLI invocation to first rule entry was
+  103 to 107 ms across the three medians, including host setup and Python
+  startup. The phrase search and finding construction together took about
+  0.15 ms for one case and 1.5 to 1.6 ms for ten.
+- Each selected case still reads its fixture, prepares a run, parses input
+  and exchanges worker messages. A policy that needs project references
+  can also rebuild its inventory. The timers cannot apportion the remaining
+  time among those steps and shutdown. These measurements concern local
+  prose checks. [Saff and Ernst](https://homes.cs.washington.edu/~mernst/pubs/ct-user-study-issta2004-abstract.html)
+  studied continuous feedback on student assignments. Their study motivates
+  quick feedback but gives no latency threshold for policy authors or evidence
+  for automatically choosing which cases to skip.
+
 ### Expected interruptions in either suite
 
 A case may name one `stop`. It is an assertion in its own right. For example,
-this project case requires a worker error and a finding from another rule.
+this project enables `omnicaliber/no-em-dash` and the `team/check` worker.
+The case requires a worker error and a finding from the prose rule.
 
 ```json
 {
@@ -1598,7 +1740,9 @@ An unrelated failure, a second error or a complete check shall
 fail the case. Setup, configuration, fixture and harness errors cannot
 satisfy `stop`.
 
-Report the incomplete evaluation and any withheld count even on success.
+Label a matched interruption as an expected stop. Keep its reason and any
+withheld count even on success. A case can match its stop and still fail a
+separate assertion.
 Compare surviving findings as usual. The project case may omit `expect`
 when it has a `stop`. It cannot require the stopped rule to be clean or
 disabled or out of scope. In a plugin suite, `stop.rule` must match the case rule. Omit
@@ -1635,6 +1779,15 @@ published behavior. We did not run the other tools against these fixtures.
   pair a line with a diagnostic level. We match each occurrence that way.
   An exit code would hide which finding changed. Requiring every unrelated
   diagnostic would couple the article case to other project rules.
+- [pytest](https://docs.pytest.org/en/stable/how-to/skipping.html) marks an
+  expected failure with `XFAIL` and can show its reason in the summary.
+  We adopt the distinct label and always print the reason. In one project’s
+  suite, fifteen passing cases said `fixture failed`. A reviewer looking for
+  a broken case needs to see which assertion failed.
+- [Jest](https://jestjs.io/docs/api#testfailingname-fn-timeout) passes a
+  `test.failing` test when it throws. We reject that broad match. A missing
+  executable could otherwise satisfy a test for a malformed header.
+  Like Jest, we fail the case if the expected interruption disappears.
 - [Terraform tests](https://developer.hashicorp.com/terraform/language/tests#expecting-failures)
   name the object whose custom condition should fail and reject unrelated
   failures. We require one cause and its scope. A failed condition alone
@@ -1967,6 +2120,12 @@ references and linked files. It can also look up GitHub issues. The harness conn
 model, so a case for a rule that needs one shall fail. An invalid
 [project inputs](references.md#cli-project-inputs) file shall fail every case, as it fails the
 command line, even for a rule that reads no references.
+
+For built-in checks that need no project files or fixes, `plugin test-suite`
+validates the project inputs once per suite run. It shares only success
+or failure. This avoids walking an unrelated checkout for each schema case.
+Cases that read references, use workers or file sets, or check fixes still
+build their own inventories with their fixture contents.
 
 When an override turns a [file-set rule](#rules-over-file-sets) off for the case's path, the
 rule shall still run, as it does on the command line. The override shall remove only the
@@ -2763,6 +2922,25 @@ Evidence: [routing](../../src/execution/views.rs),
 [adapter host](../../src/plugins/formats.rs), and
 [contract tests](../../omnicaliber-cli/tests/formats.rs).
 
+#### Optional Astro prose
+
+The [Astro plugin](../../javascript/plugins/astro/README.md) shall supply
+mapped prose when the project registers `astro/prose` for `.astro`. It
+shall parse components without executing project code. By default it
+checks literal template text, including nested elements in expressions,
+and excludes scripts, styles, code samples and HTML subtrees with a static
+`hidden` attribute. Match that attribute without regard to ASCII case.
+A component prop of the same name does not establish visibility.
+The adapter shall map decoded entities to their original UTF-8 ranges.
+
+Projects can include JavaScript and TypeScript comments as prose, select
+literal attributes by name and select frontmatter strings with
+`binding[*].property`. A selector applies to files declaring that
+top-level variable. Destructuring a selected binding shall fail the view.
+Each item in a selected array must have an unambiguous
+string literal for the property. Invalid selections and compiler errors
+shall fail the view. See the [worker tests](../../javascript/plugins/astro/index.test.mjs).
+
 ### Where worker rules apply
 
 Hosts shall skip and report a worker rule that can't check a file, as they do for
@@ -3190,7 +3368,7 @@ The configuration shall say which files are in each set:
   `source`, `front_matter`, and `data`. Sets may also require
   [`references`](references.md#matches-for-file-set-workers) or
   [`declarations`](#declaration-facts). Each name may appear once.
-- A rule entry shall give `files` for every set in the manifest and no others. A missing
+- A rule entry shall give `files`, `optional_files` or both for every set in the manifest and no others. A missing
   or unknown set shall fail loading, including for a disabled rule.
 - An export with `sets` shall not also have a top-level `requires` or `inputs`.
 - A rule entry shall reject `projections` and `requires` for a file-set rule, and the
@@ -3290,6 +3468,22 @@ command's arguments, on `--no-ignore`, or on `--force-exclude`.
   shall be a failed member.
 - A pattern in `files` that matches no member shall fail the rule in every run that
   selects it, whatever the inputs are. The error shall name the rule, the set, and the pattern.
+- Each set shall declare at least one pattern across both arrays. An omitted
+  array defaults to empty. An `optional_files` pattern may match zero files.
+  Only that absence is optional. Apply the same syntax, exclusions, discovery
+  errors and member checks to both lists. Report required patterns first,
+  followed by optional ones, in the existing pattern list. A newly matched
+  member can trigger the rule. An empty set can participate when another
+  set triggers it.
+
+[ADR 0082](../decisions/0082-optional-file-patterns.md) adapts
+[Bazel's `allow_empty`](https://bazel.build/reference/be/functions#glob)
+to individual patterns. We reject a run-wide switch like
+[ESLint's unmatched glob option](https://eslint.org/docs/latest/use/command-line-interface#--no-error-on-unmatched-pattern)
+for worker inputs. A fixture can omit local settings while a typo in a
+required workflow glob still fails. Neither source specifies how to handle
+an unreadable member in a worker comparison. We withhold conclusions that
+depend on it.
 
 #### When the rule runs
 
@@ -3457,7 +3651,8 @@ evidence shall appear as `relatedLocations` in SARIF.
 A rule can call `sets.declare_dependencies({})` with an older Python worker that
 lacks the method. The CLI shall recognize the Python SDK's exact `AttributeError`
 for a missing `CollectedSets.declare_dependencies` or `CollectedSets.report_subjects`
-during comparison, or `Member.declare_dependencies` during collection. Other
+during comparison, or `Member.declare_dependencies` or `Member.declaration_fact`
+during collection. Other
 attribute errors, including misspelled methods, shall get no version advice.
 
 Once per report, stderr shall name the missing methods and suggest checking the
@@ -4098,7 +4293,8 @@ For example, H2 `A` has code `h2-41`. Keep the level in the code because an H3
 cannot satisfy an H2 requirement. The usual rule configuration and evidence
 checks still apply. Moving an unchanged, unique heading can preserve acceptance.
 Changing the heading or switching to file-level evidence requires fresh review.
-Rule semantics version 3 prevents reuse of earlier file-start results.
+An empty body adds the prefix `empty-` to that heading's code. Rule
+semantics version 4 separates these checks from earlier presence checks.
 Accepting `Behavior` leaves `Out of scope` open even when
 both findings point to 1:1. Under [ADR 0040](../decisions/0040-revision-correspondence-and-acceptance.md),
 competing findings with the same check and evidence remain ambiguous even
@@ -4143,8 +4339,22 @@ intervening headings. Its [implementation](https://github.com/DavidAnson/markdow
 reports the first mismatch or the first missing heading at EOF. We report
 all omissions together so authors can complete a draft in one pass. Extra
 headings need no optional list because any order and any additions are valid.
-Duplicates and empty sections satisfy presence. Checking those would require
-separate policies for repeated names and what qualifies as content.
+By default an empty heading satisfies the template.
+
+For Markdown and MDX, set `require_body` to `true` to check every occurrence
+of a required heading. Report each empty section at its heading, even when
+another occurrence has content. Stop at the next top-level heading of equal
+or higher rank or at EOF. Count [subsection content](markdown.md#section-bodies)
+but skip the subsection titles. An adapter without body evidence shall fail
+evaluation. A heading list alone cannot establish emptiness.
+
+Spec Studio had three empty sections in a draft. Rejecting duplicates as
+[markdownlint MD024](https://github.com/DavidAnson/markdownlint/blob/main/doc/md024.md)
+can do would miss all three. We defer uniqueness and ordering because a
+template can allow repeated decisions in any sequence. We also defer checks
+on the parent heading. Requiring a specific parent would reject drafts that
+group decisions by topic. A literal `TODO` counts. Projects can ban placeholders
+separately and reviewers decide whether the text answers the question.
 
 [Confluence templates](https://support.atlassian.com/confluence-cloud/docs/create-a-global-template/)
 guide authors with editor placeholders. The documentation gives no evidence
@@ -4512,9 +4722,9 @@ same declarations:
   aren't declarations. In a chained assignment such as `A = B = 1`, the first
   name is declared but not evaluable. JavaScript and TypeScript variables
   retain their initializers. The extractor ignores later writes to them.
-  Python reports each direct assignment to a name in source order, including
-  augmented assignments. A name bound more than once yields one declaration
-  per binding.
+  Python reports assignments and augmented assignments to a name or
+  its items in source order. Each possible write yields a declaration.
+  See [Python augmented assignments](#python-augmented-assignments).
 - Configuration keys in JSON, YAML, and TOML. Every mapping key is a `key`
   declaration named by its dotted key path, such as `upload.max_bytes`. A
   backslash escapes a `.` or `\` inside one key. Array items have no key path.
@@ -4580,11 +4790,35 @@ MENUITEMS += (("Gone", "/pages/gone.html"),)
 
 The native provider shall emit a second `variable` for `MENUITEMS`. Its
 value is `not-evaluable` with reason `augmented assignment`. The value span
-covers the right operand. The update has no literal parts, even for a tuple.
+covers the right operand. The update leaves `parts` empty. Its `operator`
+is `+=` and its separate `operand` tree contains the tuple, pair and strings.
+A worker can cite the URL even when it cannot establish the final menu.
 The same rule applies to other augmented operators and computed operands.
 Parentheses around a name leave the target unchanged. A comma in `(name,)`
-means unpacking. Unpacking, attribute writes and subscript writes remain
-outside the single-name scope.
+means unpacking. Unpacking and attribute writes remain outside this scope.
+
+A module can also change a setting inside a branch or through an item.
+
+```python
+if enabled:
+    MENUITEMS += more
+FEATURED_ARTIFACT["url"] += ".bad"
+```
+
+For ordinary and augmented assignments inside module-level control flow
+(branches, loops, exception handlers, context managers and match cases),
+report a possible write with reason `conditional assignment`. Do not
+evaluate the condition, even when it looks constant. Skip function and
+class bodies. For an item assignment, use the root name and reason
+`subscript assignment` even inside a branch. Follow nested subscripts
+and parentheses to a name. Both writes keep the result unknown and `parts` empty. Preserve the right
+operand when present, including an unknown leaf for a call. Use `=` for
+ordinary writes and the original operator for augmented assignments.
+
+This follows the distinction between a name and a
+[Python subscript target](https://docs.python.org/3/library/ast.html#ast.Subscript).
+Reporting the assigned string as the whole dictionary would mislead
+workers. Following aliases or calls would require more than target syntax.
 
 The projection stays complete when extraction succeeds. Workers that need
 the whole menu must inspect every occurrence and report the check incomplete
@@ -4603,7 +4837,10 @@ allows an operator to change the previous object in place.
 propagates scalar constants within a file. Its commercial AppSec Platform
 also follows them across functions and files. Neither scope establishes
 the contents of a Python collection. [Monat, Ouadjaout and Miné](https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ECOOP.2020.17)
-model Python types by abstract interpretation in Mopsa. We keep the
+model Python types by abstract interpretation in Mopsa. Neither the
+Semgrep documentation nor the study establishes the final URLs in these
+examples. Reporting possible writes lets a worker stop without inferring
+types or deciding which branch executes. We keep the
 single-file scope and leave runtime types and mutation analysis out of the
 provider because the worker only needs to know that the menu changed.
 Neither source reports results for this menu check.
@@ -4616,9 +4853,10 @@ element to underline. A named option needs two locations. The diagnostic
 belongs on the name in the array even when the object lives elsewhere.
 
 The native providers attach `parts` to TypeScript and TSX arrays and objects
-and to Python lists, tuples and dictionaries. Python lists and tuples use
+and to Python lists, tuples and dictionaries. Both readers also expose
+name references and [sets](#which-references-and-sets-can-sync-compare). Python lists and tuples use
 the array representation. Dictionaries use object parts with decoded
-string keys. Unpacking and nonliteral keys leave an unknown child. The [Oxc reader](../../syntax/src/typescript.rs)
+string keys. Unpacking leaves an unknown child. The [Oxc reader](../../syntax/src/typescript.rs)
 uses the same parse and scalar decoder as sync. The scalar `value` of a
 collection remains non-evaluable. Adapters need no new operation.
 
@@ -4630,17 +4868,31 @@ collection remains non-evaluable. Adapters need no new operation.
   property carries its static `key` and points at the value expression.
   Comments and trailing commas add no elements. Type assertions such as
   `as const` leave the contents visible.
-- A `leaf` carries a typed value or a `not-evaluable` reason. A bare name
-  also carries `reference`. TypeScript names and references decode identifier
+- A `leaf` carries a typed value or a `not-evaluable` reason. A bare or dotted name
+  also carries `reference`, such as `FeatureFlags.X` or `Flag.Name.X`.
+  Calls, indexing and optional chains do not qualify. TypeScript names and references decode identifier
   escapes and retain their original spans. An array `spread`, including a
   starred Python list or tuple element, has unknown length.
-  Holes, dynamic properties and containers
+  Holes, methods and containers
   beyond 32 levels remain unknown leaves. The limit bounds traversal stack
   use. Workers shall keep known siblings and report uncertainty when they need
   an unknown value. File completeness describes parsing. A valid spread can
   leave a comparison incomplete even in a fully parsed file. Parse failures
   retain diagnostics and any recovered declarations. Neither the host nor
   the example runs project code or asks a model to supply unknown values.
+
+For `{ [AutomationReasons.OS_IDLE]: { weight: 0.5 } }`, the child object
+retains its `weight` leaf. It has no static `key`. Its `computed_key_text`
+records the original expression inside the brackets, `computed_key_id`
+locates that expression, and `computed_key_reference` holds the decoded
+name. Omit the reference for a call. Python dictionary keys other than
+literal strings follow the same rule. None supplies a known property name.
+
+We adapt [Tree-sitter's named fields and byte ranges](https://tree-sitter.github.io/tree-sitter/using-parsers/2-basic-parsing.html)
+to give workers separate locations for the key and value across both
+parsers. A single range for the property would force the automation rule
+to parse TypeScript again. A path describes what the author wrote.
+It cannot establish the value of an enum member.
 
 The [Python worker](../../examples/plugins/sensitive_actions.py) checks one
 array against a fixed Python tuple. Like the original parity check, it accepts
@@ -4769,31 +5021,65 @@ Both forward and incoming checks cite the selected expressions on drift.
 An unsupported local selection skips the target read. Parse errors leave
 the comparison incomplete.
 
-#### Why stop at literal syntax?
+#### Which references and sets can sync compare?
 
-[Semgrep AppSec Platform](https://semgrep.dev/docs/writing-rules/data-flow/constant-propagation)
-tracks constants across functions and files. We use its distinction between
-known and unknown values but avoid assumptions about mutation. The link
-compares initializers. Following references would need binding and control
-flow analysis. [Wegman and Zadeck](https://research.ibm.com/publications/constant-propagation-with-conditional-branches)
-require a propagated constant to hold across executions. We follow their
-conservative treatment of uncertainty within the selected expression.
-Neither source establishes cross-language equality or specifies how to
-diagnose duplicate keys. The [CLI tests](../../omnicaliber-cli/tests/sync.rs)
-check those decisions with both files selected and with the target alone.
-Sync never executes project code or asks a model to decide equality.
+Given `const TOKEN = "invite"` earlier in the same TypeScript or TSX file,
+sync can compare `[TOKEN]` with `["invite"]`. Follow one bare name to a
+module `const` with a scalar literal, including in a selected property or
+as the entire initializer. Keep the use site as evidence. Reject forward
+references, chains, imports, mutable bindings and collection aliases.
+A second binding or direct assignment anywhere in the syntax tree blocks
+resolution, even if a nested scope could explain it. The binding scan
+stops descending after 64 nested expressions to bound stack use. If
+it reaches that limit, skip constant resolution and constructor recognition
+throughout the file because a skipped expression could hide a write.
+Python assignments
+can change, so Python references remain unknown. A conditional write or
+item update still cannot supply a value.
 
-Arithmetic stays unsupported. Checked integer multiplication with operand
-and depth limits could cover `16 * 1024`, but folding arbitrary literal
-products as exact decimals could hide TypeScript rounding or overflow.
-Keep the three reported constants as numeric literals until the evaluator
-defines safe operands and intermediate results.
+A TypeScript initializer `new Set([408, 425, 429])` requires one array
+argument and no binding or direct assignment to `Set` in the file. A
+Python set display such as `{429, 408, 425}` needs no constructor lookup.
+When either side is a set, ignore order and count each distinct typed
+literal once on the set side. Keep all array occurrences. Thus `[1, 1]`
+differs from `new Set([1, 1])`. Keep the original order and duplicates
+in diagnostics and label sets, as in `set [1, 1]`. Use the same exact decimal and type distinctions as
+elsewhere, even for `True` and `1`. The check compares initializers.
+It cannot infer later collection mutations or changes to globals via
+aliases. A spread, `frozenset(...)`, or an imported status code gives
+`not-literal`. Sync never executes project code.
 
-Regex literals and calls such as `re.compile(...)` also stay unsupported.
-Two string constants can already compare exact decoded pattern text.
-Recognizing constructors would require resolving shadowed names and
-deciding how to treat flags and delimiters. Even identical text cannot
-establish equivalent behavior across engines.
+[Semgrep Community Edition](https://docs.semgrep.dev/writing-rules/data-flow/constant-propagation)
+tracks scalar constants within a file. We narrow that scope to one
+step for the login parameter. We reject the commercial AppSec Platform's
+cross-function and cross-file propagation because a directive already
+names the two snapshots. Following imports would introduce untracked
+dependencies. Semgrep documents an immutability assumption for calls.
+We avoid it by refusing collection aliases.
+[Wegman and Zadeck](https://research.ibm.com/publications/constant-propagation-with-conditional-branches)
+require a constant to hold across all executions. We adopt their caution
+about uncertainty but make a smaller claim about syntax. Neither source
+validates cross-language duplicate semantics or measures how often the
+scope restriction rejects a useful link. The [CLI cases](../../omnicaliber-cli/tests/sync.rs)
+cover both files together and edits to the target alone.
+
+#### What stays outside sync?
+
+- Checked multiplication could cover `16 * 1024`. We leave arithmetic
+  unknown until each operand and intermediate result has a precision
+  bound. A safe integer subset could reject fractions, overflow and
+  magnitudes above 2⁵³ − 1. Exact decimal arithmetic alone would mask
+  TypeScript rounding.
+- Compare decoded strings for pattern text. Regex literals and
+  `re.compile(...)` remain unknown because delimiters, flags and shadowed
+  constructors need separate handling. Matching text cannot establish
+  equivalent behavior across engines.
+- Keep `.DEFAULT_VERSION ->` above the dictionary. A directive inside
+  the dictionary is unattached. Supporting one would require defining
+  which entry owns a comment between keys and how duplicates affect it.
+- Names extracted from a document section lack a declaration and a
+  common rule for section boundaries or repeated headings. A file-set
+  worker can define those choices and retain individual locations.
 
 ### Incoming value directives
 

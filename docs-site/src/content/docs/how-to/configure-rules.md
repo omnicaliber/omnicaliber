@@ -67,6 +67,64 @@ with `"origin": "default"` and an empty `configured_by` list to find defaults
 your configuration leaves untouched. If you see `overrides[0]`, check the
 first entry in your `overrides` array.
 
+## Enable a rule for some files
+
+A disabled entry still needs valid options. For example,
+`"omnicaliber/required-sections": {"enabled": false, "options": {"level": 2}}`
+fails because `names` is missing. Even an override that supplies names
+cannot repair the base. Save this correction as `omnicaliber.json`.
+
+```json
+{
+  "rules": {
+    "omnicaliber/required-sections": {
+      "enabled": false,
+      "options": { "level": 2, "names": ["Usage"] }
+    }
+  },
+  "overrides": [
+    {
+      "files": ["docs/**"],
+      "exclude": ["docs/draft.md"],
+      "rules": { "omnicaliber/required-sections": { "enabled": true } }
+    }
+  ]
+}
+```
+
+<!-- TODO(release:0.16.0): Verify that rule explain --for shipped. -->
+
+**Unreleased.** To try `rule explain ID --for FILE...`, [build the CLI from `main`](/how-to/build-cli/).
+
+```sh
+omnicaliber rule explain omnicaliber/required-sections --for docs/guide.md docs/draft.md README.md
+```
+
+Use `rule explain ID` alone for built-in documentation. Add `--for` to see
+configuration as JSON, even before creating the files.
+
+The first override enables the rule for the guide. Look at
+`option_sources.names` to see that the base supplies `Usage`.
+The override excludes the draft and does not match `README.md`. Both keep the rule
+off. Inspecting those two paths alone returns two disabled entries.
+
+Use `describe --rule ID FILE` to filter the active rules. It requires the rule
+to be enabled for every file, as does `check --rule ID` by default.
+
+<!-- TODO(release:0.16.0): Verify that --selection configured shipped. -->
+
+**Unreleased.** To try `--selection configured`, [build the CLI from `main`](/how-to/build-cli/).
+
+Create the three files and run the following command.
+It skips the draft and `README.md`. Without the guide, no file qualifies and the command exits with code 2.
+
+```sh
+omnicaliber check --selection configured --rule omnicaliber/required-sections --rule-coverage --output-format json docs/guide.md docs/draft.md README.md
+```
+
+Read `rule_coverage` for the run. Check the guide alone for evidence about
+that file. A guide without a `## Usage` heading should have a finding.
+
 ## When to write custom guidance
 
 The published CLI supports `describe --output-format guidance` from version 0.8.0.

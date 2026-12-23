@@ -1,0 +1,10 @@
+{
+  "projects": [{ "name": "docs", "root": ".", "revision": "local" }],
+  "reference_types": [
+    {
+      "name": "source",
+      "references": "^`(?P<id>\\.[a-z]+|[a-z]+\\.md|posts/\\$\\{slug\\}\\.md)`$",
+      "paths_from": "project"
+    }
+  ]
+}

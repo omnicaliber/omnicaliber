@@ -81,6 +81,14 @@ pub struct DueFileSets {
     pub rules: Vec<FileSetRule>,
     /// Enabled rules with no member among the run's inputs.
     pub skipped: Vec<RuleId>,
+    idle: Vec<FileSetRule>,
+}
+
+impl DueFileSets {
+    /// Include unchanged members when checking project-wide override patterns.
+    pub fn inventory(&self) -> impl Iterator<Item = &FileSetRule> {
+        self.rules.iter().chain(&self.idle)
+    }
 }
 
 /// Why a run leaves out a file-set rule.
@@ -204,18 +212,32 @@ fn resolution(result: Resolution) -> protocol::ReferenceMatchResolution {
     }
 }
 
-fn file_references(
+fn collect_references(
     host: &Host,
     projects: Option<&Result<ReferenceInputs, String>>,
     path: &Path,
     source: &str,
 ) -> Result<(protocol::FileReferences, Vec<String>), String> {
-    const LIMIT: usize = 8 * 1_048_576;
-    let (project, gap) = projects
+    let inventory = projects
         .ok_or("the references input requires a project inventory")?
         .as_ref()
-        .map_err(Clone::clone)?
-        .for_collection(path);
+        .map_err(Clone::clone)?;
+    file_references(host, inventory, path, source)
+}
+
+/// Collect configured matches for a worker or a CLI preview. Keep usable matches
+/// alongside any gaps in extraction or resolution.
+///
+/// # Errors
+/// Returns an error if the origin, parser or size limit prevents collection.
+pub fn file_references(
+    host: &Host,
+    projects: &ReferenceInputs,
+    path: &Path,
+    source: &str,
+) -> Result<(protocol::FileReferences, Vec<String>), String> {
+    const LIMIT: usize = 8 * 1_048_576;
+    let (project, gap) = projects.for_collection(path);
     let from = project
         .target
         .ok_or("file is outside the project inventory")?;
@@ -436,6 +458,9 @@ impl Host {
                 due.rules.push(rule);
             } else if selected.is_empty() {
                 due.skipped.push(rule.id().clone());
+                if self.configuration().has_overrides() {
+                    due.idle.push(rule);
+                }
             } else {
                 return Err(format!("{}: {NO_MEMBERS}", rule.id()));
             }
@@ -716,7 +741,7 @@ impl Host {
             .map_err(Clone::clone)?;
         let (references, failures) = if inputs.references {
             let (matches, failures) = references
-                .get_or_insert_with(|| file_references(self, *projects, path, source))
+                .get_or_insert_with(|| collect_references(self, *projects, path, source))
                 .as_ref()
                 .map_err(Clone::clone)?;
             (Some(matches), failures.as_slice())

@@ -15,6 +15,32 @@ def inputs():
 
 
 class WorkerViewTests(unittest.TestCase):
+    def test_operand_and_key_evidence(self):
+        supplied = inputs()
+        item = supplied["declarations"]["declarations"][0]
+        item["operator"] = "+="
+        item["operand"] = [
+            {"id": "mapping", "kind": "object"},
+            {
+                "id": "value",
+                "parent": "mapping",
+                "kind": "leaf",
+                "computed_key_id": "key",
+                "computed_key_reference": "Reasons.IDLE",
+                "reference": "Flags.X",
+            },
+        ]
+        update = Invocation(supplied).declarations("declarations").declarations[0]
+        self.assertEqual(update.operator, "+=")
+        self.assertFalse(update.parts)
+        part = update.operand[1]
+        self.assertEqual(part.reference, "Flags.X")
+        self.assertEqual(part.computed_key_reference, "Reasons.IDLE")
+        if part.computed_key_evidence is None:
+            self.fail("missing key evidence")
+        self.assertEqual(part.computed_key_evidence.alias, "key")
+        self.assertEqual(part.evidence.alias, "value")
+
     def test_views_keep_values_evidence_and_coverage_distinct(self):
         invocation = Invocation(inputs())
         prose = invocation.prose("prose")

@@ -2491,3 +2491,53 @@ result['findings'] = []",
         .await;
     assert_eq!(report.gate(), Gate::Clean, "{report:#?}");
 }
+
+#[tokio::test]
+async fn declaration_expressions_keep_separate_key_value_and_operand_evidence() {
+    let fixture = declarations_fixture();
+    fixture.response(
+        r"item = f['declarations'][0]
+if item['name'] == 'MENUITEMS':
+    assert item['value']['kind'] == 'not-evaluable' and not item.get('parts')
+    assert item['operator'] == '+='
+    root, pair, label, url = item['operand']
+    assert url['parent'] == pair['id'] and pair['parent'] == root['id']
+    assert url['value']['value'] == '/news'
+    assert label['reference'] == 'Flag.Name.X'
+    evidence = [ref(label['id']), ref(url['id'])]
+else:
+    root, entry, weight, flag = item['parts']
+    assert entry['computed_key_reference'] == 'AutomationReasons.OS_IDLE'
+    assert entry['computed_key_text'] == 'AutomationReasons.OS_IDLE'
+    assert entry['computed_key_id'] != entry['id'] and 'key' not in entry
+    assert weight['parent'] == entry['id'] and weight['key'] == 'weight'
+    assert weight['value']['value'] == '0.5'
+    assert flag['reference'] == 'FeatureFlags.X'
+    evidence = [ref(entry['computed_key_id']), ref(weight['id'])]
+result['findings'] = [{'facts': evidence, 'message': 'selected expressions'}]",
+    );
+    for (path, source, expected) in [
+        (
+            "limits.ts",
+            "const REASONS = { [AutomationReasons.OS_IDLE]: { weight: 0.5 }, flag: FeatureFlags.X };",
+            ["AutomationReasons.OS_IDLE", "0.5"],
+        ),
+        (
+            "limits.py",
+            "MENUITEMS += ((Flag.Name.X, '/news'),)",
+            ["Flag.Name.X", "'/news'"],
+        ),
+    ] {
+        let report = fixture.run(path, source).await;
+        assert_eq!(report.gate(), Gate::Findings, "{report:#?}");
+        let finding = &report.artifacts()[0].findings()[0];
+        assert_eq!(
+            finding
+                .fragments()
+                .iter()
+                .map(|fragment| fragment.excerpt.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}

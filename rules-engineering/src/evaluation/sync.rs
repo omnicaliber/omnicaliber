@@ -398,30 +398,44 @@ fn check_values(
 enum Comparable<'a> {
     Scalar(&'a Value),
     Sequence(Vec<&'a Value>),
+    Set(Vec<&'a Value>),
 }
 
 impl Comparable<'_> {
     fn matches(&self, other: &Self, unordered: bool) -> bool {
-        if let (true, Self::Sequence(a), Self::Sequence(b)) = (unordered, self, other) {
-            let mut left = a.clone();
-            let mut right = b.clone();
-            left.sort_unstable();
-            right.sort_unstable();
-            left == right
-        } else {
-            self == other
+        match (self, other) {
+            (Self::Sequence(a), Self::Sequence(b)) if !unordered => a == b,
+            (Self::Sequence(a) | Self::Set(a), Self::Sequence(b) | Self::Set(b)) => {
+                let mut left = a.clone();
+                let mut right = b.clone();
+                left.sort_unstable();
+                right.sort_unstable();
+                if matches!(self, Self::Set(_)) {
+                    left.dedup();
+                }
+                if matches!(other, Self::Set(_)) {
+                    right.dedup();
+                }
+                left == right
+            }
+            _ => self == other,
         }
     }
 
     fn display(&self, typed: bool) -> String {
         match self {
             Self::Scalar(value) => describe(value, typed),
-            Self::Sequence(items) => {
+            Self::Sequence(items) | Self::Set(items) => {
                 let values = items
                     .iter()
                     .map(|item| describe(item, false))
                     .collect::<Vec<_>>();
-                format!("[{}]", values.join(", "))
+                let prefix = if matches!(self, Self::Set(_)) {
+                    "set "
+                } else {
+                    ""
+                };
+                format!("{prefix}[{}]", values.join(", "))
             }
         }
     }
@@ -448,12 +462,20 @@ impl Problem {
     }
 }
 
-fn scalar(kind: &LiteralKind) -> Result<&Value, String> {
+fn scalar<'a>(kind: &'a LiteralKind, declarations: &'a [Declaration]) -> Result<&'a Value, String> {
     match kind {
         LiteralKind::Leaf(Value::NotEvaluable(reason)) => Err(reason.clone()),
         LiteralKind::Leaf(value) => Ok(value),
         LiteralKind::Spread => Err("sequence spread".into()),
-        LiteralKind::Reference(name) => Err(format!("reference to '{name}'")),
+        LiteralKind::Reference { name, binding } => {
+            let Some(binding) = binding.and_then(|index| declarations.get(index)) else {
+                return Err(format!("unresolved reference to '{name}'"));
+            };
+            match &binding.value {
+                Value::NotEvaluable(reason) => Err(format!("reference to '{name}': {reason}")),
+                value => Ok(value),
+            }
+        }
         _ => Err("expected a scalar literal".into()),
     }
 }
@@ -478,6 +500,7 @@ fn keys(path: &str) -> Option<Vec<String>> {
 
 fn select<'a>(
     decl: &'a Declaration,
+    declarations: &'a [Declaration],
     path: Option<&str>,
     unordered: bool,
 ) -> Result<Selection<'a>, Problem> {
@@ -546,16 +569,21 @@ fn select<'a>(
             span = parts[index].span.clone();
         }
     }
+    let resolve = |kind| scalar(kind, declarations);
     let kind = &parts[index].kind;
-    let value = if matches!(kind, LiteralKind::Array) {
+    let value = if matches!(kind, LiteralKind::Array | LiteralKind::Set) {
         let items = parts
             .iter()
             .filter(|p| p.parent == Some(index))
-            .map(|p| scalar(&p.kind).map_err(|reason| unknown(p.span.clone(), reason)))
+            .map(|p| resolve(&p.kind).map_err(|reason| unknown(p.span.clone(), reason)))
             .collect::<Result<Vec<_>, _>>()?;
-        Comparable::Sequence(items)
+        if matches!(kind, LiteralKind::Set) {
+            Comparable::Set(items)
+        } else {
+            Comparable::Sequence(items)
+        }
     } else {
-        let value = scalar(kind).map_err(|reason| unknown(span.clone(), reason))?;
+        let value = resolve(kind).map_err(|reason| unknown(span.clone(), reason))?;
         if unordered {
             return Err(unknown(span, "unordered requires a sequence".into()));
         }
@@ -594,7 +622,7 @@ fn select_target<'a>(
         _ => (name, None),
     };
     let target = find(linked, declarations, path, root, span, report)?;
-    match select(target, path_keys, unordered) {
+    match select(target, &declarations.declarations, path_keys, unordered) {
         Ok(value) => Some(value),
         Err(problem) => {
             report.findings.push(finding(
@@ -638,7 +666,12 @@ fn check_value(
         || declaration.name.clone(),
         |key| format!("{}.{key}", declaration.name),
     );
-    let local = match select(declaration, directive.local, directive.unordered) {
+    let local = match select(
+        declaration,
+        &file.facts.declarations.as_ref()?.declarations,
+        directive.local,
+        directive.unordered,
+    ) {
         Ok(value) => value,
         Err(problem) => {
             report.findings.push(finding(

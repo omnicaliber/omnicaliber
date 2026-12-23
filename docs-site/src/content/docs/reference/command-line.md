@@ -98,10 +98,48 @@ omnicaliber check --error-on skipped-symlink --error-on unmatched-override .
 
 - `skipped-symlink` applies when a directory search or glob skips a symbolic link.
   Another path to the same file can have different rules.
-- `unmatched-override` applies when an override pattern matches no checked file.
-  Pass the configuration directory or a parent directory. This choice conflicts with `--watch`.
+- `unmatched-override` applies when an override pattern matches no eligible project path.
+  This choice conflicts with `--watch`. Through 0.15.0, pass the configuration directory or a parent directory.
 
 The CLI still reports findings for the files it checked.
+
+<!-- TODO(release:0.16.0): Verify that focused checks shipped. -->
+
+**Unreleased.** To try this option, [build the CLI from `main`](/how-to/build-cli/).
+
+Suppose the first override has `files: ["docs/guide.md"]` and the README passes.
+
+```sh
+omnicaliber check --error-on unmatched-override README.md
+```
+
+With the guide in place, the command exits 0. It checks only `README.md`.
+Remove the guide and repeat the command. It exits 2 and prints this message.
+
+```text
+overrides[0] applies to no eligible project path: "docs/guide.md" matches no file
+```
+
+A focused check skips override warnings by default. With this option and
+overrides to check, the CLI also walks the configuration directory.
+Even a single file can cost a full directory scan. `--verbose` prints
+`Override inventory: N project paths`. This counts paths from the extra walk,
+including any requested files it finds. The walk adds no files to lint or fix.
+
+The walk counts file types the CLI discovers in directories. It skips symbolic links,
+ignored files and paths under the top-level `exclude`. Use `--no-ignore` to
+disregard ignore files. Files you name directly count even if ignored or
+excluded. Use `--force-exclude` to apply the top-level `exclude` to them too.
+
+Members of a selected file set also count for overrides that configure its rule.
+Each override still applies its own `exclude`.
+
+Pass the configuration directory or a parent to reuse the full search.
+The CLI then warns by default. Watch mode skips these warnings.
+If discovery fails anywhere in the inventory, the CLI exits 2 and reports
+the error. It keeps findings from valid inputs and omits unmatched claims.
+
+See [how to check staged files](/how-to/pre-commit/#check-overrides-in-the-staged-hook).
 
 ## Exit codes
 
@@ -139,7 +177,8 @@ These conditions also apply:
   such rules because they do not apply to the file, the file does not cause exit
   code 2. Use `--verbose` to see every rule the CLI skips.
 - **Excluded files.** With `--force-exclude`, the configuration can exclude all the
-  files in the command. The CLI then checks no files and gives exit code 0.
+  files in the command. A file-set rule can still run if you named a member.
+  With no file sets to check and no `--rule`, the CLI gives exit code 0.
 - **Discovery warnings.** [Select warnings with `--error-on`](#fail-on-discovery-warnings) to make them cause exit code 2.
 - **Incorrect suppression comments.** A misspelled directive or an unknown rule ID in a
   [suppression comment](/reference/configuration/#suppression-comments)
@@ -327,6 +366,28 @@ For workers, [report a positive target count](/how-to/python-rule/#report-rule-c
 
 Other findings do not fail the case. Exit code 1 means an expectation failed.
 Invalid input or an unexpected incomplete check takes precedence and gives exit code 2.
+
+### Run one policy case
+
+<!-- TODO(release:0.16.0): Verify that file fixtures and case selection shipped. -->
+
+**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
+
+Run `omnicaliber test suite.json --case 'check the title'` to select an exact name.
+For multiline text, replace the case's `text` field with `"fixture": "title.md"`.
+Save that file beside the suite. Keep `path` as `post.md` so the same overrides apply.
+
+### Preview configured references
+
+<!-- TODO(release:0.16.0): Verify that reference preview shipped. -->
+
+**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
+
+Run `omnicaliber reference preview post.md --project project.json` to inspect configured matches.
+The JSON shows each match, its line and byte column, and how the captured identifier resolves.
+A missing target still gives exit 0. Use `omnicaliber check` with
+`omnicaliber/references-exist` enabled to validate targets.
+If extraction is incomplete, the CLI exits with code 2. Read `errors` alongside any matches.
 
 ### Test an exemption and a severity level
 
@@ -545,6 +606,31 @@ omnicaliber check --rule-coverage --rule omnicaliber/heading-increment readme.md
 Use `--quiet --verbose` to see all skipped rules and only error findings.
 The CLI still shows errors and identifies text it could not check.
 
+## Select a rule across different paths
+
+<!-- TODO(release:0.16.0): Verify that focused checks shipped. -->
+
+**Unreleased.** To try this option, [build the CLI from `main`](/how-to/build-cli/).
+
+Suppose an override enables the schema rule only for articles.
+Use this command to check articles and skip the settings file.
+
+```sh
+omnicaliber check --rule omnicaliber/front-matter-schema --selection configured post.md .claude/settings.json
+```
+
+The default, `--selection strict`, fails because the settings file omits the rule.
+Use `--selection` only with `--rule`. With `configured`, the
+CLI exits 2 if any named rule has no eligible input. This also applies in
+strict mode, even when `--force-exclude` removes all the files.
+A named member can still satisfy a file-set rule.
+Use `--verbose` to see which paths the CLI skipped.
+
+To see why the settings file skipped the rule, run
+`omnicaliber rule explain omnicaliber/front-matter-schema --for post.md .claude/settings.json`.
+The JSON shows where options came from. It cannot tell you whether the rule
+ran. Use `check --rule-coverage` for that.
+
 ## Share a cache across Git worktrees
 
 Set `cache.scope` in `omnicaliber.json5`. Keep your existing rules.
@@ -730,7 +816,7 @@ configuration is incorrect. Always read the exit code also.
 The value of `command.outcome` is `failed` or `succeeded`. Error findings alone do
 not change it to `failed`. Each notification has a `kind`:
 
-- `unmatched_override`: A pattern in `overrides` matches no checked file.
+- `unmatched_override`: A pattern in `overrides` matches no eligible project path.
 - `skipped_symlink` gives the `path` and `reason` for each link skipped during
   directory or glob discovery. Text counts links with unchecked targets.
   Use `--verbose` to list all skipped links or `--error-on skipped-symlink`

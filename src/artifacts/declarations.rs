@@ -127,6 +127,8 @@ impl Walker<'_> {
             self.values.push(span.clone());
         }
         self.declarations.push(Declaration {
+            operator: None,
+            operand: Vec::new(),
             parts: Vec::new(),
             name: key_path(path),
             kind: Kind::Key,

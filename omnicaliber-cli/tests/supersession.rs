@@ -67,15 +67,25 @@ impl Fixture {
     }
 
     fn run(&self, inputs: &[&str], files: &[&str]) -> Output {
-        std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command
+            .kill_on_drop(true)
             .arg("check")
             .current_dir(&self.0)
             .args(["--no-env-file", "--config", "omnicaliber.json"])
             .args(inputs)
             .arg("--")
-            .args(files)
-            .output()
+            .args(files);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
             .unwrap()
+            .block_on(async {
+                tokio::time::timeout(std::time::Duration::from_secs(20), command.output())
+                    .await
+                    .unwrap_or_else(|_| panic!("supersession check timed out for {files:?}"))
+                    .unwrap()
+            })
     }
 
     fn check(&self, files: &[&str]) -> Output {
@@ -721,4 +731,62 @@ fn unavailable_identifier_does_not_hide_an_independent_invalid_declaration() {
         "{}",
         text(&output)
     );
+}
+
+#[test]
+fn one_bad_field_keeps_each_citation_and_independent_results() {
+    let fixture = Fixture::new("citations");
+    fixture.adr("0004-partial.md", "superseded_by: 99\n");
+    fixture.adr("0005-other.md", "superseded_by: 99\n");
+    fixture.write("a.md", "ADR-0005 and ADR-0005.\nADR-0001\n");
+    fixture.write("b.md", "ADR-0004 and ADR-0005.\n");
+    let files = ["a.md", "b.md"];
+    let output = fixture.check(&files);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    let errors = std::str::from_utf8(&output.stderr).unwrap();
+    assert_eq!(errors.matches("names no record").count(), 2, "{errors}");
+    assert_eq!(errors.matches("superseded_by").count(), 2, "{errors}");
+    assert_eq!(errors.matches("cited at").count(), 4, "{errors}");
+    assert!(
+        errors.contains("directives remain unjudged: a.md"),
+        "{errors}"
+    );
+    let first = errors.find("0005-other.md").unwrap();
+    let second = errors.find("0004-partial.md").unwrap();
+    assert!(errors.find("b.md: omnicaliber/unused-suppression").unwrap() < first);
+    assert!(first < second, "{errors}");
+    let group = &errors[first..second];
+    assert!(
+        group.find("a.md:1:").unwrap() < group.find("b.md:1:").unwrap(),
+        "{errors}"
+    );
+    assert!(stdout(&output).contains("0001-first.md; current is"));
+    let output = fixture.run(
+        &["--project", "project.json", "--output-format", "json"],
+        &files,
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["completion"], "partial");
+    assert_eq!(
+        report["artifacts"][0]["findings"].as_array().unwrap().len(),
+        1
+    );
+    for file in report["artifacts"].as_array().unwrap() {
+        let all = file["failures"].as_array().unwrap();
+        assert!(
+            all.iter()
+                .any(|f| f["extension"] == "omnicaliber/unused-suppression")
+        );
+        let failures: Vec<_> = all
+            .iter()
+            .filter(|f| f["extension"] == "omnicaliber/stale-adr-reference")
+            .collect();
+        assert_eq!(failures.len(), 2);
+        assert_eq!(failures[0]["location"]["line"], 1);
+        assert_ne!(
+            failures[0]["location"]["column"],
+            failures[1]["location"]["column"]
+        );
+    }
 }

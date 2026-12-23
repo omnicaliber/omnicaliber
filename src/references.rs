@@ -96,6 +96,16 @@ pub struct SiteRoute {
     pub prefix: String,
     /// Canonical project-relative directory, or `.` for the project root.
     pub source: String,
+    /// File suffixes without leading dots.
+    #[serde(default = "markdown_extensions")]
+    pub extensions: Vec<String>,
+    /// Project-relative file serving the prefix itself.
+    #[serde(default)]
+    pub landing_page: Option<String>,
+}
+
+fn markdown_extensions() -> Vec<String> {
+    vec!["md".into()]
 }
 
 impl Scope {
@@ -116,6 +126,21 @@ impl Scope {
             if !prefixes.insert(prefix) {
                 return Err(format!("duplicate site route prefix {prefix:?}"));
             }
+            let mut extensions = BTreeSet::new();
+            if route.extensions.is_empty()
+                || route.extensions.iter().any(|ext| {
+                    ext.is_empty()
+                        || !ext.bytes().all(|b| b.is_ascii_alphanumeric())
+                        || !extensions.insert(ext)
+                })
+            {
+                return Err(format!("invalid site route extensions for {prefix:?}"));
+            }
+            if let Some(page) = &route.landing_page
+                && !canonical(page)
+            {
+                return Err(format!("invalid site route landing page {page:?}"));
+            }
             if route.source != "." && !canonical(&route.source) {
                 return Err(format!("invalid site route source {:?}", route.source));
             }
@@ -123,7 +148,7 @@ impl Scope {
         Ok(())
     }
 
-    fn page(&self, path: &str) -> Option<String> {
+    fn page_candidates(&self, path: &str) -> Option<Vec<String>> {
         if self.site_routes.is_empty() || !path.starts_with('/') {
             return None;
         }
@@ -137,7 +162,20 @@ impl Scope {
         if rest.rsplit('/').next()?.contains('.') {
             return None;
         }
-        Some(format!("{}/{rest}", route.source))
+        if rest.is_empty()
+            && let Some(page) = &route.landing_page
+        {
+            return Some(vec![page.clone()]);
+        }
+        let mut paths = Vec::new();
+        let page = format!("{}/{rest}", route.source);
+        for extension in &route.extensions {
+            if !rest.is_empty() {
+                paths.push(format!("{page}.{extension}"));
+            }
+            paths.push(format!("{page}/index.{extension}"));
+        }
+        Some(paths)
     }
 }
 
@@ -717,7 +755,7 @@ impl ReferenceIndex {
             Ok(path) => path,
             Err(error) => return Resolution::Unavailable(error),
         };
-        if let Some(page) = scope.page(&decoded) {
+        if let Some(page) = scope.page_candidates(&decoded) {
             self.locate_page(&scope.name, &page, path, lookups)
         } else if decoded.is_empty() {
             self.locate(&scope.name, &from.path, lookups)
@@ -729,22 +767,24 @@ impl ReferenceIndex {
     fn locate_page(
         &self,
         project: &str,
-        page: &str,
+        candidates: &[String],
         route: &str,
         lookups: Lookups<'_>,
     ) -> Resolution {
-        // Watch both paths even when one lookup fails or finds a page.
-        let flat =
-            (!page.ends_with('/')).then(|| self.locate(project, &format!("{page}.md"), lookups));
-        let index = self.locate(project, &format!("{page}/index.md"), lookups);
+        // Watch every candidate even if the first lookup fails.
+        let results: Vec<_> = candidates
+            .iter()
+            .map(|path| self.locate(project, path, lookups))
+            .collect();
         let mut targets = Vec::new();
-        for result in flat.into_iter().chain([index]) {
+        for result in results {
             match result {
                 Resolution::Resolved(target) => targets.push(target),
                 Resolution::Directory { .. } | Resolution::Missing(_) => {}
                 other => return other,
             }
         }
+        targets.sort();
         targets.dedup();
         match targets.len() {
             0 => Resolution::Missing(format!("{project}:{route}")),

@@ -197,6 +197,8 @@ For records in `doc/adr`, add `--records doc/adr` to each command after
 each heading. Exit code 1 indicates findings. Exit code 2 indicates
 a problem such as missing records.
 
+Only bundled `adr@1` accepts `--records` and `--section`.
+Omit `--approve` and `--tag` for this pack.
 To save the default settings, run these commands.
 
 ```sh
@@ -224,9 +226,21 @@ PATH="$PWD/target/debug:$PATH" bash examples/presets/try-pack.sh
 
 The example finds a missing heading in a temporary directory.
 It adds the heading and checks the file again.
-To inspect your own pack offline, run `omnicaliber pack inspect ./team.json`.
-Use the file path with `try` and `init` in place of the GitHub address below.
-Omit `--tag`.
+For your own file, inspect the rules and file patterns offline.
+
+```sh
+omnicaliber pack inspect ./team.json
+```
+
+Set `DIGEST` to the reviewed `source.sha256` value.
+Local files and GitHub releases both use the publisher's settings.
+For both sources, `--approve` is optional for `inspect` and `try` and required for `init`.
+Use it to check that the policy still matches the bytes you reviewed.
+
+```sh
+omnicaliber pack try ./team.json --approve "$DIGEST"
+omnicaliber pack init ./team.json --approve "$DIGEST"
+```
 
 ## Use a pack from GitHub
 
@@ -236,7 +250,8 @@ Omit `--tag`.
 
 Ask the publisher for a repository with an `omnicaliber.pack.json` release asset.
 Set `REPO` to its GitHub address and `TAG` to the release tag.
-Omit `--tag "$TAG"` to use the latest stable release.
+Only GitHub accepts `--tag`. Omit it to use the latest stable release.
+A tag selects a release. The digest detects changes to the policy file.
 
 ```sh
 omnicaliber pack inspect "$REPO" --tag "$TAG"
@@ -249,4 +264,9 @@ omnicaliber pack try "$REPO" --tag "$TAG" --approve "$DIGEST"
 omnicaliber pack init "$REPO" --tag "$TAG" --approve "$DIGEST"
 ```
 
-Approval applies only to the policy file. Install and approve any executable plugin separately.
+For GitHub releases, `--approve` is optional for inspection and trial. Initialization requires it.
+Approval applies only to the policy file. Review executable plugins separately with `plugin add`.
+
+For either source, review and commit the files that `init` creates.
+It refuses to overwrite existing configuration.
+Run `omnicaliber check` offline with the file patterns from `inspect`.

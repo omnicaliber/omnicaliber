@@ -260,3 +260,65 @@ fn competing_scopes_and_missing_values_do_not_imply_a_transition() {
     assert!(!text.contains("16:omnicaliber/test"));
     assert!(!text.contains(" -> "));
 }
+
+#[test]
+fn one_sided_checks_count_each_file_once_per_side() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    for (name, old) in [("old.json", true), ("new.json", false)] {
+        let mut data = snapshot("same");
+        let template = data["entries"]
+            .as_object_mut()
+            .unwrap()
+            .remove("gone.md")
+            .unwrap();
+        for file in ["a.md", "b.md", "c.md"] {
+            let mut entry = template.clone();
+            let rev = &mut entry["revision"];
+            rev["document"]["id"] = json!(file);
+            if old == (file != "c.md") {
+                let scopes = rev["evaluations"].as_array_mut().unwrap();
+                for setting in ["common", file] {
+                    let mut extra = scopes[0].clone();
+                    extra["check"] = json!("caller/extra");
+                    extra["scope"] = json!(setting);
+                    scopes.push(extra);
+                }
+            }
+            data["entries"][file] = entry;
+        }
+        fs::write(dir.join(name), data.to_string()).unwrap();
+    }
+    let args = ["baseline-diff", "old.json", "new.json"];
+    let output = cli(dir, &args);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text.matches("caller/extra").count(), 2, "{text}");
+    assert!(
+        text.contains("(files: 2): recorded only in old baseline"),
+        "{text}"
+    );
+    assert!(
+        text.contains("(files: 1): recorded only in new baseline"),
+        "{text}"
+    );
+    let output = cli(dir, &[&args[..], &["--output-format", "json"]].concat());
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let changes = report["scope_changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 3);
+    for change in changes {
+        let side = if change["old_file"] == "c.md" {
+            "new"
+        } else {
+            "old"
+        };
+        let scopes = change[side].as_array().unwrap();
+        assert_eq!(scopes.len(), 3);
+        assert!(
+            scopes
+                .iter()
+                .any(|scope| scope["scope"] == change["old_file"])
+        );
+    }
+}

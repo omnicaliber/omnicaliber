@@ -204,10 +204,67 @@ pub(crate) fn declarations(source: &str, language: Language) -> Declarations {
     read_declarations(source, language, &parse(&allocator, source, language))
 }
 
+#[derive(Default)]
+struct Bindings {
+    expression_depth: usize,
+    incomplete: bool,
+    occurrences: std::collections::BTreeMap<String, usize>,
+    constants: std::collections::BTreeMap<String, usize>,
+}
+
+impl<'a> Visit<'a> for Bindings {
+    fn visit_expression(&mut self, expression: &Expression<'a>) {
+        if self.expression_depth >= 64 {
+            self.incomplete = true;
+            return;
+        }
+        self.expression_depth += 1;
+        oxc_ast_visit::walk::walk_expression(self, expression);
+        self.expression_depth -= 1;
+    }
+
+    fn visit_simple_assignment_target(&mut self, target: &ast::SimpleAssignmentTarget<'a>) {
+        let name = match target {
+            ast::SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => Some(id.name.as_str()),
+            _ => match target
+                .get_expression()
+                .map(Expression::get_inner_expression)
+            {
+                Some(Expression::Identifier(id)) => Some(id.name.as_str()),
+                _ => None,
+            },
+        };
+        if let Some(name) = name {
+            *self.occurrences.entry(name.to_owned()).or_default() += 1;
+        }
+        oxc_ast_visit::walk::walk_simple_assignment_target(self, target);
+    }
+
+    fn visit_assignment_target_property_identifier(
+        &mut self,
+        target: &ast::AssignmentTargetPropertyIdentifier<'a>,
+    ) {
+        *self
+            .occurrences
+            .entry(target.binding.name.to_string())
+            .or_default() += 1;
+        oxc_ast_visit::walk::walk_assignment_target_property_identifier(self, target);
+    }
+
+    fn visit_binding_identifier(&mut self, binding: &ast::BindingIdentifier<'a>) {
+        *self
+            .occurrences
+            .entry(binding.name.to_string())
+            .or_default() += 1;
+    }
+}
+
 fn read_declarations(source: &str, language: Language, parsed: &ParserReturn<'_>) -> Declarations {
     let program = &parsed.program;
     let mut errors = diagnostics(parsed, language, Purpose::Declarations);
     let mut declarations = Vec::new();
+    let mut bindings = Bindings::default();
+    bindings.visit_program(program);
     for statement in &program.body {
         let variables = match statement {
             Statement::VariableDeclaration(variables) => variables,
@@ -242,9 +299,19 @@ fn read_declarations(source: &str, language: Language, parsed: &ParserReturn<'_>
                     || Value::not_evaluable("no value"),
                     |value| evaluate(source, value),
                 ),
-                parts: literal_parts(source, variable.init.as_ref()),
+                operator: None,
+                operand: Vec::new(),
+                parts: literal_parts(source, variable.init.as_ref(), &bindings),
                 leading_comments: leading.clone(),
             });
+            if !bindings.incomplete
+                && kind == Kind::Constant
+                && bindings.occurrences.get(name.name.as_str()) == Some(&1)
+            {
+                bindings
+                    .constants
+                    .insert(name.name.to_string(), declarations.len() - 1);
+            }
         }
     }
     Declarations {
@@ -253,15 +320,56 @@ fn read_declarations(source: &str, language: Language, parsed: &ParserReturn<'_>
     }
 }
 
-fn literal_parts(source: &str, init: Option<&Expression<'_>>) -> Vec<LiteralPart> {
+fn reference(mut expr: &Expression<'_>) -> Option<String> {
+    let mut segments = Vec::new();
+    loop {
+        match expr.get_inner_expression() {
+            Expression::Identifier(name) => {
+                segments.push(name.name.as_str());
+                segments.reverse();
+                return Some(segments.join("."));
+            }
+            Expression::StaticMemberExpression(member) if !member.optional => {
+                segments.push(member.property.name.as_str());
+                expr = &member.object;
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn literal_parts(
+    source: &str,
+    init: Option<&Expression<'_>>,
+    bindings: &Bindings,
+) -> Vec<LiteralPart> {
     let mut parts = Vec::new();
-    if let Some(expr) = init.map(Expression::get_inner_expression)
-        && matches!(
-            expr,
-            Expression::ArrayExpression(_) | Expression::ObjectExpression(_)
-        )
+    let Some(expr) = init else { return parts };
+    let inner = expr.get_inner_expression();
+    if let Expression::NewExpression(new) = inner
+        && matches!(&new.callee, Expression::Identifier(id) if id.name == "Set")
+        && !bindings.incomplete
+        && !bindings.occurrences.contains_key("Set")
+        && let [argument] = new.arguments.as_slice()
+        && let Some(array) = argument.as_expression()
+        && matches!(array.get_inner_expression(), Expression::ArrayExpression(_))
     {
+        collect_parts(source, array, None, None, 32, &mut parts);
+        parts[0].kind = LiteralKind::Set;
+        parts[0].span = range(expr.span());
+    } else if matches!(
+        inner,
+        Expression::ArrayExpression(_)
+            | Expression::ObjectExpression(_)
+            | Expression::Identifier(_)
+            | Expression::StaticMemberExpression(_)
+    ) {
         collect_parts(source, expr, None, None, 32, &mut parts);
+    }
+    for part in &mut parts {
+        if let LiteralKind::Reference { name, binding } = &mut part.kind {
+            *binding = bindings.constants.get(name).copied();
+        }
     }
     parts
 }
@@ -281,13 +389,21 @@ fn collect_parts(
         Expression::ArrayExpression(_) | Expression::ObjectExpression(_) => {
             LiteralKind::Leaf(Value::not_evaluable("literal nesting limit"))
         }
-        Expression::Identifier(name) => LiteralKind::Reference(name.name.to_string()),
+        Expression::Identifier(_) | Expression::StaticMemberExpression(_) => reference(inner)
+            .map_or_else(
+                || LiteralKind::Leaf(evaluate(source, inner)),
+                |name| LiteralKind::Reference {
+                    name,
+                    binding: None,
+                },
+            ),
         _ => LiteralKind::Leaf(evaluate(source, inner)),
     };
     let index = Some(parts.len());
     parts.push(LiteralPart {
         span: range(expr.span()),
         parent,
+        computed_key: None,
         key,
         kind,
     });
@@ -297,6 +413,7 @@ fn collect_parts(
     let unknown = |span, kind| LiteralPart {
         span: range(span),
         parent: index,
+        computed_key: None,
         key: None,
         kind,
     };
@@ -320,19 +437,22 @@ fn collect_parts(
         Expression::ObjectExpression(object) => {
             for item in &object.properties {
                 if let ast::ObjectPropertyKind::ObjectProperty(property) = item
-                    && !property.computed
                     && !property.method
                     && property.kind == ast::PropertyKind::Init
-                    && let Some(name) = property.key.static_name()
                 {
-                    collect_parts(
-                        source,
-                        &property.value,
-                        index,
-                        Some(name.into_owned()),
-                        depth - 1,
-                        parts,
-                    );
+                    let key = if property.computed {
+                        None
+                    } else {
+                        property.key.static_name().map(std::borrow::Cow::into_owned)
+                    };
+                    let start = parts.len();
+                    collect_parts(source, &property.value, index, key, depth - 1, parts);
+                    if property.computed {
+                        parts[start].computed_key = Some((
+                            range(property.key.span()),
+                            property.key.as_expression().and_then(reference),
+                        ));
+                    }
                 } else {
                     parts.push(unknown(
                         item.span(),
@@ -410,6 +530,23 @@ fn evaluate(source: &str, value: &Expression<'_>) -> Value {
 #[cfg(test)]
 mod tests {
     use crate::{DEFAULT_CONTEXT_BYTES, Language, extract_comments, extract_declarations};
+
+    #[test]
+    fn deep_expressions_disable_resolution_without_losing_declarations() {
+        for chain in [".x".repeat(10_000), " + x".repeat(10_000)] {
+            let source = format!("const A = 1; const B = [A]; const C = new Set([1]); x{chain};");
+            let result = extract_declarations(&source, Language::TypeScript);
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            let [_, list, set] = result.declarations.as_slice() else {
+                panic!("missing declarations")
+            };
+            assert!(matches!(
+                list.parts[1].kind,
+                crate::LiteralKind::Reference { binding: None, .. }
+            ));
+            assert_eq!(set.parts, []);
+        }
+    }
 
     #[test]
     fn valid_typescript_keeps_comments_on_both_sides() {

@@ -104,6 +104,15 @@ impl std::error::Error for HeadingError {}
 
 /// Structural capability with no text-source or native-tree requirement.
 pub trait HeadingArtifact {
+    /// Ordered source offsets witnessing content outside top-level headings.
+    /// Include at least one offset per nonempty gap between headings or EOF.
+    ///
+    /// # Errors
+    /// Return an error when the adapter cannot classify section bodies.
+    fn section_body_offsets(&self) -> Result<Vec<usize>, HeadingError> {
+        Err(HeadingError::Unsupported)
+    }
+
     /// Extract the complete ordered sequence or explicitly reject evaluation.
     ///
     /// # Errors

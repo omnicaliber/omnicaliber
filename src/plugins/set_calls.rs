@@ -307,7 +307,7 @@ impl Host {
 }
 
 impl FileSet {
-    /// How the configuration spells the set's `files`.
+    /// Required patterns followed by optional patterns, as configured.
     pub(crate) fn patterns(&self) -> Vec<String> {
         self.files
             .iter()

@@ -1,8 +1,7 @@
 //! Report overrides whose `files` patterns select none of a whole-project run.
 //!
 //! Renaming a directory can otherwise turn off its rules while the check keeps
-//! passing. Only a run over the whole project is evidence of that: a hook or an
-//! editor names a few files and normally leaves overrides unmatched.
+//! passing. Focused checks need a separate inventory of unchanged paths.
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 use globset::GlobMatcher;
@@ -50,7 +49,7 @@ impl StaleOverride {
         let effect = if self.applies {
             "has unmatched patterns"
         } else {
-            "applies to no checked file"
+            "applies to no eligible project path"
         };
         let patterns: Vec<String> = self
             .patterns
@@ -90,17 +89,23 @@ impl StaleOverride {
 }
 
 /// Each override with a pattern that selects none of `inputs`, nor a member of a
-/// rule in `file_sets` that the override configures. The arguments that gave
-/// `inputs` must satisfy [`covers_project`].
-pub(crate) fn find(
+/// rule that the override configures. The caller supplies complete project evidence.
+pub(crate) fn find<'a>(
     config: &ScopedConfig,
     inputs: &[RunInput],
-    file_sets: &[FileSetRule],
+    inventory: &[PathBuf],
+    file_sets: impl IntoIterator<Item = &'a FileSetRule>,
 ) -> Vec<StaleOverride> {
     let members = file_sets
-        .iter()
+        .into_iter()
         .flat_map(|rule| rule.members().map(|path| (rule.id().as_str(), path)));
-    let overrides = config.unmatched_overrides(inputs.iter().filter_map(RunInput::path), members);
+    let overrides = config.unmatched_overrides(
+        inputs
+            .iter()
+            .filter_map(RunInput::path)
+            .chain(inventory.iter().map(PathBuf::as_path)),
+        members,
+    );
     let mut searches: Vec<Search> = overrides
         .iter()
         .flat_map(|entry| &entry.patterns)
@@ -127,7 +132,7 @@ pub(crate) fn find(
 
 fn reason(unmatched: &UnmatchedPattern, searches: &[Search]) -> String {
     if unmatched.excluded {
-        return "matches no checked file that the override's `exclude` leaves in".into();
+        return "has no eligible match after the override's `exclude`".into();
     }
     match searches
         .iter()
@@ -140,7 +145,7 @@ fn reason(unmatched: &UnmatchedPattern, searches: &[Search]) -> String {
             // Patterns use `/` on every platform.
             path.display().to_string().replace(MAIN_SEPARATOR, "/")
         ),
-        Outcome::Unknown => "matches no checked file".into(),
+        Outcome::Unknown => "matches no eligible project path".into(),
     }
 }
 

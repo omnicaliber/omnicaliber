@@ -6,7 +6,12 @@ export interface RunOptions {
   extracted_text?: boolean;
   project?: {
     complete?: boolean;
-    site_routes?: { prefix: string; source: string }[];
+    site_routes?: {
+      prefix: string;
+      source: string;
+      extensions?: string[];
+      landing_page?: string;
+    }[];
     duplicate?: boolean;
     binary_files?: Record<string, string>;
   };

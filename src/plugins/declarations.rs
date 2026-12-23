@@ -8,7 +8,7 @@ use crate::artifacts::{
     declarations::{ConfigFormat, extract_config_declarations},
     evidence::Snapshot,
 };
-use omnicaliber_syntax::{Language, LiteralKind, LiteralPart, Value};
+use omnicaliber_syntax::{Declaration, Language, LiteralKind, Value};
 use serde_json::json;
 use std::{collections::BTreeMap, ops::Range, path::Path};
 
@@ -72,7 +72,7 @@ impl Host {
         path: &Path,
         source: &str,
         cancellation: &Cancellation,
-    ) -> Result<(protocol::ExtractedDeclarations, Vec<Vec<LiteralPart>>), String> {
+    ) -> Result<(protocol::ExtractedDeclarations, Vec<Declaration>), String> {
         let mut parts = Vec::new();
         let provider = self.declaration_provider(path)?.ok_or_else(|| {
             format!(
@@ -89,11 +89,7 @@ impl Host {
             Provider::Code(language) => {
                 let native = omnicaliber_syntax::extract_declarations(source, language);
                 let result = wire(source, &native);
-                parts = native
-                    .declarations
-                    .into_iter()
-                    .map(|item| item.parts)
-                    .collect();
+                parts = native.declarations;
                 result
             }
             Provider::Config(format) => wire(source, &extract_config_declarations(source, format)),
@@ -295,11 +291,71 @@ pub(crate) fn validate(
     Ok(())
 }
 
+fn add_expressions(
+    source: &str,
+    syntax: &Declaration,
+    index: usize,
+    fact: &mut serde_json::Value,
+    add: &mut impl FnMut(String, Range<usize>),
+) -> Result<(), String> {
+    if let Some(operator) = &syntax.operator {
+        fact["operator"] = json!(operator);
+    }
+    for (field, nodes) in [("parts", &syntax.parts), ("operand", &syntax.operand)] {
+        if nodes.is_empty() {
+            continue;
+        }
+        let part_id = |n: usize| format!("{field}-{index}-{n}");
+        let mut items = Vec::with_capacity(nodes.len());
+        for (n, node) in nodes.iter().enumerate() {
+            let id = part_id(n);
+            add(
+                id.clone(),
+                super::comments::span(source, &span(&node.span))?,
+            );
+            let mut item = json!({"id": id});
+            if let Some(parent) = node.parent {
+                item["parent"] = json!(part_id(parent));
+            }
+            if let Some(key) = &node.key {
+                item["key"] = json!(key);
+            }
+            if let Some((range, reference)) = &node.computed_key {
+                let key_id = format!("key-{index}-{n}");
+                add(key_id.clone(), range.clone());
+                item["computed_key_id"] = json!(key_id);
+                item["computed_key_text"] = json!(&source[range.clone()]);
+                if let Some(name) = reference {
+                    item["computed_key_reference"] = json!(name);
+                }
+            }
+            item["kind"] = match &node.kind {
+                LiteralKind::Set => json!("set"),
+                LiteralKind::Array => json!("array"),
+                LiteralKind::Object => json!("object"),
+                LiteralKind::Spread => json!("spread"),
+                LiteralKind::Reference { name, .. } => {
+                    item["reference"] = json!(name);
+                    item["value"] = json!({"kind":"not-evaluable","reason":"identifier"});
+                    json!("leaf")
+                }
+                LiteralKind::Leaf(leaf) => {
+                    item["value"] = json!(value(leaf));
+                    json!("leaf")
+                }
+            };
+            items.push(item);
+        }
+        fact[field] = items.into();
+    }
+    Ok(())
+}
+
 /// Facts with opaque evidence IDs for each declaration, value, and leading comment.
 pub(crate) fn prepare(
     source: &str,
     result: &protocol::ExtractedDeclarations,
-    parts: &[Vec<LiteralPart>],
+    native: &[Declaration],
 ) -> Result<PreparedFacts, String> {
     let mut evidence = BTreeMap::new();
     let mut add = |id: String, range: Range<usize>| {
@@ -323,39 +379,8 @@ pub(crate) fn prepare(
         );
         let mut fact = json!({"id": id, "name": declaration.name, "kind": declaration.kind,
             "value": declaration.value});
-        if let Some(nodes) = parts.get(index).filter(|nodes| !nodes.is_empty()) {
-            let part_id = |n: usize| format!("part-{index}-{n}");
-            let mut items = Vec::with_capacity(nodes.len());
-            for (n, node) in nodes.iter().enumerate() {
-                let id = part_id(n);
-                add(
-                    id.clone(),
-                    super::comments::span(source, &span(&node.span))?,
-                );
-                let mut item = json!({"id": id});
-                if let Some(parent) = node.parent {
-                    item["parent"] = json!(part_id(parent));
-                }
-                if let Some(key) = &node.key {
-                    item["key"] = json!(key);
-                }
-                item["kind"] = match &node.kind {
-                    LiteralKind::Array => json!("array"),
-                    LiteralKind::Object => json!("object"),
-                    LiteralKind::Spread => json!("spread"),
-                    LiteralKind::Reference(name) => {
-                        item["reference"] = json!(name);
-                        item["value"] = json!({"kind":"not-evaluable","reason":"identifier"});
-                        json!("leaf")
-                    }
-                    LiteralKind::Leaf(leaf) => {
-                        item["value"] = json!(value(leaf));
-                        json!("leaf")
-                    }
-                };
-                items.push(item);
-            }
-            fact["parts"] = items.into();
+        if let Some(syntax) = native.get(index) {
+            add_expressions(source, syntax, index, &mut fact, &mut add)?;
         }
         if let Some(range) = &declaration.value_span {
             let value_id = format!("value-{index}");

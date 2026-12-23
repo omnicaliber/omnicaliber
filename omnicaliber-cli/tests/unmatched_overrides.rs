@@ -54,13 +54,13 @@ fn names_each_unmatched_pattern_and_why() {
          {files: ['nope/**'], rules: {}},
          {files: ['docs/**', 'old-docs/**'], rules: {}},
          {files: ['build/**', 'vendor/*.md'], rules: {}},
-         {files: ['docs/old/**'], exclude: ['docs/old'], rules: {}}",
+         {files: ['{docs/old,build}/**'], exclude: ['docs/old'], rules: {}}",
     );
     let expected = "\
-overrides[1] applies to no checked file: \"nope/**\" matches no file
+overrides[1] applies to no eligible project path: \"nope/**\" matches no file
 overrides[2] has unmatched patterns: \"old-docs/**\" matches no file
-overrides[3] applies to no checked file: \"build/**\" matches only files that this run skips, such as build/c.md; \"vendor/*.md\" matches only files that this run skips, such as vendor/d.md
-overrides[4] applies to no checked file: \"docs/old/**\" matches no checked file that the override's `exclude` leaves in
+overrides[3] applies to no eligible project path: \"build/**\" matches only files that this run skips, such as build/c.md; \"vendor/*.md\" matches only files that this run skips, such as vendor/d.md
+overrides[4] applies to no eligible project path: \"{docs/old,build}/**\" has no eligible match after the override's `exclude`
 ";
     let (code, out, error) = run(directory.path(), &["."]);
     assert_eq!(code, Some(0), "{error}");
@@ -75,7 +75,7 @@ overrides[4] applies to no checked file: \"docs/old/**\" matches no checked file
 }
 
 #[test]
-fn only_inputs_that_contain_the_project_are_evidence() {
+fn focused_runs_skip_override_warnings_by_default() {
     let directory = project("{files: ['nope/**'], rules: {}}");
     let root = directory.path();
     for args in [
@@ -121,10 +121,7 @@ fn flag_fails_the_run_after_reporting_findings() {
     assert_eq!(code, Some(2), "{error}");
     assert!(error.contains("\"-\" matches no file; \"nope\""), "{error}");
 
-    // Passing would claim a check that a partial run can't make.
-    let (code, out, error) = run(current.path(), &[FLAG, "docs"]);
-    assert_eq!((code, out.as_str()), (Some(2), ""));
-    assert!(error.contains("requires a directory input"), "{error}");
+    assert_eq!(run(current.path(), &[FLAG, "docs"]).0, Some(0));
     assert_eq!(run(current.path(), &[FLAG, "--watch", "."]).0, Some(2));
 }
 
@@ -136,7 +133,7 @@ fn a_linked_directory_leaves_the_reason_open() {
     std::os::unix::fs::symlink("docs", directory.path().join("linked")).unwrap();
     let (_, _, error) = run(directory.path(), &["."]);
     assert!(
-        error.contains("\"linked/**\" matches no checked file\n"),
+        error.contains("\"linked/**\" matches no eligible project path\n"),
         "{error}"
     );
     assert!(error.contains("\"nope/**\" matches no file\n"), "{error}");
@@ -257,4 +254,70 @@ fn the_outcome_covers_every_status_2_and_no_findings() {
     let notification = &report["command"]["notifications"][0];
     assert_eq!(notification["kind"], "baseline_not_generated");
     assert!(!baseline.exists());
+}
+
+#[test]
+fn focused_inventory_counts_unchanged_files_without_linting_them() {
+    let directory = project("{files: ['docs/old/**'], rules: {}}");
+    let root = directory.path();
+    std::fs::write(root.join("docs/a.md"), "Clean.").unwrap();
+    for args in [
+        &[FLAG, "docs/a.md"][..],
+        &[FLAG, "--pre-commit", "--force-exclude", "--", "docs/a.md"],
+    ] {
+        let (status, report) = document(root, "json", args);
+        assert_eq!(status, Some(0), "{report}");
+        assert_eq!(report["artifacts"].as_array().unwrap().len(), 1);
+    }
+    std::fs::remove_file(root.join("docs/old/b.md")).unwrap();
+    let (status, report) = document(root, "json", &[FLAG, "docs/a.md"]);
+    assert_eq!(status, Some(2));
+    assert_eq!(
+        report["command"]["notifications"][0]["kind"],
+        "unmatched_override"
+    );
+    std::fs::write(root.join("docs/a.md"), "a—b").unwrap();
+    std::fs::write(root.join("docs/old/.ignore"), "[z-a]\n").unwrap();
+    let (status, report) = document(root, "json", &[FLAG, "docs/a.md"]);
+    assert_eq!(status, Some(2));
+    let notes = report["command"]["notifications"].as_array().unwrap();
+    assert!(
+        notes.iter().any(|n| n["kind"] == "discovery_error"),
+        "{report}"
+    );
+    assert!(notes.iter().all(|n| n["kind"] != "unmatched_override"));
+    assert_eq!(
+        report["artifacts"][0]["findings"].as_array().unwrap().len(),
+        1
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn focused_inventory_reports_each_skipped_link_once() {
+    let directory = project("{files: ['docs/link.md'], rules: {}}");
+    let root = directory.path();
+    std::os::unix::fs::symlink("a.md", root.join("docs/link.md")).unwrap();
+    let flags = [FLAG, "--error-on=skipped-symlink"];
+    let absolute = root.canonicalize().unwrap().join("docs");
+    for input in ["docs/a.md", "docs", absolute.to_str().unwrap()] {
+        let (code, report) = document(root, "json", &[flags[0], flags[1], input]);
+        assert_eq!(code, Some(2));
+        let notes = &report["command"]["notifications"];
+        let notes = notes.as_array().unwrap();
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes.iter().any(|n| n["kind"] == "unmatched_override"));
+        let link = notes
+            .iter()
+            .find(|n| n["kind"] == "skipped_symlink")
+            .unwrap();
+        assert_eq!(
+            root.canonicalize()
+                .unwrap()
+                .join(link["path"].as_str().unwrap()),
+            absolute.join("link.md")
+        );
+    }
+    let (code, _, error) = run(root, &[flags[0], flags[1], "docs/link.md"]);
+    assert_eq!(code, Some(0), "{error}");
 }

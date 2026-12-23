@@ -459,6 +459,43 @@ impl ProseArtifact for crate::artifacts::markdown::Document<'_> {
 }
 
 impl super::headings::HeadingArtifact for Document<'_> {
+    fn section_body_offsets(&self) -> Result<Vec<usize>, super::headings::HeadingError> {
+        let mut excluded = Vec::new();
+        for node in self.nodes() {
+            if (node.parent() == Some(self.root()) && matches!(node.kind(), NodeKind::Heading(_)))
+                || matches!(node.kind(),
+                    NodeKind::ExpressionBlock(code) | NodeKind::InlineExpression(code)
+                        if omnicaliber_syntax::javascript_trivia_only(code)
+                )
+            {
+                excluded.push(node.span());
+            }
+        }
+        if self.syntax() != Syntax::Mdx {
+            for comment in self.comments() {
+                let start = comment.start;
+                let end = self.source()[start..].find("-->").ok_or(
+                    super::headings::HeadingError::Incomplete("invalid comment span"),
+                )?;
+                excluded.push(start..start + end + 3);
+            }
+        }
+        excluded.sort_unstable_by_key(|range| range.start);
+        let mut offsets = Vec::new();
+        let mut cursor = 0;
+        let end = self.source().len();
+        for range in excluded.into_iter().chain(std::iter::once(end..end)) {
+            if cursor < range.start
+                && let Some(offset) =
+                    self.source()[cursor..range.start].find(|c: char| !c.is_whitespace())
+            {
+                offsets.push(cursor + offset);
+            }
+            cursor = cursor.max(range.end);
+        }
+        Ok(offsets)
+    }
+
     fn heading_facts(
         &self,
     ) -> Result<super::headings::HeadingFacts, super::headings::HeadingError> {

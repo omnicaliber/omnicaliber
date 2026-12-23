@@ -24,24 +24,30 @@ pub(crate) struct CompiledSet {
 
 impl CompiledSet {
     pub(crate) fn new(set: &FileSet, root: &Path) -> Result<Self, String> {
-        if set.files.is_empty() {
-            return Err("files must not be empty".into());
+        if set.files.is_empty() && set.optional_files.is_empty() {
+            return Err("files and optional_files must not both be empty".into());
         }
         Ok(Self {
             patterns: set
                 .files
                 .iter()
-                .map(|pattern| SetPattern::new(pattern))
+                .map(|pattern| SetPattern::new(pattern, true))
+                .chain(
+                    set.optional_files
+                        .iter()
+                        .map(|pattern| SetPattern::new(pattern, false)),
+                )
                 .collect::<Result<_, _>>()?,
             exclude: Exclusions::new(&set.exclude, root)?,
         })
     }
 }
 
-/// One `files` pattern of a set.
+/// One inclusion pattern of a set.
 #[derive(Clone, Debug)]
 pub(crate) struct SetPattern {
     pub(crate) text: String,
+    pub(crate) required: bool,
     matcher: GlobMatcher,
     steps: Vec<Step>,
 }
@@ -58,7 +64,7 @@ enum Step {
 }
 
 impl SetPattern {
-    fn new(pattern: &str) -> Result<Self, String> {
+    fn new(pattern: &str, required: bool) -> Result<Self, String> {
         // `globset` would match a literal `!`, so a negation written for another tool
         // would otherwise match nothing.
         if pattern.starts_with('!') {
@@ -87,6 +93,7 @@ impl SetPattern {
         }
         Ok(Self {
             text: pattern.to_owned(),
+            required,
             matcher: compile_pattern(pattern)?.compile_matcher(),
             steps,
         })
@@ -168,7 +175,7 @@ mod tests {
     #[test]
     fn a_pattern_reaches_only_directories_that_can_hold_a_match() {
         let reaches = |pattern: &str, directory: &str| {
-            SetPattern::new(pattern)
+            SetPattern::new(pattern, true)
                 .unwrap()
                 .reaches_below(Path::new(directory))
         };

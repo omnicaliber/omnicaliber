@@ -19,7 +19,7 @@ fn segment(value: &str) -> bool {
 fn repository(url: &str) -> Result<&str> {
     let repo = url
         .strip_prefix("https://github.com/")
-        .context("expected adr@1 or https://github.com/OWNER/REPO")?;
+        .context("expected adr@1, a local .json file or https://github.com/OWNER/REPO")?;
     ensure!(
         repo.split('/').count() == 2 && repo.split('/').all(segment),
         "invalid GitHub repository"
@@ -27,27 +27,48 @@ fn repository(url: &str) -> Result<&str> {
     Ok(repo)
 }
 
-pub(super) async fn resolve(mapping: &Mapping, init: bool) -> Result<Snapshot> {
+enum Source<'a> {
+    File(&'a std::path::Path),
+    Release { repo: &'a str, endpoint: String },
+}
+
+fn source(mapping: &Mapping, init: bool) -> Result<Source<'_>> {
     ensure!(
         mapping.records.is_none() && mapping.sections.is_empty(),
-        "use the published mappings for shared packs"
+        "--records and --section apply only to bundled adr@1"
     );
     let file = std::path::Path::new(&mapping.id);
-    if !mapping.id.contains("://")
+    let source = if !mapping.id.contains("://")
         && file
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
     {
         ensure!(mapping.tag.is_none(), "--tag requires a GitHub URL");
-        let bytes = crate::sandbox::read(file, 1 << 20)?;
-        return review(mapping, init, json!({"file":mapping.id}), &bytes);
-    }
-    let repo = repository(&mapping.id)?;
-    let endpoint = if let Some(tag) = &mapping.tag {
-        ensure!(segment(tag), "invalid release tag");
-        format!("tags/{tag}")
+        Source::File(file)
     } else {
-        "latest".to_owned()
+        let repo = repository(&mapping.id)?;
+        let endpoint = if let Some(tag) = &mapping.tag {
+            ensure!(segment(tag), "invalid release tag");
+            format!("tags/{tag}")
+        } else {
+            "latest".to_owned()
+        };
+        Source::Release { repo, endpoint }
+    };
+    ensure!(
+        !init || mapping.approve.is_some(),
+        "pack init for local JSON and GitHub requires --approve SHA256. Run pack inspect and review the policy and source.sha256 first"
+    );
+    Ok(source)
+}
+
+pub(super) async fn resolve(mapping: &Mapping, init: bool) -> Result<Snapshot> {
+    let (repo, endpoint) = match source(mapping, init)? {
+        Source::File(file) => {
+            let bytes = crate::sandbox::read(file, 1 << 20)?;
+            return review(mapping, json!({"file":mapping.id}), &bytes);
+        }
+        Source::Release { repo, endpoint } => (repo, endpoint),
     };
     let metadata =
         crate::sandbox::download(&format!("{repo}/releases/{endpoint}"), 2 << 20, false).await?;
@@ -56,21 +77,16 @@ pub(super) async fn resolve(mapping: &Mapping, init: bool) -> Result<Snapshot> {
         crate::sandbox::download(&format!("{repo}/releases/assets/{asset}"), 1 << 20, true).await?;
     review(
         mapping,
-        init,
         json!({"repository":mapping.id,"tag":tag,"asset":ASSET,"asset_id":asset}),
         &bytes,
     )
 }
 
-fn review(mapping: &Mapping, init: bool, mut source: Value, bytes: &[u8]) -> Result<Snapshot> {
+fn review(mapping: &Mapping, mut source: Value, bytes: &[u8]) -> Result<Snapshot> {
     let digest = crate::sandbox::digest(bytes);
     ensure!(
-        !init || mapping.approve.is_some(),
-        "inspect this pack first and pass --approve SHA256"
-    );
-    ensure!(
         mapping.approve.as_ref().is_none_or(|pin| *pin == digest),
-        "pack digest differs from --approve"
+        "pack digest differs from --approve. Run pack inspect and review the changed policy"
     );
     let mut snapshot = decode(bytes)?;
     source["sha256"] = Value::String(digest);
@@ -229,7 +245,7 @@ mod tests {
         let mut layer = super::super::description();
         layer["rules"] = json!({"omnicaliber/heading-increment":{"severity":"error"}});
         let bytes = serde_json::to_vec(&[&layer])?;
-        let preview = review(&mapping, false, json!({"tag":"v1"}), &bytes)?;
+        let preview = review(&mapping, json!({"tag":"v1"}), &bytes)?;
         assert_eq!(
             preview.config["rules"]["omnicaliber/front-matter-truncated-value"]["enabled"],
             false
@@ -242,7 +258,6 @@ mod tests {
         layer["rules"] = json!({"omnicaliber/no-em-dash": {"enabled": true}});
         let opted_in = review(
             &mapping,
-            false,
             json!({"tag":"v1"}),
             &serde_json::to_vec(&[&layer])?,
         )?;
@@ -250,13 +265,19 @@ mod tests {
             opted_in.config["rules"]["omnicaliber/no-em-dash"]["enabled"],
             true
         );
-        assert!(review(&mapping, true, json!({"tag":"v1"}), &bytes).is_err());
+        mapping.tag = Some("v1".into());
+        assert!(source(&mapping, true).is_err());
+        assert!(
+            matches!(source(&mapping, false)?, Source::Release { endpoint, .. } if endpoint == "tags/v1")
+        );
         mapping.approve = Some(crate::sandbox::digest(&bytes));
-        review(&mapping, true, json!({"tag":"v1"}), &bytes)?;
+        for init in [false, true] {
+            assert!(matches!(source(&mapping, init)?, Source::Release { .. }));
+        }
+        review(&mapping, json!({"tag":"v1"}), &bytes)?;
         assert!(
             review(
                 &mapping,
-                true,
                 json!({"tag":"v1"}),
                 &[bytes.as_slice(), b" "].concat()
             )

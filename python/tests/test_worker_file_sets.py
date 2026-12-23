@@ -245,5 +245,37 @@ class FileSetTests(unittest.TestCase):
         self.assertIn("collect and compare", respond(request)["error"])
 
 
+class ReplacementTests(unittest.TestCase):
+    def test_replacements(self):
+        from omnicaliber_worker import CollectedSets, SetFinding
+        from omnicaliber_worker.file_sets import validate_replacements
+
+        def check(*facts, complete=True):
+            files = [{"path": "index.md", "facts": facts}]
+            records = CollectedSets({"index": {"complete": complete, "files": files}})
+            return list(validate_replacements(records["index"]))
+
+        self.assertEqual(check(["a", "b"], ["b", "c"], ["c", None]), [])
+        (missing,) = check(["a", "b"])
+        self.assertIsInstance(missing, SetFinding)
+        self.assertEqual(
+            missing.primary,
+            {"kind": "fact", "set": "index", "path": "index.md", "index": 0},
+        )
+        self.assertEqual(missing.requires_complete, ("index",))
+        first, second = check(["a", "b"], ["b", "c"], ["c", "b"])
+        self.assertIsInstance(first, SetFinding)
+        self.assertIsInstance(second, SetFinding)
+        self.assertEqual([first.primary["index"], second.primary["index"]], [1, 2])
+        failure, cycle = check(["a", "b"], ["c", "c"], complete=False)
+        self.assertIsInstance(failure, Incomplete)
+        self.assertIsInstance(cycle, SetFinding)
+        self.assertEqual(cycle.requires_complete, ())
+        self.assertIsInstance(check(["a", "b"], ["b"])[0], Incomplete)
+        (duplicate,) = check(["a", "a"], ["a", None])
+        self.assertIsInstance(duplicate, SetFinding)
+        self.assertIn("Duplicate", duplicate.message)
+
+
 if __name__ == "__main__":
     unittest.main()

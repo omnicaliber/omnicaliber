@@ -195,6 +195,26 @@ The longest matching prefix wins. Use a leading and trailing slash in the
 prefix. A link can omit the trailing slash. Relative links still use the ordinary file
 lookup. So do paths with a dot in the last component, such as `/guide/logo.svg`.
 
+<!-- TODO(release:0.16.0): Verify that the options shipped. -->
+
+**Unreleased.** To try these options, [build the CLI from `main`](/how-to/build-cli/).
+
+If your site mixes Markdown and MDX posts, use this route in `site_routes`.
+
+```json
+{
+  "prefix": "/posts/",
+  "source": "posts",
+  "extensions": ["md", "mdx"],
+  "landing_page": "index.astro"
+}
+```
+
+Create `index.astro` at the project root and `posts/first.mdx`.
+Put `[Index](/posts/) [Post](/posts/first/)` in `README.md`.
+Run `omnicaliber check README.md`. Both links should pass.
+Add `posts/first.md` and run the check again to see the ambiguous link.
+
 ## Select the files that can be targets
 
 The CLI makes a list of the files below `root`. A link is correct if its target

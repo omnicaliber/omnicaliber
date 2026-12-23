@@ -42,6 +42,8 @@ pub struct LiteralPart {
     pub parent: Option<usize>,
     /// Static object property name.
     pub key: Option<String>,
+    /// Computed property expression and its name when it is a simple path.
+    pub computed_key: Option<(Range<usize>, Option<String>)>,
     /// Container or scalar syntax.
     pub kind: LiteralKind,
 }
@@ -51,14 +53,21 @@ pub struct LiteralPart {
 pub enum LiteralKind {
     /// Array elements follow in source order.
     Array,
+    /// Set elements in source order, including repeated entries.
+    Set,
     /// Object properties follow in source order.
     Object,
     /// An array spread has unknown length.
     Spread,
     /// A scalar or an unsupported expression.
     Leaf(Value),
-    /// A bare name without binding resolution.
-    Reference(String),
+    /// Bare or dotted name with an optional earlier constant in this snapshot.
+    Reference {
+        /// Decoded name, independent of whether the binding is known.
+        name: String,
+        /// Index in the source file's declarations.
+        binding: Option<usize>,
+    },
 }
 
 /// One named declaration.
@@ -78,6 +87,10 @@ pub struct Declaration {
     pub value: Value,
     /// Sequence or mapping initializer in preorder, including its root.
     pub parts: Vec<LiteralPart>,
+    /// Assignment operator for a possible write with an unknown result.
+    pub operator: Option<String>,
+    /// Right operand syntax, separate from the resulting value.
+    pub operand: Vec<LiteralPart>,
     /// Body text of the comments directly above the declaration, with no blank
     /// line between them, in source order.
     pub leading_comments: Vec<Fragment>,
@@ -180,8 +193,19 @@ fn named_children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     children.into_iter()
 }
 
-fn python_assignment_name(mut target: Node<'_>) -> Option<Node<'_>> {
-    while target.kind() == "tuple_pattern" {
+fn python_assignment_target(mut target: Node<'_>) -> Option<(Node<'_>, bool)> {
+    let mut item = false;
+    loop {
+        match target.kind() {
+            "identifier" => return Some((target, item)),
+            "subscript" => {
+                item = true;
+                target = target.child_by_field_name("value")?;
+                continue;
+            }
+            "tuple_pattern" | "parenthesized_expression" => {}
+            _ => return None,
+        }
         // A comma distinguishes unpacking from grouping, even with one name.
         let mut cursor = target.walk();
         if target
@@ -192,7 +216,6 @@ fn python_assignment_name(mut target: Node<'_>) -> Option<Node<'_>> {
         }
         target = named_children(target).next()?;
     }
-    (target.kind() == "identifier").then_some(target)
 }
 
 struct Reader<'a> {
@@ -274,10 +297,17 @@ impl Reader<'_> {
     }
 
     fn python(&self, root: Node<'_>, declarations: &mut Vec<Declaration>) {
-        let mut cursor = root.walk();
-        for statement in root.named_children(&mut cursor) {
-            if statement.kind() != "expression_statement" {
-                continue;
+        let mut pending: Vec<_> = named_children(root).collect();
+        while let Some(statement) = pending.pop() {
+            match statement.kind() {
+                "expression_statement" => {}
+                "if_statement" | "elif_clause" | "else_clause" | "for_statement"
+                | "while_statement" | "try_statement" | "except_clause" | "finally_clause"
+                | "with_statement" | "match_statement" | "case_clause" | "block" => {
+                    pending.extend(named_children(statement));
+                    continue;
+                }
+                _ => continue,
             }
             let Some(assignment) = statement
                 .named_child(0)
@@ -285,17 +315,32 @@ impl Reader<'_> {
             else {
                 continue;
             };
-            let Some(name) = assignment
+            let Some((name, item)) = assignment
                 .child_by_field_name("left")
-                .and_then(python_assignment_name)
+                .and_then(python_assignment_target)
             else {
                 continue;
             };
             let right = assignment.child_by_field_name("right");
-            let declaration = if assignment.kind() == "augmented_assignment" {
-                // The operand locates the update but cannot supply the resulting value or parts.
+            let reason = if item {
+                Some("subscript assignment")
+            } else if statement.parent() != Some(root) {
+                Some("conditional assignment")
+            } else if assignment.kind() == "augmented_assignment" {
+                Some("augmented assignment")
+            } else {
+                None
+            };
+            let declaration = if let Some(reason) = reason {
                 Declaration {
-                    value: Value::not_evaluable("augmented assignment"),
+                    operator: Some(
+                        assignment
+                            .child_by_field_name("operator")
+                            .map_or("=", |op| self.text(op))
+                            .to_owned(),
+                    ),
+                    operand: self.python_parts(right, true),
+                    value: Value::not_evaluable(reason),
                     value_span: right.map(|node| node.byte_range()),
                     ..self.declaration(statement, name, None, Kind::Variable)
                 }
@@ -314,7 +359,9 @@ impl Reader<'_> {
         kind: Kind,
     ) -> Declaration {
         Declaration {
-            parts: self.python_parts(value),
+            operator: None,
+            operand: Vec::new(),
+            parts: self.python_parts(value, false),
             name: self.text(name).to_owned(),
             kind,
             span: statement.byte_range(),
@@ -328,14 +375,36 @@ impl Reader<'_> {
         }
     }
 
-    fn python_parts(&self, value: Option<Node<'_>>) -> Vec<LiteralPart> {
+    fn python_parts(&self, value: Option<Node<'_>>, operand: bool) -> Vec<LiteralPart> {
         let mut parts = Vec::new();
         if self.language == Language::Python
             && let Some(value) = value
         {
             self.collect_python(value, None, None, 32, &mut parts);
+            if !operand && matches!(parts.first().map(|p| &p.kind), Some(LiteralKind::Leaf(_))) {
+                parts.clear();
+            }
         }
         parts
+    }
+
+    fn python_reference(&self, mut node: Node<'_>) -> Option<String> {
+        let mut segments = Vec::new();
+        loop {
+            match node.kind() {
+                "identifier" => {
+                    segments.push(self.text(node));
+                    segments.reverse();
+                    return Some(segments.join("."));
+                }
+                "attribute" => {
+                    segments.push(self.text(node.child_by_field_name("attribute")?));
+                    node = node.child_by_field_name("object")?;
+                }
+                "parenthesized_expression" => node = named_children(node).next()?,
+                _ => return None,
+            }
+        }
     }
 
     fn collect_python(
@@ -354,21 +423,31 @@ impl Reader<'_> {
             node = inner;
         }
         let kind = match node.kind() {
-            "list" | "tuple" | "expression_list" | "dictionary" if depth == 0 => {
+            "list" | "tuple" | "expression_list" | "dictionary" | "set" if depth == 0 => {
                 LiteralKind::Leaf(Value::not_evaluable("literal nesting limit"))
             }
             "list" | "tuple" | "expression_list" => LiteralKind::Array,
             "dictionary" => LiteralKind::Object,
-            _ if parent.is_none() => return,
+            "set" => LiteralKind::Set,
             "list_splat" | "parenthesized_list_splat" => LiteralKind::Spread,
-            "identifier" => LiteralKind::Reference(self.text(node).to_owned()),
+            "identifier" | "attribute" => self.python_reference(node).map_or_else(
+                || LiteralKind::Leaf(self.evaluate(node)),
+                |name| LiteralKind::Reference {
+                    name,
+                    binding: None,
+                },
+            ),
             _ => LiteralKind::Leaf(self.evaluate(node)),
         };
         let index = Some(parts.len());
-        let container = matches!(kind, LiteralKind::Array | LiteralKind::Object);
+        let container = matches!(
+            kind,
+            LiteralKind::Array | LiteralKind::Object | LiteralKind::Set
+        );
         parts.push(LiteralPart {
             span,
             parent,
+            computed_key: None,
             key,
             kind,
         });
@@ -379,14 +458,21 @@ impl Reader<'_> {
             if node.kind() != "dictionary" {
                 self.collect_python(child, index, None, depth - 1, parts);
             } else if let Some(key) = child.child_by_field_name("key")
-                && let Value::String(name) = self.evaluate(key)
                 && let Some(value) = child.child_by_field_name("value")
             {
-                self.collect_python(value, index, Some(name), depth - 1, parts);
+                if let Value::String(name) = self.evaluate(key) {
+                    self.collect_python(value, index, Some(name), depth - 1, parts);
+                } else {
+                    let start = parts.len();
+                    self.collect_python(value, index, None, depth - 1, parts);
+                    parts[start].computed_key =
+                        Some((key.byte_range(), self.python_reference(key)));
+                }
             } else {
                 parts.push(LiteralPart {
                     span: child.byte_range(),
                     parent: index,
+                    computed_key: None,
                     key: None,
                     kind: LiteralKind::Leaf(Value::not_evaluable(
                         "dynamic dictionary key or unpacking",
@@ -700,10 +786,12 @@ mod tests {
         let source = "(é) = 1\n# scale\n((é)) *= 3\né += (4,)\n(a,) = (1,)\n(b, c) = (2, 3)\nx.y += 5\nx[0] += 6\ndef f():\n    local += 7\n";
         let result = extract_declarations(source, Language::Python);
         assert_eq!(result.errors, Vec::<String>::new());
-        let [first, scale, append] = result.declarations.as_slice() else {
+        let [first, scale, append, item] = result.declarations.as_slice() else {
             panic!("{result:?}");
         };
         assert_eq!(first.value, Value::Number("1".into()));
+        assert_eq!(item.name, "x");
+        assert_eq!(item.value, Value::not_evaluable("subscript assignment"));
         assert_eq!(comment_text(scale), ["scale"]);
         for (update, statement, operand) in
             [(scale, "((é)) *= 3", "3"), (append, "é += (4,)", "(4,)")]
@@ -720,6 +808,41 @@ mod tests {
             );
             assert_eq!(update.parts, []);
         }
+    }
+
+    #[test]
+    fn python_possible_writes_preserve_order_and_scope() {
+        let source = r#"MENU = ("home",)
+if enabled:
+    MENU = ("admin",)
+elif other:
+    if nested:
+        MENU += more
+else:
+    (DATA)["links"][0] = "new"
+class Local:
+    MENU = 1
+def change():
+    DATA[0] = "local"
+"#;
+        let result = extract_declarations(source, Language::Python);
+        assert!(result.errors.is_empty(), "{result:?}");
+        let [initial, branch, nested, item] = result.declarations.as_slice() else {
+            panic!("{result:?}");
+        };
+        assert_ne!(initial.parts, []);
+        for update in [branch, nested] {
+            assert_eq!(update.name, "MENU");
+            assert_eq!(update.value, Value::not_evaluable("conditional assignment"));
+            assert_eq!(update.parts, []);
+        }
+        assert_eq!(&source[item.name_span.clone()], "DATA");
+        assert_eq!(item.value, Value::not_evaluable("subscript assignment"));
+        assert_eq!(
+            &source[item.value_span.clone().unwrap_or_default()],
+            r#""new""#
+        );
+        assert_eq!(item.parts, []);
     }
 
     #[test]

@@ -34,7 +34,8 @@ pub(crate) struct Options {
     /// Read rule configuration from a JSON or JSON5 file.
     #[arg(long, value_name = "FILE.json")]
     config: Option<PathBuf>,
-    /// Report only these rules; repeat or separate IDs with commas.
+    /// Filter active rules by ID. Repeat or separate IDs with commas.
+    /// For disabled rules, use rule explain ID --for FILE.
     #[arg(long = "rule", value_name = "ID", value_delimiter = ',', value_parser = clap::builder::NonEmptyStringValueParser::new())]
     selected: Vec<String>,
     /// Report guidance gaps on stderr without printing the rules. Conflicts with --output-format.
@@ -69,22 +70,7 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
         return Err("describe inspects paths, not content; stdin ('-') is not supported".into());
     }
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-    let crate::Loaded {
-        mut config,
-        root,
-        notice,
-        path: config_path,
-    } = crate::read_config_from(explicit, &cwd)?;
-    if crate::sandbox::external_only()? {
-        config.sandbox_only()?;
-    }
-    if let Some(installation) = crate::sandbox::resolve(None, None).map_err(|e| format!("{e:#}"))? {
-        installation.configure(&mut config)?;
-    }
-    let config = config.compile(&crate::composition::registry()?, &root)?;
-    if let Some(notice) = notice {
-        eprintln!("{notice}");
-    }
+    let (config, config_path) = load_config(explicit, &cwd)?;
     let host = omnicaliber_core::plugins::Host::new(
         config.clone(),
         omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
@@ -121,12 +107,13 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
             eprintln!("{error}");
             status = 2;
         }
-        let unmatched =
-            if errors.is_empty() && crate::unmatched_overrides::covers_project(&requested, &root) {
-                crate::unmatched_overrides::find(&config, &inputs, &host.file_sets(&selected)?)
-            } else {
-                Vec::new()
-            };
+        let unmatched = if errors.is_empty()
+            && crate::unmatched_overrides::covers_project(&requested, config.root())
+        {
+            crate::unmatched_overrides::find(&config, &inputs, &[], &host.file_sets(&selected)?)
+        } else {
+            Vec::new()
+        };
         let settings = host.run_settings()?;
         let (files, skips) = RunPlan::describe_paths(
             host,
@@ -166,6 +153,59 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
     let mut out = io::stdout().lock();
     writeln!(out, "{rendered}").map_err(|error| error.to_string())?;
     Ok(status)
+}
+
+fn load_config(
+    explicit: Option<&std::path::Path>,
+    cwd: &std::path::Path,
+) -> Result<(omnicaliber_core::config::ScopedConfig, Option<PathBuf>), String> {
+    let mut loaded = crate::read_config_from(explicit, cwd)?;
+    if crate::sandbox::external_only()? {
+        loaded.config.sandbox_only()?;
+    }
+    if let Some(installation) = crate::sandbox::resolve(None, None).map_err(|e| format!("{e:#}"))? {
+        installation.configure(&mut loaded.config)?;
+    }
+    let crate::Loaded {
+        config,
+        root,
+        notice,
+        path: config_path,
+    } = loaded;
+    let config = config.compile(&crate::composition::registry()?, &root)?;
+    if let Some(notice) = notice {
+        eprintln!("{notice}");
+    }
+    Ok((config, config_path))
+}
+
+pub(crate) fn explain(
+    id: &str,
+    requested: &[PathBuf],
+    explicit: Option<&std::path::Path>,
+) -> Result<u8, String> {
+    if crate::discovery::traverses(requested)
+        || requested.iter().any(|path| crate::inputs::is_stdin(path))
+    {
+        return Err("--for needs literal file paths".into());
+    }
+    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+    let (config, config_path) = load_config(explicit, &cwd)?;
+    let files = requested
+        .iter()
+        .map(|path| {
+            let path = path.to_str().ok_or("file path must be UTF-8")?;
+            let policy = config.explain_rule(&cwd.join(path), id)?;
+            Ok::<_, String>(serde_json::json!({"path": path, "policy": policy}))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let config_path = serde_json::to_value(config_path).map_err(|e| e.to_string())?;
+    let report = serde_json::json!({
+        "version": 1, "rule": id, "config": config_path, "files": files,
+        "scope": "configuration only; no checks ran"
+    });
+    writeln!(io::stdout().lock(), "{report:#}").map_err(|e| e.to_string())?;
+    Ok(0)
 }
 
 fn check_guidance(document: &Description) -> u8 {

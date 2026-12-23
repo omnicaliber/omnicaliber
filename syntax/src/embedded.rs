@@ -29,7 +29,7 @@ pub fn is_complete_javascript(source: &str, kind: Embedded) -> bool {
                 .iter()
                 .all(|node| matches!(node.kind(), "import_statement" | "export_statement"))
         }),
-        Embedded::Expression if only_comments(source) => true,
+        Embedded::Expression if javascript_trivia_only(source) => true,
         Embedded::Expression | Embedded::Value => wrapped(source, "(", ")", |node| {
             node.kind() == "parenthesized_expression" && code(node).len() == 1
         }),
@@ -204,7 +204,9 @@ fn code(node: Node<'_>) -> Vec<Node<'_>> {
         .collect()
 }
 
-fn only_comments(source: &str) -> bool {
+/// Whether a JavaScript fragment contains only whitespace and comments.
+#[must_use]
+pub fn javascript_trivia_only(source: &str) -> bool {
     let start = source.trim_start();
     start.is_empty()
         || (start.starts_with('/')

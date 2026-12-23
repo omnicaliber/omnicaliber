@@ -157,6 +157,7 @@ class SourceIdentity:
 class Kind5(Enum):
     array = "array"
     object = "object"
+    set = "set"
     leaf = "leaf"
     spread = "spread"
 
@@ -1071,6 +1072,9 @@ class LiteralPart:
     kind: Kind5
     parent: str | None = None
     key: str | None = None
+    computed_key_id: str | None = None
+    computed_key_text: str | None = None
+    computed_key_reference: str | None = None
     value: DeclarationValue | None = None
     reference: str | None = None
 
@@ -1102,6 +1106,8 @@ class DeclarationFact:
     kind: DeclarationKind
     value: DeclarationValue
     parts: list[LiteralPart] | None = None
+    operator: str | None = None
+    operand: list[LiteralPart] | None = None
     value_id: str | None = None
     comment: str | None = None
     comment_id: str | None = None

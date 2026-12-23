@@ -47,6 +47,41 @@ runs use the same copy. They do not use an `omnicaliber` program on your `PATH`.
 
 To change the version of the CLI, change `rev`.
 
+## Run maintenance commands with the hook version
+
+Compare your shell's CLI with the version installed by the tag in
+`rev`. For example, if the first command prints `omnicaliber 0.12.0` and
+the second prints `omnicaliber 0.15.0`, your standalone CLI is older.
+Use the same tagged installer for maintenance commands such as `describe`.
+
+```sh
+omnicaliber --version
+installer=git+https://github.com/omnicaliber/omnicaliber-pre-commit@v0.15.0
+uvx --isolated --from "$installer" omnicaliber --version
+uvx --isolated --from "$installer" omnicaliber describe README.md
+```
+
+If the matching tag is pending in the release notes, keep the previous
+pins. Once the tag and worker are available, change `rev`, the installer
+above and the script dependency together. After editing the script, run
+`uv lock --script rule.py` with your script's path.
+
+If Python reports that `Member` has no attribute `declaration_fact`, the
+worker might be older than the rule expects. A dependency line only tells
+you what the script requests. To see what it loaded, temporarily print the
+version on standard error inside the worker and rerun the failing command.
+
+```python
+import sys
+from importlib.metadata import version
+
+print(version("omnicaliber-worker"), file=sys.stderr)
+```
+
+Keep standard output free for the worker protocol. If the versions match,
+check which module Python imported and whether that release includes the
+method.
+
 ## Update a custom hook
 
 Change a custom pre-commit entry from `entry: omnicaliber --no-env-file`
@@ -176,6 +211,33 @@ To ignore more files, add patterns to the `exclude` array.
 
 To limit the names that reach the CLI, set `files` in the hook configuration.
 If the pattern excludes a lockfile, a change to that file alone cannot start a comparison.
+
+## Check overrides in the staged hook
+
+<!-- TODO(release:0.16.0): Verify that focused checks shipped. -->
+
+**Unreleased.** To try this option, [build the CLI from `main`](/how-to/build-cli/).
+
+If you run a second hook only to catch unused overrides, remove it.
+[Use your own CLI](#use-your-own-cli) and set these arguments on the staged hook.
+
+```yaml
+hooks:
+  - id: omnicaliber
+    args: ["--error-on", "unmatched-override", "--"]
+```
+
+Each batch can cost a full scan of the configuration directory.
+An unchanged guide can satisfy an override while the hook checks only the
+staged `README.md`. The scan adds no fix targets. The hook uses `--force-exclude`
+so the top-level `exclude` also applies to names from pre-commit.
+See [which paths count](/reference/command-line/#fail-on-discovery-warnings)
+and use `--verbose` to see the path count.
+
+A broken ignore file outside the batch can fail the scan. The CLI reports
+the error, keeps independent findings and skips the override warnings.
+Either a failed search or an unmatched pattern gives exit code 2.
+Keep a full check in continuous integration because a deletion alone can skip the hook.
 
 ## Check the full project
 

@@ -14,7 +14,10 @@
       "properties": {
         "scope": {
           "type": "string",
-          "enum": ["worktree", "repository"],
+          "enum": [
+            "worktree",
+            "repository"
+          ],
           "default": "worktree",
           "description": "Share native check results across trusted linked Git worktrees with repository scope. Worker storage requires a host grant."
         }
@@ -632,7 +635,6 @@
       "properties": {
         "files": {
           "type": "array",
-          "minItems": 1,
           "items": {
             "$ref": "#/$defs/glob",
             "not": {
@@ -644,10 +646,39 @@
         "exclude": {
           "$ref": "#/$defs/exclude",
           "description": "Files and directories that stay out of the set."
+        },
+        "optional_files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/glob",
+            "not": {
+              "pattern": "^!"
+            }
+          },
+          "description": "Globs that may match zero files. Every matching member still has to be readable."
         }
       },
-      "required": [
-        "files"
+      "anyOf": [
+        {
+          "required": [
+            "files"
+          ],
+          "properties": {
+            "files": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "optional_files"
+          ],
+          "properties": {
+            "optional_files": {
+              "minItems": 1
+            }
+          }
+        }
       ]
     },
     "workerRule": {

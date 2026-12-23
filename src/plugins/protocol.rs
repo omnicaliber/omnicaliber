@@ -2151,8 +2151,18 @@ impl ::std::convert::From<&DecisionResult> for DecisionResult {
 #[doc = "    \"name\": {"]
 #[doc = "      \"type\": \"string\""]
 #[doc = "    },"]
+#[doc = "    \"operand\": {"]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"$ref\": \"#/$defs/LiteralPart\""]
+#[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"operator\": {"]
+#[doc = "      \"description\": \"An update exposes its right operand separately from the unknown result.\","]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
 #[doc = "    \"parts\": {"]
-#[doc = "      \"description\": \"Preorder traversal of an array or object initializer, including its root.\","]
+#[doc = "      \"description\": \"Initializer syntax in preorder, including the root.\","]
 #[doc = "      \"type\": \"array\","]
 #[doc = "      \"items\": {"]
 #[doc = "        \"$ref\": \"#/$defs/LiteralPart\""]
@@ -2180,7 +2190,12 @@ pub struct DeclarationFact {
     pub id: ::std::string::String,
     pub kind: DeclarationKind,
     pub name: ::std::string::String,
-    #[doc = "Preorder traversal of an array or object initializer, including its root."]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub operand: ::std::vec::Vec<LiteralPart>,
+    #[doc = "An update exposes its right operand separately from the unknown result."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub operator: ::std::option::Option<::std::string::String>,
+    #[doc = "Initializer syntax in preorder, including the root."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub parts: ::std::vec::Vec<LiteralPart>,
     pub value: DeclarationValue,
@@ -7049,6 +7064,15 @@ impl ::std::convert::From<&ListedResource> for ListedResource {
 #[doc = "    \"kind\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"computed_key_id\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"computed_key_reference\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"computed_key_text\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
 #[doc = "    \"id\": {"]
 #[doc = "      \"type\": \"string\""]
 #[doc = "    },"]
@@ -7067,6 +7091,10 @@ impl ::std::convert::From<&ListedResource> for ListedResource {
 #[doc = "        },"]
 #[doc = "        {"]
 #[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"set\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
 #[doc = "          \"const\": \"leaf\""]
 #[doc = "        },"]
 #[doc = "        {"]
@@ -7079,7 +7107,7 @@ impl ::std::convert::From<&ListedResource> for ListedResource {
 #[doc = "      \"type\": \"string\""]
 #[doc = "    },"]
 #[doc = "    \"reference\": {"]
-#[doc = "      \"description\": \"A bare identifier, without name resolution.\","]
+#[doc = "      \"description\": \"A bare or dotted name, without binding resolution.\","]
 #[doc = "      \"type\": \"string\""]
 #[doc = "    },"]
 #[doc = "    \"value\": {"]
@@ -7092,13 +7120,19 @@ impl ::std::convert::From<&ListedResource> for ListedResource {
 #[doc = r" </details>"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct LiteralPart {
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub computed_key_id: ::std::option::Option<::std::string::String>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub computed_key_reference: ::std::option::Option<::std::string::String>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub computed_key_text: ::std::option::Option<::std::string::String>,
     pub id: ::std::string::String,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub key: ::std::option::Option<::std::string::String>,
     pub kind: LiteralPartKind,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub parent: ::std::option::Option<::std::string::String>,
-    #[doc = "A bare identifier, without name resolution."]
+    #[doc = "A bare or dotted name, without binding resolution."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub reference: ::std::option::Option<::std::string::String>,
     #[doc = "Leaves include a reason when their value is unknown."]
@@ -7124,6 +7158,10 @@ impl ::std::convert::From<&LiteralPart> for LiteralPart {
 #[doc = "    {"]
 #[doc = "      \"type\": \"string\","]
 #[doc = "      \"const\": \"object\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"set\""]
 #[doc = "    },"]
 #[doc = "    {"]
 #[doc = "      \"type\": \"string\","]
@@ -7154,6 +7192,8 @@ pub enum LiteralPartKind {
     Array,
     #[serde(rename = "object")]
     Object,
+    #[serde(rename = "set")]
+    Set,
     #[serde(rename = "leaf")]
     Leaf,
     #[serde(rename = "spread")]
@@ -7169,6 +7209,7 @@ impl ::std::fmt::Display for LiteralPartKind {
         match *self {
             Self::Array => f.write_str("array"),
             Self::Object => f.write_str("object"),
+            Self::Set => f.write_str("set"),
             Self::Leaf => f.write_str("leaf"),
             Self::Spread => f.write_str("spread"),
         }
@@ -7180,6 +7221,7 @@ impl ::std::str::FromStr for LiteralPartKind {
         match value {
             "array" => Ok(Self::Array),
             "object" => Ok(Self::Object),
+            "set" => Ok(Self::Set),
             "leaf" => Ok(Self::Leaf),
             "spread" => Ok(Self::Spread),
             _ => Err("invalid value".into()),

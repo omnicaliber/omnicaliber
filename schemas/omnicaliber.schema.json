@@ -314,6 +314,28 @@
     },
     "fileSet": {
       "additionalProperties": false,
+      "anyOf": [
+        {
+          "properties": {
+            "files": {
+              "minItems": 1
+            }
+          },
+          "required": [
+            "files"
+          ]
+        },
+        {
+          "properties": {
+            "optional_files": {
+              "minItems": 1
+            }
+          },
+          "required": [
+            "optional_files"
+          ]
+        }
+      ],
       "properties": {
         "exclude": {
           "$ref": "#/$defs/exclude",
@@ -327,13 +349,19 @@
               "pattern": "^!"
             }
           },
-          "minItems": 1,
+          "type": "array"
+        },
+        "optional_files": {
+          "description": "Globs that may match zero files. Every matching member still has to be readable.",
+          "items": {
+            "$ref": "#/$defs/glob",
+            "not": {
+              "pattern": "^!"
+            }
+          },
           "type": "array"
         }
       },
-      "required": [
-        "files"
-      ],
       "type": "object"
     },
     "glob": {
@@ -1643,6 +1671,11 @@
           },
           "minItems": 1,
           "type": "array"
+        },
+        "require_body": {
+          "default": false,
+          "description": "Require content under each matching Markdown or MDX heading.",
+          "type": "boolean"
         }
       },
       "required": [

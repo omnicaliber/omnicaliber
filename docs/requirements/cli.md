@@ -178,8 +178,11 @@ finalization on media or establishes that adapter output stays stable.
     shall change nothing else: stdin, ignore files, the extension filter, and the
     error for a directory or glob with no files to check stay the same. The CLI
     shall report on standard error how many named files it skipped. If that
-    leaves no files, the run shall say so and succeed, with an empty document for
-    `json` and `sarif`, because a hook can't choose which files it is given.
+    leaves no files, the run shall say so. A [file-set rule](rules.md#rules-over-file-sets)
+    can still run if an argument reaches a member. Exit 2 if any requested rule
+    lacks an eligible input or member, including at watch startup. With no
+    requested rules and no file sets to check, succeed with an empty document
+    for `json` and `sarif`, because a hook can't choose which files it is given.
     `--write-baseline` shall fail in that case and leave the existing file
     unchanged, because an empty baseline would erase its recorded findings. Only
     the check command has this flag; people choose the paths for `describe` and
@@ -199,7 +202,7 @@ finalization on media or establishes that adapter output stays stable.
   - A run on the whole project shall also report
     [overrides that match no file](rules.md#overrides-that-match-no-file).
     `--error-on unmatched-override` shall make that report fail the run.
-- The CLI shall report files in argument order and skip repeated file keys.
+- The CLI shall report individual files in argument order and skip repeated file keys.
   Each directory or glob expansion shall be ordered deterministically and
   deduplicated. An input read error shall still allow remaining files to be
   checked.
@@ -211,13 +214,24 @@ finalization on media or establishes that adapter output stays stable.
 - Repeated `--rule ID` options and comma-separated IDs shall select rules as
   specified in [configuration](rules.md). `rule list` shall list the
   built-in IDs and exit successfully without requiring input files.
-  `rule explain <RULE>` shall print that rule's documentation (its identifier, the
+- On `check`, explicit `--selection` requires `--rule`. The default, `strict`,
+  rejects a disabled or unconfigured selection on any path. Use `configured` for
+  [per-path selection](rules.md#path-scoped-overrides). For example,
+  `omnicaliber check --selection configured --rule omnicaliber/front-matter-schema .`
+  checks articles even when the override omits `.claude/settings.json`.
+  A literal list behaves the same way. Report skips with `--verbose`, JSON
+  artifact `skipped` entries and SARIF as for format skips. Exit 0 on a clean
+  check, 1 for blocking findings and 2 for a failed check or empty selection.
+  Planning errors go to standard error before a report exists.
+- `rule explain <RULE>` shall print that rule's documentation (its identifier, the
   facts line of default severity, required analysis, and needed
   [services](rules.md#services-that-rules-need), the suite, maturity, default selection,
   maintainer and attribution, then the trigger, rationale, fix, and any limitations from the
   [rule-documentation contract](rules.md#rule-documentation)) and exit
   successfully without requiring input files. An unknown rule ID shall fail with
   exit status 2. Both catalog commands reject lint inputs and options.
+  Adding [`--for FILE...`](#inspecting-a-disabled-rule) to `rule explain`
+  selects configuration inspection. Only that form accepts `--config`.
 - Text-format diagnostics shall include path, resolved severity, rule ID,
   message, one-based line and byte column, and excerpt, as specified in
   [text layout](#original-evidence-reporting). A
@@ -558,7 +572,11 @@ and [ADR 0032](../decisions/0032-machine-readable-output.md).
   line.
 - `json` shall emit the shared version-4 `RunReport`: top-level `version`,
   `artifacts`, `completion`, `gate`, and `planned` fields, with optional adapter
-  details. Each artifact shall retain its path, selected and completed checks,
+  details. The CLI shall put `finding_artifacts` first. This array holds the
+  zero-based indices of artifacts with visible findings in report order.
+  For example, `jq '.artifacts[.finding_artifacts[]] | {path, findings}'`
+  selects those records. An empty index says nothing about completion.
+  Each artifact shall retain its path, selected and completed checks,
   snapshot, findings, and failures. An artifact shall list in `skipped` the
   `rule` and `reason` for each rule that [can't check it](rules.md#rules-that-cant-check-a-file),
   and shall omit the field when there is none. It shall do the same in `unread`,
@@ -620,6 +638,13 @@ and [ADR 0032](../decisions/0032-machine-readable-output.md).
   of unread text, starting with `path:line:column`.
 - In [watch mode](#watch-mode), `json` and `sarif` shall write one complete
   document for each reported cycle.
+
+[ESLint's JSON examples](https://eslint.org/docs/latest/use/formatters/)
+keep messages with their files. We add an index to that layout. On a large run the reader can go straight
+to the findings without losing the clean files needed to check coverage.
+The [CLI test](../../omnicaliber-cli/tests/cli.rs) puts a warning after
+a hundred clean files and hides it with a severity filter. It checks
+retrieval and filtering. We haven't measured how long review takes.
 
 ### Inspect dependencies of a check
 
@@ -970,13 +995,83 @@ Implementation: [`github/report.py`](../../github/report.py). Acceptance tests:
 The comparison survey records the choice
 to reuse SARIF and reviewdog's GitHub client.
 
+## Focused override checks
+
+By default a focused check makes no claim about unused overrides.
+With `--error-on unmatched-override` and overrides to check, walk the
+configuration directory once for paths unless the inputs already cover it.
+Use normal discovery filters and include explicit inputs and the members
+of selected file-set rules, even those idle for this batch. Keep inventory
+paths out of evaluation, fixing and coverage. With `--verbose`, print the
+number of paths in the extra walk before combining them with inputs.
+Even a single staged file can incur a full directory scan per batch.
+A run that covers the configuration directory reuses its discovery.
+Watch mode skips this check and rejects the option.
+
+For example, with an override for `docs/guide.md` and a clean README,
+`omnicaliber check --error-on unmatched-override README.md` shall exit 0
+while the guide is discoverable and 2 after its removal. Only the README
+is a lint or fix target.
+
+Merge skipped symlinks from both walks,
+count each path once and omit explicitly selected links. A required file
+pattern with a verified empty match still fails its rule but leaves independent
+override checks intact. A stale pattern can still require the
+[search for skipped files](rules.md#overrides-that-match-no-file).
+
+A traversal failure or incomplete member inventory suppresses stale
+pattern claims. Keep findings from valid inputs. Exit 2 and report
+`discovery_error`. With complete evidence, a stale pattern gives exit 2
+and `unmatched_override`. Both use the usual [notifications](#command-outcome).
+
+[Ruff #9585](https://github.com/astral-sh/ruff/issues/9585) reports that
+pre-commit passed an excluded nested configuration to Ruff. We follow
+[Ruff's hook practice](https://docs.astral.sh/ruff/settings/#force-exclude)
+and force project exclusions on staged names. Otherwise passing a file
+explicitly could make an excluded path count only in the hook.
+
+[clang-tidy-diff](https://clang.llvm.org/extra/clang-tidy/#running-clang-tidy-on-diff)
+filters diagnostics after analyzing whole files. Applying that model across
+our project would spend time evaluating unrelated files and could expose
+them to fixes. We need the wider set of paths only to establish absence.
+The extra walk therefore supplies names and reports its own errors.
+
+On an Apple silicon Mac, a local unoptimized build checked one staged path
+among 1,000 Markdown files. A single override matched an unchanged file.
+The median CLI time was 45.4 ms without the option and 49.1 ms with it
+(11 runs each, alternating order after one warmup each, `--verbose`,
+`--no-env-file`, `--pre-commit` and `--force-exclude`). The extra walk
+listed 1,000 paths. These timings exclude Git and pre-commit startup.
+
+### How other tools select files
+
+Follow [Ruff](https://docs.astral.sh/ruff/configuration/#python-file-discovery)
+on explicit inputs and `--force-exclude`. A named settings file still
+has to be readable. Adapt [ESLint's configuration patterns](https://eslint.org/docs/latest/use/configure/configuration-files#specifying-files-and-ignores)
+to a request for one rule. A path outside the article override can skip
+that rule, but a request that checks no articles must fail.
+
+[SonarQube Server](https://docs.sonarsource.com/sonarqube-server/2025.1/analyzing-source-code/incremental-analysis/introduction)
+can skip unchanged files for independent analyses. Apply that distinction
+to a hook. Checking the staged article can be local, while proving that
+no path matches an override needs unchanged names too.
+[Ekstazi](https://users.ece.utexas.edu/~gligoric/papers/GligoricETAL15Ekstazi.pdf)
+tracks file dependencies to select affected tests. Prior reads alone
+would miss a new match. Defer caching until we can invalidate listings
+on additions, removals and ignore changes. Neither source measures this
+hook or specifies how to report an incomplete override inventory.
+
 ## Pre-commit hook
 
 [`.pre-commit-hooks.yaml`](../../.pre-commit-hooks.yaml) shall define one hook,
 `omnicaliber`, for projects that use [pre-commit](https://pre-commit.com/).
 
 - The hook shall run `omnicaliber check --force-exclude --pre-commit` on the
-  paths that pre-commit passes. Append `args: ["--"]` after any custom flags.
+  paths that pre-commit passes. Keep `--` last in custom arguments.
+  To replace a second hook that checks unused overrides, set
+  `args: ["--error-on", "unmatched-override", "--"]` on the staged hook.
+  The inventory sees the working tree that pre-commit presents to each batch.
+  A deletion alone may start no batch. Keep a full check in CI.
 - When those paths include the root `omnicaliber.json5` or `omnicaliber.json`,
   the CLI shall expand that path to the project directory. Discovery shall
   select the text formats below and respect ignore files and exclusions.
@@ -1180,9 +1275,9 @@ from what is enforced.
   supplies no analysis or trigger, rationale or fix, so the entry shall omit `analysis`,
   `summary`, `rationale`, and `fix`. `describe` shall read manifests and start no
   worker. The entry of a [file-set rule](rules.md#rules-over-file-sets) shall also give the
-  patterns of its `sets`. `rule explain` with a worker rule ID shall fail and name `describe`, and
-  `rule list` shall list only built-in rules, because neither reads a
-  configuration.
+  patterns of its `sets`. Without `--for`, `rule explain` shall reject worker rule
+  IDs and point to `describe`. Like `rule list`, this form reads only the built-in
+  catalog. With `--for`, it can inspect configured worker rules.
 - JSON shall also carry `settings`, which apply to the whole run: `formats`,
   `adapters`, `sources`, the `reporter`, the source memory limit, and each
   plugin's manifest and time limit.
@@ -1442,6 +1537,54 @@ The configuration enables them. CLI `--rule` and the MCP rule filter preserve
 the origin. Disabled defaults stay out of the report so agents can use every
 entry as guidance for the requested file.
 
+### Inspecting a disabled rule
+
+`rule explain ID --for FILE...` shall emit a separate version 1 JSON
+report with the config path, rule ID and policy for each literal file in
+argument order. The command accepts prospective paths. Require at least one
+file. Reject directories, globs, stdin, unknown rules, invalid configuration
+and combinations with selection, format, discovery or rendering flags.
+A report with no enabled paths succeeds. `describe --rule ID` still filters
+the active rules in the ordinary description and requires strict selection.
+
+Report the registry default, explicit base state (null when absent), each
+override naming the rule and whether it applied, missed the path or excluded
+it. Show whether the rule is enabled and whether a base or matching override
+names it (`configured`). An untouched default has `configured: false`. Report top-level
+discovery exclusion separately because explicit paths bypass it unless
+`check` uses `--force-exclude`. Include effective options with the winning
+JSON Pointer for supplied top-level keys and label values filled by the
+definition as defaults. Treat this output as private configuration.
+The report shall say no checks ran. It cannot establish format eligibility,
+file-set membership or execution. Use `check --rule-coverage` for run evidence.
+
+[Checkov combined three download flags](https://www.checkov.io/1.Welcome/Migration.html)
+into one. We follow its example by giving configuration inspection one spelling.
+Callers must change their command once. We expect that keeping two spellings
+would make authors choose between commands for the same JSON and risk
+different validation over time.
+
+[ESLint's inspector](https://eslint.org/blog/2024/04/eslint-config-inspector/)
+shows matching configurations and their merged effect. ESLint
+[restored `extends` and added `globalIgnores()`](https://eslint.org/blog/2025/03/flat-config-extends-define-config-global-ignores/)
+after users reported difficulty extending configurations and distinguishing
+global ignores. We adapt the inspector to one rule across several paths.
+Showing each override exclusion separately from discovery exclusion helps
+authors tell why a draft still appears in a check. Keeping disabled entries
+out of `describe` prevents agents from treating them as writing instructions.
+
+[Ruff](https://docs.astral.sh/ruff/configuration/) uses the closest config
+unless told to extend it. Its resolved settings view helps verify values,
+but one file can supply both a project's disabled base and the override
+that enables it. We show both locations.
+[ReSharper](https://www.jetbrains.com/help/resharper/Configure_Code_Formatting_Rules.html)
+lets users edit a settings layer. We stop at inspection because changing
+the base could affect other paths. [ConfAid](https://www.usenix.org/legacy/events/osdi10/tech/full_papers/Attariyan.pdf)
+traces runtime dependencies back to configuration tokens. We keep the
+source locations but skip instrumentation so authors can inspect files
+before writing them. Its experiments don't establish whether our report
+helps authors diagnose lint failures.
+
 ### How other tools explain configuration
 
 Most of these linters show the final values alone. After an upgrade, two
@@ -1496,6 +1639,23 @@ without the inventory or when the inventory
 `project` file, which the CLI loads otherwise. It does not restrict input
 formats; a document outside the declared projects receives no project
 relationships.
+
+### Repeated failures in reference checks
+
+When citations reach a broken replacement, print the project, record,
+configured field and reason once on standard error. List each affected
+path with its line and column under that cause. Group blocked suppression
+checks there too when that field alone prevented completion. Otherwise
+report them separately. Keep records separate even if they name the same missing replacement. Preserve every citation
+failure in JSON and SARIF, report independent findings and exit 2.
+
+[ESLint's stylish formatter](https://eslint.org/docs/latest/use/formatters/)
+groups messages by file. We keep file locations but group these errors by
+the field the author can repair. In Spec Studio one bad replacement
+affected several citations. We adapt [GitHub code scanning](https://docs.github.com/en/code-security/concepts/code-scanning/code-scanning-alerts),
+which can show several paths to a problem in one alert. We have evidence
+for each citation, so we list them all. Print these groups after the per-file diagnostics,
+in order of first citation. Within each group retain input order.
 
 ## Credentials
 
@@ -1624,9 +1784,10 @@ obvious owner of a concern, prefer ceding it to adding a second overlapping cont
 The parser rejects `--quiet` with `--min-severity` because both set the
 finding threshold.
 
-The configuration-surface discipline survey
-records the comparisons behind this principle and a review checklist to apply when a
-new control is proposed.
+When updating `reviewed_command_surface`, use the existing
+review checklist.
+Which controls overlap or conflict? Which inputs does each affect?
+What happens if the selection is empty?
 
 ## Configuration precedents
 
@@ -1838,7 +1999,9 @@ runtime thread that drives network requests.
 Rule selection and capability validation shall finish before file work starts.
 Workers shall share the provider client, its request limit, and its cooldown.
 Increasing file concurrency shall not multiply the provider request limit.
-Completed output shall retain argument order, including errors. At most `N`
+Completed output shall retain argument order, including errors, except
+for the [summary of blocked citations](#repeated-failures-in-reference-checks)
+that follows the per-file output. At most `N`
 files shall be active or waiting to report. A slow earlier file may delay
 scheduling later inputs to keep this bound.
 A fatal output error shall exit with status 2 without waiting for other file
@@ -1908,6 +2071,13 @@ the search also compares owners. The cost is that a project outside Git has to r
 CLI from the configuration's directory or pass `--config`. None of
 these pages says whether the tool reports a run without configuration. We do,
 because a check that passes under the wrong policy looks the same as a clean one.
+
+[Git 2.98](https://blog.github.com/open-source/git/highlights-from-git-2-98/#the-tip-of-the-iceberg)
+gives contributors a shared blame view by reading `.git-blame-ignore-revs`
+at the worktree root. Nobody has to configure each clone. A checked-in
+OmniCaliber configuration gives contributors the same convenience, but it
+can also name an executable. That difference matters when deciding which
+parent directories to trust.
 
 ### Comparison and rationale
 
@@ -2548,6 +2718,35 @@ to replace the entire heading list. Use the globs from inspection after
 remapping. For other numbering schemes edit the facet paths, override,
 reference definition, link pattern and CI glob together.
 
+### Which options belong to each source?
+
+The same source rules apply to `inspect`, `try` and `init`. Reject mismatched
+options before reading the source or writing project files.
+
+| Source            | Settings                                                 | Approval                                                       |
+| ----------------- | -------------------------------------------------------- | -------------------------------------------------------------- |
+| Bundled `adr@1`   | `--records` and repeated `--section`                     | Reject `--approve`                                             |
+| Local JSON file   | Use the published settings                               | Optional for inspection and trial, required for initialization |
+| GitHub repository | Use the published settings. Only GitHub accepts `--tag`. | Same as a local file                                           |
+
+Keep future policy settings in the pack's JSON rules and overrides. The
+bundled decision directory affects both discovery and reference resolution,
+so `adr@1` builds those settings together. Even an exported decision pack
+uses the directory and headings its author chose. The
+[`team@1` test policy](../../omnicaliber-cli/tests/packs.rs) enables
+`omnicaliber/no-em-dash` only for `docs/**`. Its author can change the glob
+or severity in one override and consumers can inspect the result. Adding
+flags for those choices to every operation would invite consumers to
+change the scope between review and installation.
+
+[Checkov's migration guide](https://www.checkov.io/1.Welcome/Migration.html)
+records the consolidation of three flags into `--skip-download`. A user
+[reported breakage through a configuration file](https://github.com/bridgecrewio/checkov/issues/5689)
+after flag removal. We follow the consolidation principle by sharing
+source options across operations. We keep pack-specific flags out of new
+policies to avoid a similar migration. Neither example needs a generic
+parameter language.
+
 ### Why bundle a snapshot?
 
 [Mintlify CI](https://www.mintlify.com/docs/deploy/ci) documents separate
@@ -2566,6 +2765,15 @@ generated files and pin the CLI version shown by inspection separately.
 To update, inspect the new version, diff both objects and apply selected
 changes. This costs a manual merge but preserves local overrides. The CLI
 never resolves a pack when reading saved configuration.
+
+[Semgrep policies](https://docs.semgrep.dev/semgrep-code/policies) automatically
+apply a ruleset's selected mode to future additions. We reject that behavior
+for saved checks. We infer a risk from this design. A new rule could
+block an unchanged checkout.
+A GitHub tag selects a release. Only a matching `--approve` digest checks
+that the policy bytes agree with the reviewed copy. Saving the effective
+settings lets checks run offline even if the release disappears. Local
+edits and changes to the installed engine can still change findings.
 
 [Johnson and colleagues](https://people.cs.gmu.edu/~johnsonb/docs/icse2013.pdf)
 interviewed 20 developers who identified false positives and warning
@@ -2636,12 +2844,17 @@ requests, arbitrary configuration or local mapping flags.
 
 Inspection shows the resolved release, asset ID and SHA-256 of the exact
 bytes. Compare the layer and effective settings with your intentions.
-Pass the digest with `--approve` to require those bytes on trial and
-initialization. Initialization requires the digest. A moved tag or
+Pass the digest with `--approve` to require those bytes on a repeat inspection
+or trial. Initialization requires the digest. A moved tag or
 replaced asset with different bytes fails before writing. The digest
 identifies data. It establishes neither authorship nor permission to
 execute code. Review a new digest for updates and merge the inspected
 changes manually. Ordinary checks read local configuration offline.
+
+We adapt the review step from [`plugin add`](#sandboxed-cli-plugins).
+Its [release installer](../../omnicaliber-cli/src/sandbox/release.rs)
+checks approval against the proposed lock, including asset digests and
+selected exports. Pack approval covers only the policy bytes.
 
 A publisher can distribute a worker alongside policy data. Selecting
 the policy grants no permission to run it. The component example below
@@ -3350,15 +3563,42 @@ optimization totals shall be null too. No total may count an unknown cost as zer
 passes, under the same tiers and conflict rules. Rules that call models shall run
 once, after the last pass.
 
+## Preview configured references
+
+Run `omnicaliber reference preview FILE [--config FILE] [--project FILE]`
+on one Markdown or MDX file. Use normal configuration discovery and let
+`--project` override the configured project. The sandbox-only policy rejects
+this command. Print the [match report](references.md#preview-configured-references)
+as JSON without running rules. Exit 0 for complete extraction, including
+zero matches or missing targets. Exit 2 for invalid input or incomplete
+extraction. Keep partial matches alongside errors when available.
+
+Follow GitHub CLI's [`gh issue list`](https://cli.github.com/manual/gh_issue_list)
+and [`gh repo list`](https://cli.github.com/manual/gh_repo_list). A standalone
+verb saves one level of help for a single operation, but readers would have
+to guess the verb to find references. Listing `reference` beside `rule`,
+`pack` and `plugin` gives them a starting point in root help.
+
+Reject an alias under the [single spelling rule](#configuration-surface-discipline).
+Two entry points could leave examples and scripts using different spellings. Both risks are inferences from the CLI audit,
+which recorded command behavior without tracking how people use the CLI.
+
 ## Project policy tests
 
-Run `omnicaliber test SUITE [--budget FILE]` to
+Run `omnicaliber test SUITE [--case NAME] [--budget FILE]` to
 [test the full project policy](rules.md#project-policy-tests). Only run trusted
 suites. The configuration can call remote services and run programs with
 your permissions and environment. Cases share the optional budget and use
 process credentials without reading dotenv files. With `--budget`, print one
 ledger to standard error after all cases, including failures. The sandbox-only
 policy rejects this command.
+
+Validate the whole suite structure and unique names before selection.
+`--case` shall match one exact, case-sensitive name. Report the name and exit
+2 if none matches. Load fixture files and run checks only for selected
+cases. The selected case keeps its full policy, assertions and exit rules.
+It starts with a fresh budget and worker pool. Previous cases in a full run
+can consume budget or expose a stateful plugin.
 
 By default, each case starts fresh processes. A suite can put
 `"reuse_workers": ["phrases"]` beside `config` to
@@ -3373,6 +3613,19 @@ or an unexpected incomplete run. Exit 2 takes precedence. Both suite commands
 shall show the underlying interruption and any withheld count separately
 from the [assertion result](rules.md#expected-interruptions-in-either-suite).
 A matched interruption alone does not raise the exit status.
+Label each line paired with a severity, for example
+`expected [line 2 error], actual [line 1 warning]`. For an empty `findings`
+array suggest `"lines": []`. For a boolean `reuse_workers` in either suite,
+show a list of plugin IDs such as `"reuse_workers": ["phrases"]`.
+
+The Skills review read `[2 error]` as two errors.
+[Marceau, Fisler and Krishnamurthi](https://cs.brown.edu/people/sk/Publications/Papers/Published/mfk-mind-lang-novice-inter-error-msg/paper.pdf)
+found that novice programmers misinterpreted terminology and source
+highlighting in DrRacket. Their study did not test these labels. We use
+the reported misreading to choose the word `line` and follow the
+[Rust compiler](https://rustc-dev-guide.rust-lang.org/diagnostics/diagnostic-structs.html)
+in giving concrete help. We leave the edit to the author because only
+they know which workers can safely handle another request.
 
 ## Plugin author commands
 

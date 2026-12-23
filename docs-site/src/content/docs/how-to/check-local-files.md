@@ -12,7 +12,7 @@ the `omnicaliber` program on your `PATH`.
 
 For CLI 0.12.0 and earlier, add this line to the `.gitignore` file at the repository root.
 
-```gitignore
+```text
 .omnicaliber-cache/
 ```
 

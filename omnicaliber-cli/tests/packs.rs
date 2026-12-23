@@ -4,6 +4,10 @@ use serde_json::Value;
 use std::{fs, path::Path, time::Duration};
 
 async fn run(root: &Path, args: &[&str], code: i32) -> String {
+    invoke(root, args, code).await.0
+}
+
+async fn invoke(root: &Path, args: &[&str], code: i32) -> (String, String) {
     let output = tokio::time::timeout(
         Duration::from_secs(30),
         tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
@@ -22,7 +26,7 @@ async fn run(root: &Path, args: &[&str], code: i32) -> String {
         "{args:?}: {} {text}",
         String::from_utf8_lossy(&output.stderr)
     );
-    text
+    (text, String::from_utf8(output.stderr).unwrap())
 }
 
 const INIT: &[&str] = &["pack", "init", "adr@1"];
@@ -36,6 +40,68 @@ const CHECK: &[&str] = &[
     "docs/decisions/[0-9][0-9][0-9][0-9]-*.md",
 ];
 const HEADINGS: &str = "## Context\n## Decision\n## Consequences\n";
+
+#[tokio::test]
+async fn help_groups_options_by_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let help = run(root, &["--help"], 0).await;
+    assert!(
+        help.contains("local JSON") && help.contains("GitHub"),
+        "{help}"
+    );
+    let pack = run(root, &["pack", "--help"], 0).await;
+    assert!(pack.contains("Bundled adr@1 has no digest"), "{pack}");
+    assert!(
+        pack.contains("For local JSON and GitHub only, pass the reviewed source.sha256"),
+        "{pack}"
+    );
+    for action in ["inspect", "try", "init"] {
+        let help = run(root, &["pack", action, "--help"], 0).await;
+        for label in [
+            "Bundled adr@1 only",
+            "GitHub only",
+            "Local JSON and GitHub only",
+            "Optional for inspect and try, required for init",
+            "plugin add",
+        ] {
+            assert!(help.contains(label), "{help}");
+        }
+        for source in ["adr@1", "./team.json", r#""$REPO" --tag"#] {
+            assert!(help.contains(&format!("pack {action} {source}")), "{help}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn mismatched_options_fail_before_accessing_the_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let repo = "https://github.com/team/guide";
+    for action in ["inspect", "try", "init"] {
+        for (source, flag, message) in [
+            ("adr@1", "--approve", "local JSON file or GitHub URL"),
+            ("adr@1", "--tag", "--tag requires a GitHub URL"),
+            ("team.json", "--tag", "--tag requires a GitHub URL"),
+            ("team.json", "--records", "only to bundled adr@1"),
+            ("team.json", "--section", "only to bundled adr@1"),
+            (repo, "--records", "only to bundled adr@1"),
+            (repo, "--section", "only to bundled adr@1"),
+        ] {
+            let args = ["pack", action, source, flag, "value"];
+            let (_, error) = invoke(root, &args, 2).await;
+            assert!(error.contains(message), "{args:?} {error}");
+        }
+    }
+    for source in ["team.json", repo] {
+        let (_, error) = invoke(root, &["pack", "init", source], 2).await;
+        assert!(
+            error.contains("--approve") && error.contains("source.sha256"),
+            "{error}"
+        );
+    }
+    assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+}
 
 #[tokio::test]
 async fn preview_agrees_with_saved_policy_and_preserves_edits() {
@@ -110,6 +176,7 @@ async fn mapped_records_and_existing_files() {
     fs::create_dir(root.join("records")).unwrap();
     fs::write(root.join("records/0123-a.md"), "## Outcome").unwrap();
     let options = ["--records", "records", "--section", "Outcome"];
+    run(root, &[INSPECT, &options].concat(), 0).await;
     run(root, &[TRY, &options].concat(), 0).await;
     let config = root.join("omnicaliber.json5");
     fs::write(&config, "// local").unwrap();
@@ -125,8 +192,10 @@ async fn mapped_records_and_existing_files() {
     fs::remove_file(lock).unwrap();
     fs::write(&inventory, "custom").unwrap();
     run(root, &[INIT, &options].concat(), 2).await;
-    assert_eq!(fs::read_to_string(inventory).unwrap(), "custom");
+    assert_eq!(fs::read_to_string(&inventory).unwrap(), "custom");
     assert!(!root.join("omnicaliber.json").exists());
+    fs::remove_file(inventory).unwrap();
+    run(root, &[INIT, &options].concat(), 0).await;
 }
 
 #[cfg(unix)]
@@ -160,9 +229,14 @@ async fn local_pack_uses_the_reviewed_bytes_and_only_the_declared_scope() {
     run(root, &["pack", "init", "team.json"], 2).await;
     let init = ["pack", "init", "team.json", "--approve", pin];
     fs::write(&file, [&bytes[..], b" "].concat()).unwrap();
-    run(root, &init, 2).await;
+    for action in ["inspect", "try", "init"] {
+        let (_, error) = invoke(root, &["pack", action, "team.json", "--approve", pin], 2).await;
+        assert!(error.contains("pack digest differs"), "{error}");
+    }
     assert!(!root.join("omnicaliber.json").exists());
     fs::write(&file, bytes).unwrap();
+    run(root, &["pack", "inspect", "team.json", "--approve", pin], 0).await;
+    run(root, &["pack", "try", "team.json"], 1).await;
     run(root, &["pack", "try", "team.json", "--approve", pin], 1).await;
     run(root, &init, 0).await;
     assert!(!root.join("omnicaliber-project.json").exists());

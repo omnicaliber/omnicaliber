@@ -444,13 +444,7 @@ pub(crate) fn resolve(
             if skipped.len() == 1 { "" } else { "s" },
         );
     }
-    // A literal argument can select a link that a different argument skipped.
-    if !links.is_empty() {
-        let selected: HashSet<_> = resolved.iter().filter_map(RunInput::path).collect();
-        links.retain(|path| !selected.contains(cwd.join(path).as_path()));
-        links.sort();
-        links.dedup();
-    }
+    filter_links(&mut links, &resolved, cwd);
     errors.sort();
     errors.dedup();
     Ok(Discovery {
@@ -458,6 +452,36 @@ pub(crate) fn resolve(
         links,
         errors,
     })
+}
+
+impl Discovery {
+    /// Include inventory diagnostics without expanding the evaluation list.
+    pub(crate) fn add_inventory(&mut self, walk: Walk, cwd: &Path) -> Vec<PathBuf> {
+        self.errors.extend(
+            walk.errors
+                .into_iter()
+                .map(|error| format!("Incomplete override inventory: {error}")),
+        );
+        self.links.extend(walk.links.into_iter().map(|path| {
+            path.strip_prefix(cwd)
+                .map_or_else(|_| path.clone(), Path::to_owned)
+        }));
+        filter_links(&mut self.links, &self.inputs, cwd);
+        walk.found.into_iter().map(|path| cwd.join(path)).collect()
+    }
+}
+
+// A literal argument can select a link that a different argument skipped.
+fn filter_links(links: &mut Vec<PathBuf>, inputs: &[RunInput], cwd: &Path) {
+    if !links.is_empty() {
+        let mut seen: HashSet<_> = inputs
+            .iter()
+            .filter_map(RunInput::path)
+            .map(Path::to_owned)
+            .collect();
+        links.retain(|path| seen.insert(cwd.join(path)));
+        links.sort();
+    }
 }
 
 #[cfg(test)]

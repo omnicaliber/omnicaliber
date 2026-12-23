@@ -854,7 +854,17 @@
           "items": {
             "$ref": "#/$defs/LiteralPart"
           },
-          "description": "Preorder traversal of an array or object initializer, including its root."
+          "description": "Initializer syntax in preorder, including the root."
+        },
+        "operator": {
+          "type": "string",
+          "description": "An update exposes its right operand separately from the unknown result."
+        },
+        "operand": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LiteralPart"
+          }
         },
         "id": {
           "type": "string",
@@ -901,6 +911,15 @@
         "key": {
           "type": "string"
         },
+        "computed_key_id": {
+          "type": "string"
+        },
+        "computed_key_text": {
+          "type": "string"
+        },
+        "computed_key_reference": {
+          "type": "string"
+        },
         "kind": {
           "anyOf": [
             {
@@ -910,6 +929,10 @@
             {
               "type": "string",
               "const": "object"
+            },
+            {
+              "type": "string",
+              "const": "set"
             },
             {
               "type": "string",
@@ -927,7 +950,7 @@
         },
         "reference": {
           "type": "string",
-          "description": "A bare identifier, without name resolution."
+          "description": "A bare or dotted name, without binding resolution."
         }
       },
       "required": [

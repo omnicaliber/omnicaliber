@@ -85,7 +85,11 @@ pub(crate) struct SetInput {
 #[serde(deny_unknown_fields)]
 pub(crate) struct FileSet {
     /// Globs relative to the configuration's directory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// Patterns that may match no members.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub optional_files: Vec<String>,
     /// Globs for files and directories that stay out of the set.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclude: Vec<String>,

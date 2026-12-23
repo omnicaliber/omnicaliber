@@ -42,6 +42,12 @@ struct Directive {
     hit_rules: Vec<AtomicBool>,
 }
 
+impl Directive {
+    fn next_line(&self) -> Option<usize> {
+        matches!(self.action, Action::NextLine).then_some(self.last_line + 1)
+    }
+}
+
 #[derive(Debug)]
 enum Action {
     Disable,
@@ -57,6 +63,8 @@ pub struct UnusedSuppression {
     pub span: Range<usize>,
     /// Specific named rule ids that fired nothing; empty for a dead blanket directive.
     pub dead_rules: Vec<String>,
+    /// Physical line after a next-line directive, even if blank.
+    pub next_line: Option<usize>,
     /// Whether every rule the directive covers is dead, so the whole comment can go.
     pub whole: bool,
 }
@@ -419,7 +427,7 @@ impl Suppressions {
                 || directive.rules.iter().any(|id| id == rule);
             match directive.action {
                 Action::Line if applies && directive.line == line => line_hits.push(index),
-                Action::NextLine if applies && directive.last_line + 1 == line => {
+                Action::NextLine if applies && directive.next_line() == Some(line) => {
                     line_hits.push(index);
                 }
                 Action::Disable if applies => active_disable = Some(index),
@@ -468,11 +476,13 @@ impl Suppressions {
                 Action::Enable => continue,
                 Action::Disable | Action::Line | Action::NextLine => {}
             }
+            let next_line = directive.next_line();
             if directive.rules.is_empty() {
                 if self.protected.is_empty() && !directive.hit_any.load(Ordering::Relaxed) {
                     result.push(UnusedSuppression {
                         span: directive.span.clone(),
                         dead_rules: Vec::new(),
+                        next_line,
                         whole: true,
                     });
                 }
@@ -494,6 +504,7 @@ impl Suppressions {
             result.push(UnusedSuppression {
                 span: directive.span.clone(),
                 dead_rules: dead,
+                next_line,
                 whole,
             });
         }

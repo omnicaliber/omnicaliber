@@ -461,3 +461,47 @@ fn project_selects_separate_requirements_for_specs_adrs_and_audits() {
         }
     }
 }
+
+#[test]
+fn required_bodies_ignore_comments_and_heading_titles() {
+    let rule = common::rule(
+        "omnicaliber/required-sections",
+        serde_json::json!({"level":2,"names":["A","B","C"],"require_body":true}),
+    );
+    let source = "## A\n## B\n  \n<!-- template -->\n## C\n### Child\n# Stop\nText\n## A\n### Child\nBody\n## B\nText\n## C\nTODO\n";
+    let findings = common::lint(&Document::parse(source), std::slice::from_ref(&rule)).unwrap();
+    assert_eq!(
+        findings
+            .iter()
+            .map(|f| source[f.span()].trim())
+            .collect::<Vec<_>>(),
+        ["## A", "## B", "## C"]
+    );
+    let mdx = Document::parse_mdx("## A\n{/* template */}\n## B\nText\n## C\n  ").unwrap();
+    assert_eq!(
+        common::lint(&mdx, std::slice::from_ref(&rule))
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(common::lint_html(&html::Document::parse("<h2>A</h2>").unwrap(), &[rule]).is_err());
+}
+
+#[test]
+fn required_bodies_distinguish_mdx_comments_from_expressions() {
+    let rule = common::rule(
+        "omnicaliber/required-sections",
+        serde_json::json!({"level":2,"names":["A","B","C"],"require_body":true}),
+    );
+    let source =
+        "## A\n{// template\n}\n## B\n{/* note */ // template\n}\n## C\n{// note\nvalue}\n";
+    let mdx = Document::parse_mdx(source).unwrap();
+    let findings = common::lint(&mdx, &[rule]).unwrap();
+    assert_eq!(
+        findings
+            .iter()
+            .map(|f| source[f.span()].trim())
+            .collect::<Vec<_>>(),
+        ["## A", "## B"]
+    );
+}

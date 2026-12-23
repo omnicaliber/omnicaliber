@@ -1766,3 +1766,143 @@ fn bad_key_escapes_are_malformed_even_on_scalars() {
         "{report}"
     );
 }
+
+#[test]
+fn local_constants_and_sets_work_from_either_side() {
+    let f = Fixture::new("constant-sets", SYNC);
+    for (prefix, expression, target, outcome) in [
+        ("const TOKEN = 'a';", "[TOKEN, 'b']", "{'b', 'a'}", "equal"),
+        ("const TOKEN = 'a';", "TOKEN", "'a'", "equal"),
+        (
+            "const TOKEN = 'a';",
+            "new Set([TOKEN, 'b', TOKEN])",
+            "['b', 'a']",
+            "equal",
+        ),
+        (
+            "const TOKEN = 'a';",
+            "new Set([TOKEN])",
+            "['a', 'a']",
+            "value-mismatch",
+        ),
+        (
+            "const TOKEN = 'a';",
+            "new Set([TOKEN])",
+            "['b']",
+            "value-mismatch",
+        ),
+        (
+            "const TOKEN = 'a'; TOKEN = 'b';",
+            "[TOKEN]",
+            "['a']",
+            "not-literal",
+        ),
+        (
+            "const TOKEN = 'a'; function f(TOKEN: string) {}",
+            "[TOKEN]",
+            "['a']",
+            "not-literal",
+        ),
+        (
+            "const TOKEN = 'a'; const TOKEN = 'a';",
+            "[TOKEN]",
+            "['a']",
+            "not-literal",
+        ),
+        (
+            "(Set as any) = custom;",
+            "new Set([1])",
+            "[1]",
+            "not-literal",
+        ),
+        (
+            "const TOKEN = 'a'; obj.TOKEN = 'b';",
+            "[TOKEN]",
+            "['a']",
+            "equal",
+        ),
+        ("Set = custom;", "new Set([1])", "[1]", "not-literal"),
+        ("let TOKEN = 'a';", "[TOKEN]", "['a']", "not-literal"),
+        ("const TOKEN = read();", "[TOKEN]", "['a']", "not-literal"),
+        (
+            "import {Set} from 'x';",
+            "new Set([1])",
+            "[1]",
+            "not-literal",
+        ),
+        ("", "new Set([...items])", "[1]", "not-literal"),
+        ("", "new Set([1])", "{status.OK}", "not-literal"),
+        ("", "[1]", "frozenset({1})", "not-literal"),
+        ("", "[1]", "16 * 1024", "not-literal"),
+    ] {
+        let source =
+            format!("{prefix}\n// omnicaliber-sync: b.py#CHANNELS\nconst ADMIN = {expression};\n");
+        f.write("a.ts", &source);
+        let python = format!("CHANNELS = {target}\n");
+        f.write("b.py", &python);
+        for paths in [&["a.ts", "b.py"][..], &["b.py"][..]] {
+            let report = f.json(paths);
+            let artifact = report["artifacts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["path"] == "a.ts")
+                .unwrap();
+            assert_eq!(
+                artifact["value_checks"][0]["outcome"], outcome,
+                "{source} {python} {report}"
+            );
+            if outcome == "value-mismatch" {
+                let locations = &artifact["findings"][0]["related"];
+                let local: std::ops::Range<usize> =
+                    serde_json::from_value(locations[0]["SameArtifact"].clone()).unwrap();
+                let remote: std::ops::Range<usize> =
+                    serde_json::from_value(locations[1]["CrossArtifact"]["anchor"].clone())
+                        .unwrap();
+                assert_eq!(&source[local], expression);
+                assert_eq!(&python[remote], target);
+            }
+        }
+    }
+}
+
+#[test]
+fn editing_only_the_target_constant_rechecks_the_incoming_set() {
+    let f = Fixture::new("incoming-constant", SYNC);
+    f.write(
+        "a.py",
+        "# omnicaliber-sync: b.ts#RETRY\nRETRY = [425, 408]\n",
+    );
+    for (constant, outcome) in [
+        ("408", "equal"),
+        ("409", "value-mismatch"),
+        ("read()", "not-literal"),
+    ] {
+        f.write(
+            "b.ts",
+            &format!("const TIMEOUT = {constant};\nconst RETRY = new Set([TIMEOUT, 425]);\n"),
+        );
+        let report = f.json(&["b.ts"]);
+        let artifact = report["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["path"] == "a.py")
+            .unwrap();
+        assert_eq!(artifact["value_checks"][0]["outcome"], outcome, "{report}");
+    }
+}
+
+#[test]
+fn duplicate_drift_distinguishes_set_members_from_array_items() {
+    let f = Fixture::new("set-message", SYNC);
+    f.write("a.ts", "// omnicaliber-sync: b.ts#B\nconst A = [1, 1];\n");
+    f.write("b.ts", "const B = new Set([1, 1]);\n");
+    for path in ["a.ts", "b.ts"] {
+        let diagnostics = text(&f.check(&[], &[path]));
+        assert!(
+            diagnostics.contains("[1, 1] here but set [1, 1]"),
+            "{diagnostics}"
+        );
+    }
+}

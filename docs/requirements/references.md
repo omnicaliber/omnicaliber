@@ -202,6 +202,47 @@ and keep usable matches and facts. Without an inventory, an inventoried origin
 or a readable document, collection for that member shall fail. The host shall
 never substitute a successful empty collection for a failed extraction.
 
+### Preview configured references
+
+From the repository root, inspect the [sample](../../examples/rule-cycle/sample.md).
+
+```sh
+omnicaliber reference preview --config examples/rule-cycle/policy.json examples/rule-cycle/sample.md
+```
+
+Require the action before the source path. The CLI audit
+found that `--no-cache describe` tried to open a file named `describe`.
+[Ruff 0.5.0](https://github.com/astral-sh/ruff/releases/tag/0.5.0) removed
+`ruff PATH` in favor of `ruff check PATH`. Apply that boundary inside
+[`reference`](cli.md#preview-configured-references). Reject `reference FILE`
+even when the file exists so a mistyped action cannot select a file.
+
+Use the file-set worker collector above, including its document filters,
+resolution, size limit and error handling. Return `origin`, `matches` and
+an array of `errors`. Add one-based `line` and byte `column` for the start
+of each full match. Only configured patterns participate. A successful
+preview says nothing about which rules ran or what they would report.
+
+The pattern captures `.env` at line 3, column 6 and resolves `sample.md`
+to the source file. It captures `posts/${slug}.md` literally on line 4.
+The target is missing. The author decides whether to exclude dynamic paths.
+The anchored pattern skips `sample.mdx`.
+
+[Semgrep Playground](https://semgrep.dev/blog/2022/new-playground/) lets
+authors try a pattern against sample code. Keep that immediate comparison
+on local files so Astro authors can see the same inventory as a check.
+[IntelliJ IDEA](https://www.jetbrains.com/help/idea/tutorial-finding-and-replacing-text-using-regular-expressions.html)
+highlights regex matches. Keep the full spelling and add capture offsets
+and resolution because highlighting alone cannot distinguish a wrong
+capture from a missing file. Neither example establishes which dynamic
+expressions a site will expand.
+
+[RegViz](https://assets.empirical-software.engineering/pdf/icse14-regviz.pdf)
+shows the substring for each group inside a match. Adapt that distinction
+to the named identifier. Omit the regex diagram because the author needs
+to compare the capture with a project path. The paper does not evaluate
+project resolution.
+
 ### Capture offsets across languages
 
 Match `@(?<id>x)(?<suffix>y)?` against `😀@x` (use `(?P<name>...)` in Python).
@@ -317,20 +358,41 @@ and paths whose final component below the prefix contains a dot keep their
 ordinary file semantics. This leaves links to assets and explicit source files
 alone. External URLs stay outside the check.
 
-- At the prefix itself, look up only `index.md` in the source directory.
-  For a suffix such as `how-to/install`, look up both `how-to/install.md`
-  and `how-to/install/index.md` there. Record both dependencies for watch mode.
+- `extensions` defaults to `["md"]`. Require a nonempty list of distinct
+  ASCII alphanumeric suffixes without dots. Try each suffix for both
+  `how-to/install.md` and `how-to/install/index.md` under the source directory.
+  At the prefix itself, try only index files unless `landing_page` names
+  a canonical project-relative file. In that case check only that file.
+  Record every lookup for watch mode, even after a failure.
   A directory alone cannot supply a page. There is no fallback to a repository
   path or a shorter prefix.
 - Follow the project's symlink rules. Two distinct files mean `Ambiguous`,
   even if only one has the heading. An incomplete scope or a candidate that
-  can't be checked means `Unavailable`. With neither file, report `Missing`
+  can't be checked means `Unavailable`. With no matching file, report `Missing`
   for the route. Generated pages and redirects without Markdown sources can
   therefore produce findings.
 - For one file, apply the same [fragment checks](#link-fragments) and query
   handling as a direct link to it. A missing heading produces `MissingFragment`.
   Findings keep the referring link's span. The check cannot verify what a
   deployed server returns or which anchors a different renderer adds.
+
+#### Route sources
+
+[Astro pages](https://docs.astro.build/en/basics/astro-pages/) can mix MDX
+and Markdown. A project can also use an Astro page to list posts from a
+collection. We follow that layout with `"extensions": ["md", "mdx"]` and
+`"landing_page": "src/pages/posts.astro"`. We check that the file exists.
+We cannot infer its generated routes or anchors from the extension.
+
+[Mintlify validation](https://www.mintlify.com/docs/cli/commands) warns
+about URL collisions. We report ambiguity because choosing by extension
+order could hide a broken link. Like [MkDocs](https://www.mkdocs.org/user-guide/configuration/),
+we distinguish source paths from site URLs. We defer package root inference.
+Nested packages can each contain a README and neither source establishes
+which root a relative link should use. We also defer following moved ADRs
+in source comments. A move can preserve the same decision. Treating it as
+a replacement would wrongly mark citations stale. Use explicit path checks
+for old locations until the project supplies a move map.
 
 #### Comparison of route and anchor checks
 
@@ -359,7 +421,7 @@ site but misses anchors that plugins generate.
 A search for academic work on static HTML link checking, fragment validation
 and site generation found [Fernández et al. on Strudel](https://www.cs.du.edu/~leut/4423/papers/strudel.pdf).
 Strudel separates site structure from source data and generates HTML from a
-site graph. We keep the separation. A prefix and two path lookups suffice for
+site graph. We keep the separation. A prefix and a list of candidate paths suffice for
 this layout, so we avoid requiring a graph query and HTML generation. The
 paper describes forward generation. We found no direct evaluation of mapping
 published routes back to Markdown headings.
@@ -857,6 +919,28 @@ ambiguous among candidates that include a record. This rule reports a record err
 through references that reach the record. Without a supersession declaration
 the rule shall report an execution failure. The stale check is a presence rule,
 so it does not consult graph completeness.
+
+### Check a project index
+
+A Python file-set worker can call `validate_replacements` from
+`omnicaliber_worker.file_sets` on one collected set. Supply one located
+fact per record, `[id, successor]`, with exact nonblank strings and
+`null` for a terminal successor. The project interprets status and must
+report unreadable rows as incomplete. See the
+[executable index example](../../examples/docs/adr-sections/replacements.py).
+
+Report duplicate IDs with both locations and stop walks at ambiguous IDs.
+Report each cycle member at its declaration. A missing successor needs a
+complete set and valid fact shapes. Otherwise return an incomplete result
+and retain independent duplicate and cycle evidence.
+
+[Tarjan's graph algorithm](https://www.cs.cmu.edu/~cdm/resources/Tarjan1972-sccs.pdf)
+identifies strongly connected components. We apply the same distinction
+between cycle members and records leading into a cycle. With one successor
+per record a walk only needs to remember where it first saw each ID.
+The graph cannot prove discovery complete. Open Agent Guide keeps status
+in prose and an index, so the worker supplies that evidence and interprets
+the text. We keep the built-in frontmatter rule independent of its vocabulary.
 
 ### Check replacement declarations
 

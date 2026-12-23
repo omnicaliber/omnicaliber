@@ -124,20 +124,38 @@ pub(crate) fn write_run(
     ordered.sort_artifacts_by_path();
     let report = &ordered;
     if format == OutputFormat::Json {
-        let projected = filter.project(report).map_err(std::io::Error::other)?;
-        if component.is_some() || coverage.is_some() {
-            let mut document = serde_json::to_value(projected).map_err(std::io::Error::other)?;
-            if let Some(component) = component {
-                document["component"] = component.clone();
-            }
-            if let Some(rows) = coverage {
-                document["rule_coverage"] =
-                    serde_json::to_value(rows).map_err(std::io::Error::other)?;
-            }
-            serde_json::to_writer_pretty(&mut *output, &document)
-        } else {
-            serde_json::to_writer_pretty(&mut *output, &projected)
+        #[derive(serde::Serialize)]
+        struct IndexedReport {
+            finding_artifacts: Vec<usize>,
+            #[serde(flatten)]
+            document: Value,
         }
+        let mut document = filter.project(report).map_err(std::io::Error::other)?;
+        if let Some(component) = component {
+            document["component"] = component.clone();
+        }
+        if let Some(rows) = coverage {
+            document["rule_coverage"] =
+                serde_json::to_value(rows).map_err(std::io::Error::other)?;
+        }
+        let finding_artifacts = report
+            .artifacts()
+            .iter()
+            .enumerate()
+            .filter(|(_, file)| {
+                file.findings()
+                    .iter()
+                    .any(|finding| filter.includes(finding))
+            })
+            .map(|(index, _)| index)
+            .collect();
+        serde_json::to_writer_pretty(
+            &mut *output,
+            &IndexedReport {
+                finding_artifacts,
+                document,
+            },
+        )
         .map_err(std::io::Error::other)?;
     } else {
         write_sarif(output, report, filter, component)?;

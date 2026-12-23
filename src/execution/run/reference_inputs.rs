@@ -97,6 +97,11 @@ fn configuration_digest(source: &str, roots: &BTreeMap<String, PathBuf>) -> Stri
     )
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(in crate::execution) static INVENTORY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl ReferenceInputs {
     /// Inventory the declared projects. A supersession declaration also reads
     /// the front matter of every Markdown file the configuration's deterministic
@@ -123,6 +128,8 @@ impl ReferenceInputs {
         log: &ReadLog,
         texts: &Texts,
     ) -> Result<Self, String> {
+        #[cfg(test)]
+        INVENTORY_READS.set(INVENTORY_READS.get() + 1);
         log.note(path);
         let source =
             std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;

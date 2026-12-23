@@ -115,6 +115,13 @@ struct Scopes<'a> {
     new: Vec<&'a Evaluation>,
 }
 
+#[derive(Eq, PartialEq, Ord, PartialOrd)]
+enum Difference<'a> {
+    OldOnly,
+    NewOnly,
+    Both(Scopes<'a>),
+}
+
 fn render_scopes(diff: &Diff, output: &mut String) {
     let mut counts = BTreeMap::new();
     for file in &diff.scope_changes {
@@ -126,9 +133,13 @@ fn render_scopes(diff: &Diff, output: &mut String) {
             checks.entry(&scope.check).or_default().new.push(scope);
         }
         for (check, scopes) in checks {
-            if scopes.old != scopes.new {
-                *counts.entry((check, scopes)).or_insert(0_usize) += 1;
-            }
+            let difference = match (&scopes.old[..], &scopes.new[..]) {
+                ([], _) => Difference::NewOnly,
+                (_, []) => Difference::OldOnly,
+                (old, new) if old == new => continue,
+                _ => Difference::Both(scopes),
+            };
+            *counts.entry((check, difference)).or_insert(0_usize) += 1;
         }
     }
     if !counts.is_empty() {
@@ -136,7 +147,7 @@ fn render_scopes(diff: &Diff, output: &mut String) {
             "Stored evaluation differences (see scope_changes with --output-format json):\n",
         );
     }
-    for ((check, scopes), files) in counts {
+    for ((check, difference), files) in counts {
         let rule = omnicaliber_core::rule_id::check_rule(check);
         let _ = write!(output, "  {rule:?}");
         if rule != check
@@ -145,45 +156,51 @@ fn render_scopes(diff: &Diff, output: &mut String) {
             let _ = write!(output, " / {subcheck:?}");
         }
         let _ = write!(output, " (files: {files}): ");
-        match (scopes.old.as_slice(), scopes.new.as_slice()) {
-            ([], _) => output.push_str("recorded only in new baseline"),
-            (_, []) => output.push_str("recorded only in old baseline"),
-            ([old], [new]) => {
-                let old = serde_json::json!(old);
-                let new = serde_json::json!(new);
-                let mut separator = "";
-                for field in [
-                    "semantics",
-                    "extraction",
-                    "scope",
-                    "complete",
-                    "absence_complete",
-                ] {
-                    if old[field] != new[field] {
-                        if old[field] == "" || new[field] == "" {
-                            let _ = write!(output, "{separator}{field} unknown on one side");
-                        } else {
-                            let _ = write!(
-                                output,
-                                "{separator}{field} {} -> {}",
-                                old[field], new[field]
-                            );
-                        }
-                        separator = ", ";
-                    }
-                }
-            }
-            // Multiple scopes for one check have no stable pairing.
-            (old, new) => {
-                let _ = write!(
-                    output,
-                    "only in old {}, only in new {}",
-                    unique_scopes(old, new),
-                    unique_scopes(new, old)
-                );
-            }
+        match difference {
+            Difference::NewOnly => output.push_str("recorded only in new baseline"),
+            Difference::OldOnly => output.push_str("recorded only in old baseline"),
+            Difference::Both(scopes) => render_difference(&scopes, output),
         }
         output.push('\n');
+    }
+}
+
+fn render_difference(scopes: &Scopes<'_>, output: &mut String) {
+    match (scopes.old.as_slice(), scopes.new.as_slice()) {
+        ([old], [new]) => {
+            let old = serde_json::json!(old);
+            let new = serde_json::json!(new);
+            let mut separator = "";
+            for field in [
+                "semantics",
+                "extraction",
+                "scope",
+                "complete",
+                "absence_complete",
+            ] {
+                if old[field] != new[field] {
+                    if old[field] == "" || new[field] == "" {
+                        let _ = write!(output, "{separator}{field} unknown on one side");
+                    } else {
+                        let _ = write!(
+                            output,
+                            "{separator}{field} {} -> {}",
+                            old[field], new[field]
+                        );
+                    }
+                    separator = ", ";
+                }
+            }
+        }
+        // Multiple scopes for one check have no stable pairing.
+        (old, new) => {
+            let _ = write!(
+                output,
+                "only in old {}, only in new {}",
+                unique_scopes(old, new),
+                unique_scopes(new, old)
+            );
+        }
     }
 }
 

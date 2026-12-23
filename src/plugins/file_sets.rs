@@ -24,6 +24,7 @@ pub struct FileSetRule {
     pub(crate) sets: BTreeMap<String, FileSet>,
     /// Why the rule can't run, whatever the inputs are.
     pub(crate) problem: Option<String>,
+    truncated: bool,
     /// The configuration's directory, with symlinks resolved.
     root: PathBuf,
     inline: bool,
@@ -98,6 +99,22 @@ impl FileSetRule {
     #[must_use]
     pub const fn id(&self) -> &RuleId {
         &self.id
+    }
+
+    /// Why discovery may have missed members when checking override patterns.
+    #[must_use]
+    pub fn inventory_error(&self) -> Option<String> {
+        self.sets
+            .values()
+            .flat_map(|set| &set.gaps)
+            .next()
+            .map(|gap| format!("{}: {}: {}", self.id, gap.absolute.display(), gap.reason))
+            .or_else(|| {
+                self.problem
+                    .as_ref()
+                    .filter(|_| self.truncated)
+                    .map(|error| format!("{}: {error}", self.id))
+            })
     }
 
     /// The absolute path of every member, which can repeat across sets.
@@ -273,6 +290,7 @@ impl Host {
                     id: RuleId::new(id)?,
                     sets: BTreeMap::new(),
                     problem: None,
+                    truncated: false,
                     root: self
                         .root
                         .canonicalize()
@@ -283,6 +301,7 @@ impl Host {
                 let mut remaining = MAX_MEMBERS;
                 for (name, set) in sets {
                     let Ok(listed) = list(&self.root, set, remaining, inline.as_deref(), proposed) else {
+                        rule.truncated = true;
                         rule.problem = Some(format!(
                             "the rule's sets have more than {MAX_MEMBERS} files; narrow `files` or add `exclude`"
                         ));
@@ -316,7 +335,7 @@ struct Full;
 
 struct Listed {
     set: FileSet,
-    /// The first pattern that matches no member.
+    /// The first required pattern that matches no member.
     unmatched: Option<String>,
 }
 
@@ -377,7 +396,7 @@ fn list(
     let unmatched = set
         .patterns
         .iter()
-        .find(|pattern| !found.keys().any(|path| pattern.matches(path)))
+        .find(|pattern| pattern.required && !found.keys().any(|path| pattern.matches(path)))
         .map(|pattern| pattern.text.clone());
     // A symlink to another member would put one file in the set twice.
     let files: HashSet<_> = found

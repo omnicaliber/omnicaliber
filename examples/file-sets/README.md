@@ -12,6 +12,11 @@ however many files you name:
 OmniCaliber checks its own workflows with the first rule, from
 [`omnicaliber.json5`](../../omnicaliber.json5).
 
+To include release workflows only when present, set `workflows` to
+`{"files": ["workflows/*.yml"], "optional_files": ["release/*.yml"]}`.
+The first pattern must match. A new release workflow joins the comparison
+as soon as it appears. A file that cannot be read still fails the check.
+
 `rules.py` needs Python 3.10 or later on `PATH`. Run these commands from this directory:
 
 ```sh
