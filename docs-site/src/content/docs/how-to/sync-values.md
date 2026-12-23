@@ -116,10 +116,6 @@ REST_FRAMEWORK = {"DEFAULT_VERSION": "v1"}
 In the Python example, change `("b", "a")` to `("b", "a", "a")`.
 Run the check again. The extra `"a"` causes a finding.
 
-<!-- TODO(release:0.17.0): Verify that the counts shipped. -->
-
-**Unreleased.** To see the counts, [build the CLI from `main`](/how-to/build-cli/).
-
 The message gives the count of `"a"` in each file before showing both lists.
 TypeScript has one copy and Python has two. Each list keeps its original order.
 
@@ -140,10 +136,6 @@ Another binding or assignment to that name or `Set` can prevent comparison.
 Python set literals also work. Calls such as `frozenset(...)` and imported names remain unknown.
 
 ## Compare the names in two files
-
-<!-- TODO(release:0.17.0): Verify that the name comparison rule shipped. -->
-
-**Unreleased.** To compare names, [build the CLI from `main`](/how-to/build-cli/).
 
 Use `omnicaliber/name-sets` to compare a registry with its documentation.
 Try the [example with a quickstart and an option reference](https://github.com/omnicaliber/omnicaliber/blob/main/examples/name-sets/README.md).

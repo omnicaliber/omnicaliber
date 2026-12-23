@@ -22,11 +22,7 @@ Put options after the command. Use `omnicaliber check -- -draft.md` for a path t
 Use [`baseline-diff`](#check-a-baseline-after-an-upgrade) to compare accepted findings.
 Use [`run-diff`](#save-and-compare-runs) to compare the results of two checks.
 
-## Upgrade from 0.16.0
-
-<!-- TODO(release:0.17.0): Verify that the new rule IDs shipped. -->
-
-**Unreleased.** To use the new IDs, [build the CLI from `main`](/how-to/build-cli/).
+## Upgrade from 0.16.0 to 0.17.0
 
 Replace these rule IDs in configuration files, `--rule` arguments and suppression comments.
 Keep the `omnicaliber/` prefix. The CLI rejects an old ID in a configuration file with exit code 2.
@@ -496,11 +492,7 @@ This command prints the inventory and leaves deferred resources for the batch co
 
 ## Find a case and inspect declarations
 
-<!-- TODO(release:0.17.0): Verify that the command shipped. -->
-
-**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
-
-Run these commands in `examples/file-sets` with the Python worker from the same checkout.
+Run these commands in `examples/file-sets` with CLI 0.17.0 and the matching Python worker.
 
 ```sh
 omnicaliber plugin test-suite --list rules.cases.json
