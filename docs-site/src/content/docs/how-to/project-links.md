@@ -195,10 +195,6 @@ The longest matching prefix wins. Use a leading and trailing slash in the
 prefix. A link can omit the trailing slash. Relative links still use the ordinary file
 lookup. So do paths with a dot in the last component, such as `/guide/logo.svg`.
 
-<!-- TODO(release:0.16.0): Verify that the options shipped. -->
-
-**Unreleased.** To try these options, [build the CLI from `main`](/how-to/build-cli/).
-
 If your site mixes Markdown and MDX posts, use this route in `site_routes`.
 
 ```json

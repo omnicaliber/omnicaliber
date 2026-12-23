@@ -99,13 +99,9 @@ omnicaliber check --error-on skipped-symlink --error-on unmatched-override .
 - `skipped-symlink` applies when a directory search or glob skips a symbolic link.
   Another path to the same file can have different rules.
 - `unmatched-override` applies when an override pattern matches no eligible project path.
-  This choice conflicts with `--watch`. Through 0.15.0, pass the configuration directory or a parent directory.
+  This choice conflicts with `--watch`.
 
 The CLI still reports findings for the files it checked.
-
-<!-- TODO(release:0.16.0): Verify that focused checks shipped. -->
-
-**Unreleased.** To try this option, [build the CLI from `main`](/how-to/build-cli/).
 
 Suppose the first override has `files: ["docs/guide.md"]` and the README passes.
 
@@ -369,19 +365,11 @@ Invalid input or an unexpected incomplete check takes precedence and gives exit 
 
 ### Run one policy case
 
-<!-- TODO(release:0.16.0): Verify that file fixtures and case selection shipped. -->
-
-**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
-
 Run `omnicaliber test suite.json --case 'check the title'` to select an exact name.
 For multiline text, replace the case's `text` field with `"fixture": "title.md"`.
 Save that file beside the suite. Keep `path` as `post.md` so the same overrides apply.
 
 ### Preview configured references
-
-<!-- TODO(release:0.16.0): Verify that reference preview shipped. -->
-
-**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
 
 Run `omnicaliber reference preview post.md --project project.json` to inspect configured matches.
 The JSON shows each match, its line and byte column, and how the captured identifier resolves.
@@ -607,10 +595,6 @@ Use `--quiet --verbose` to see all skipped rules and only error findings.
 The CLI still shows errors and identifies text it could not check.
 
 ## Select a rule across different paths
-
-<!-- TODO(release:0.16.0): Verify that focused checks shipped. -->
-
-**Unreleased.** To try this option, [build the CLI from `main`](/how-to/build-cli/).
 
 Suppose an override enables the schema rule only for articles.
 Use this command to check articles and skip the settings file.

@@ -119,10 +119,6 @@ The message shows each list in its original order, so you can compare it with th
 
 ## Compare a list with a set
 
-<!-- TODO(release:0.16.0): Verify that sync compares constants and sets. -->
-
-**Unreleased.** To try these comparisons, [build the CLI from `main`](/how-to/build-cli/).
-
 ```typescript
 const TIMEOUT = 408;
 // omnicaliber-sync: settings.py#RETRY

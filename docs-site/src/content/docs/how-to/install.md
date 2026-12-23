@@ -177,10 +177,6 @@ do the first check.
 
 ## Try a policy pack
 
-<!-- TODO(release:0.16.0): Verify that the command shipped. -->
-
-**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
-
 Use this pack for architecture decision records (ADRs) such as
 `docs/decisions/0001-storage.md`. From the repository root, examine the
 settings and run a check without changing project files.
@@ -214,10 +210,6 @@ Use the same CLI version in continuous integration.
 
 ## Try a local pack
 
-<!-- TODO(release:0.16.0): Verify that local pack selection shipped. -->
-
-**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
-
 Install jq. From the OmniCaliber source directory, run this example with the debug build.
 
 ```sh
@@ -243,10 +235,6 @@ omnicaliber pack init ./team.json --approve "$DIGEST"
 ```
 
 ## Use a pack from GitHub
-
-<!-- TODO(release:0.16.0): Verify that GitHub pack selection shipped. -->
-
-**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
 
 Ask the publisher for a repository with an `omnicaliber.pack.json` release asset.
 Set `REPO` to its GitHub address and `TAG` to the release tag.

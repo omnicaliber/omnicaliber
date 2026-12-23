@@ -21,7 +21,7 @@ If your computer does not have one, [use your own CLI](#use-your-own-cli).
    ```yaml
    repos:
      - repo: https://github.com/omnicaliber/omnicaliber-pre-commit
-       rev: v0.15.0
+       rev: v0.16.0
        hooks:
          - id: omnicaliber
    ```
@@ -51,12 +51,12 @@ To change the version of the CLI, change `rev`.
 
 Compare your shell's CLI with the version installed by the tag in
 `rev`. For example, if the first command prints `omnicaliber 0.12.0` and
-the second prints `omnicaliber 0.15.0`, your standalone CLI is older.
+the second prints `omnicaliber 0.16.0`, your standalone CLI is older.
 Use the same tagged installer for maintenance commands such as `describe`.
 
 ```sh
 omnicaliber --version
-installer=git+https://github.com/omnicaliber/omnicaliber-pre-commit@v0.15.0
+installer=git+https://github.com/omnicaliber/omnicaliber-pre-commit@v0.16.0
 uvx --isolated --from "$installer" omnicaliber --version
 uvx --isolated --from "$installer" omnicaliber describe README.md
 ```
@@ -95,12 +95,12 @@ If a rule imports
 ```yaml
 repos:
   - repo: https://github.com/omnicaliber/omnicaliber-pre-commit
-    rev: v0.15.0
+    rev: v0.16.0
     hooks:
       - id: omnicaliber
         args: ["--no-env-file", "--"]
         language_version: python3.14
-        additional_dependencies: ["omnicaliber-worker==0.15.0"]
+        additional_dependencies: ["omnicaliber-worker==0.16.0"]
 ```
 
 Omit `language_version` and `additional_dependencies` if the hook's Python environment does not need the worker.
@@ -109,7 +109,7 @@ Omit `language_version` and `additional_dependencies` if the hook's Python envir
 
 The hook installs the CLI. For a rule that uses the Python worker package,
 use the version that matches the CLI.
-For CLI 0.15.0, use Python 3.14 or later with `omnicaliber-worker==0.15.0`.
+For CLI 0.16.0, use Python 3.14 or later with `omnicaliber-worker==0.16.0`.
 [Add the dependency to the script](/how-to/python-rule/#run-a-single-file-with-uv)
 and set the worker command in the manifest. Make sure Git can find `uv` on `PATH`.
 The hook can then run the rule without an active virtual environment.
@@ -131,7 +131,7 @@ excluded file. To omit that file from a comparison, use the set's `exclude` arra
 
 ## Check a changed dependency
 
-Use either hook at version 0.15.0. If you change only `uv.lock`,
+Use either hook at version 0.16.0. If you change only `uv.lock`,
 a file-set rule can report a conflicting version in an unchanged Dockerfile.
 Keep `--` last in custom arguments, for example `args: ["--no-env-file", "--"]`.
 
@@ -213,10 +213,6 @@ To limit the names that reach the CLI, set `files` in the hook configuration.
 If the pattern excludes a lockfile, a change to that file alone cannot start a comparison.
 
 ## Check overrides in the staged hook
-
-<!-- TODO(release:0.16.0): Verify that focused checks shipped. -->
-
-**Unreleased.** To try this option, [build the CLI from `main`](/how-to/build-cli/).
 
 If you run a second hook only to catch unused overrides, remove it.
 [Use your own CLI](#use-your-own-cli) and set these arguments on the staged hook.

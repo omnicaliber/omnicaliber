@@ -630,10 +630,6 @@ For example, `### Decision` has the wrong level and `## decision` has the wrong 
 A heading in a list or quotation does not count.
 The sections can be empty or in any order.
 
-<!-- TODO(release:0.16.0): Verify that the option shipped. -->
-
-**Unreleased.** To try this option, [build the CLI from `main`](/how-to/build-cli/).
-
 Add `"require_body": true` beside `"level": 2` to flag each empty Markdown
 or MDX section. A comment or a subheading alone leaves the section empty.
 Text under a subheading counts. Reviewers decide whether the text explains the decision.

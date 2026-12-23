@@ -115,8 +115,8 @@ and for other files that the CLI skips. To prevent this, give these files by
 name together with the directory.
 
 The warning does not change the exit code. With the
-`--error-on unmatched-override` option, the exit code is 2. Through 0.15.0, this option needs a
-directory that contains the configuration file. You cannot use it with `--watch`.
+`--error-on unmatched-override` option, the exit code is 2.
+You cannot use it with `--watch`.
 See [discovery warnings](/reference/command-line/#fail-on-discovery-warnings) for focused checks.
 
 JSON and SARIF reports also contain each pattern and the reason. In JSON, read
@@ -124,10 +124,6 @@ JSON and SARIF reports also contain each pattern and the reason. In JSON, read
 `command.outcome` `failed`. In SARIF, read `toolConfigurationNotifications` and `executionSuccessful`.
 
 ## Optional file patterns
-
-<!-- TODO(release:0.16.0): Verify that focused checks shipped. -->
-
-**Unreleased.** To try this option, [build the CLI from `main`](/how-to/build-cli/).
 
 In a worker rule, use this entry to compare the main settings with local settings when present.
 
@@ -139,11 +135,6 @@ Every pattern in `files` must match. A pattern in `optional_files` can match zer
 The rule must still read every matching file. Use at least one pattern across the two lists.
 
 ## Rule selection
-
-<!-- TODO(release:0.16.0): Verify that the new defaults shipped. -->
-
-**Unreleased.** To try these defaults, [build the CLI from `main`](/how-to/build-cli/).
-Version 0.15.0 also enables `omnicaliber/no-em-dash` by default.
 
 These rules are on by default:
 
@@ -175,10 +166,7 @@ any of the files, the CLI gives an error.
 
 ### Keep the em dash check
 
-<!-- TODO(release:0.16.0): Verify that the em dash check is off by default. -->
-
-**Unreleased.** To try the new defaults, [build the CLI from `main`](/how-to/build-cli/).
-With these defaults, the CLI skips `omnicaliber/no-em-dash` unless you enable it.
+Since version 0.16.0, the CLI skips `omnicaliber/no-em-dash` unless you enable it.
 
 To keep the warning from version 0.15.0, add `"omnicaliber/no-em-dash": { "enabled": true }`
 to the `rules` object in `omnicaliber.json`. Keep the other settings.

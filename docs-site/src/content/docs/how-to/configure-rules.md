@@ -92,10 +92,6 @@ cannot repair the base. Save this correction as `omnicaliber.json`.
 }
 ```
 
-<!-- TODO(release:0.16.0): Verify that rule explain --for shipped. -->
-
-**Unreleased.** To try `rule explain ID --for FILE...`, [build the CLI from `main`](/how-to/build-cli/).
-
 ```sh
 omnicaliber rule explain omnicaliber/required-sections --for docs/guide.md docs/draft.md README.md
 ```
@@ -110,10 +106,6 @@ off. Inspecting those two paths alone returns two disabled entries.
 
 Use `describe --rule ID FILE` to filter the active rules. It requires the rule
 to be enabled for every file, as does `check --rule ID` by default.
-
-<!-- TODO(release:0.16.0): Verify that --selection configured shipped. -->
-
-**Unreleased.** To try `--selection configured`, [build the CLI from `main`](/how-to/build-cli/).
 
 Create the three files and run the following command.
 It skips the draft and `README.md`. Without the guide, no file qualifies and the command exits with code 2.
