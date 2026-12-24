@@ -26,6 +26,22 @@ fn checks(result: &serde_json::Value) -> Vec<&str> {
 }
 
 #[test]
+fn loaded_name_sets_only_defer_to_explicitly_checked_peers() -> Result<(), String> {
+    let config = r#"{"rules":{"omnicaliber/name-sets":{"options":{"comparisons":[{
+        "left":{"file":"r.md","select":{"pattern":"(beta)"}},
+        "relation":"equal",
+        "right":{"file":"r.py","select":{"pattern":"(beta)"}}
+    }]}}}}"#;
+    let mut input = options("r.md", &[("r.py", "beta = 1")]);
+    let single = lint_json("", config, &input)?;
+    assert_eq!(checks(&single), ["missing-name"], "{single}");
+    input.checked_peers.insert("r.py".into());
+    let paired = lint_json("", config, &input)?;
+    assert!(checks(&paired).is_empty(), "{paired}");
+    Ok(())
+}
+
+#[test]
 fn code_links_resolve_among_loaded_files() -> Result<(), String> {
     let result = lint_json(
         "// omnicaliber-sync: /web/src/limits.ts#MAX_UPLOAD_BYTES\npub const MAX_UPLOAD_BYTES: u64 = 10_000_000;\n",

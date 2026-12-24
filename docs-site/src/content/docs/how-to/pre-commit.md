@@ -13,6 +13,12 @@ pre-commit and Python 3.10 or later are necessary. The hook operates on the
 computers that have a [release archive](/how-to/install/).
 If your computer does not have one, [use your own CLI](#use-your-own-cli).
 
+The examples can use an earlier version.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+For ordinary releases, use the verified installer and worker versions together.
+Keep the previous pair while verification is pending.
+Release candidates have no installer tag. Keep the previous verified hook for those builds.
+
 ## Add the hook
 
 1. Add this entry to `.pre-commit-config.yaml` in the root directory of your
@@ -61,9 +67,8 @@ uvx --isolated --from "$installer" omnicaliber --version
 uvx --isolated --from "$installer" omnicaliber describe README.md
 ```
 
-If the matching tag is pending in the release notes, keep the previous
-pins. Once the tag and worker are available, change `rev`, the installer
-above and the script dependency together. After editing the script, run
+Wait until the release notes confirm verification.
+Then change `rev`, the installer above and the script dependency together. After editing the script, run
 `uv lock --script rule.py` with your script's path.
 
 If Python reports that `Member` has no attribute `declaration_fact`, the
@@ -123,6 +128,38 @@ If `rev` is a commit hash, keep the hash.
 Verify the release for that commit.
 In `options.revisions`, use the full lowercase hash as the key and `"0.17.0"` as the value for that release.
 Without this information, the check is incomplete.
+
+### Check development dependencies and a script lock
+
+<!-- TODO(release:0.18.0): Verify that dependency groups and script locks shipped. -->
+
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks these checks, [build the CLI from `main`](/how-to/build-cli/).
+
+Suppose your hook, development tools and script share a release.
+List the files in the rule's `options`.
+
+```json
+{
+  "groups": [[".pre-commit-config.yaml", "pyproject.toml", "rules.py", "rules.py.lock"]]
+}
+```
+
+The rule reads every dependency group in `pyproject.toml`, including `dependency-groups.dev`.
+An included group contributes each pin once, where you wrote it.
+A missing group or an include cycle makes the check incomplete.
+
+Choose the intended release and align the exact pins.
+Refresh the lock with uv, then check the group offline.
+
+```sh
+uv lock --script rules.py
+omnicaliber check rules.py.lock
+```
+
+The check reads the resolved worker version from the lock.
+If you do not lock the script, omit `rules.py.lock` from the group.
 
 ## Update a custom hook
 

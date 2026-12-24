@@ -140,8 +140,32 @@ Python set literals also work. Calls such as `frozenset(...)` and imported names
 Use `omnicaliber/name-sets` to compare a registry with its documentation.
 Try the [example with a quickstart and an option reference](https://github.com/omnicaliber/omnicaliber/blob/main/examples/name-sets/README.md).
 The quickstart uses `--quiet`, which the reference omits.
-Checking only the reference gives no finding because the option occurs only in the quickstart.
-Check both files to find differences on either side.
+With CLI 0.17.0, use plain strings in `allow_extra` and check both files.
+
+<!-- TODO(release:0.18.0): Verify that single-file checks, JSON registries, alias checks and exemption reasons shipped. -->
+
+**Unreleased.** Checking either file alone reports the missing option and cites its quickstart entry.
+You can also give a reason for each exemption.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks these features, [build the CLI from `main`](/how-to/build-cli/).
+
+You can compare a JSON registry with a Markdown list.
+For example, use `"pattern": "(alpha|beta)"` on each side of an `equal` comparison.
+If the registry contains `["alpha", "beta"]` and the list contains only `alpha`,
+checking either file reports the missing `beta`. The pattern reads the raw text, including values.
+
+When you select keys from a Python, JavaScript, TypeScript or TSX registry,
+check for later writes. For example, after `const copy = RULES`,
+`copy.extra = true` can change `RULES`. The linter follows simple aliases at
+module scope and reports an incomplete comparison. Put the key in the
+original object if it always belongs there.
+
+The quickstart's `allow_extra` list gives a reason for `--demo`.
+Run this command from the repository root to see the reason.
+
+```sh
+omnicaliber rule explain omnicaliber/name-sets --config examples/name-sets/omnicaliber.json --for examples/name-sets/quick.md
+```
 
 ## Check only the changed setting
 

@@ -653,21 +653,23 @@ the native review engine and pass its active suppression tracker. The
 rule host owns severity, baselines and exit status. The standalone Rust
 example uses `Report::exit_status`.
 
-The native `document_review::review` service shall use structured generation to
-choose search queries, read approved documents, and select evidence sections. Rust shall
-execute each action against an immutable caller-approved corpus. Jev shall then
-judge reference coherence and classify the claim as supported, insufficiently
-supported, irrelevant to the evidence, or contradicted. Generation shall
-not supply the final verdict.
+The linter shall complement agent review by repeating explicit checks against
+the same approved sources. For example, a change to a rule default can make
+an unchanged setup guide stale. A project can check that guide whenever
+the contract changes. An agent can interpret the diff, investigate ambiguous
+evidence and find dependencies outside the configured scope. We still need
+to establish which recurring checks save reviewers time in practice.
 
-The [retrieval module](../../src/retrieval.rs) shall own corpus identity, lexical
-search, eligibility exclusions, and original byte coordinates. Search shall use
-case-insensitive literal terms with OR semantics and rank documents by distinct
-matching terms. It shall report total matches before limiting results. Reading
-shall supply complete eligible ranges for the requested sections or documents,
-including qualifications outside
-matching paragraphs. No shell command, embedding model, vector database, or
-open-web search shall run.
+The native `document_review::review` service shall select approved evidence
+locally after suitability and salience pass. Retrieval shall make no model or
+network requests, including on a miss. Jev shall assess reference coherence
+and judge the claim. Only a coherence warning can trigger generation to
+locate a possible conflict in the already selected evidence.
+
+The [retrieval module](../../src/retrieval.rs) owns corpus identity, exclusions
+and original byte coordinates. Its standalone search API ranks documents by
+distinct case-insensitive literal matches. The native review ranks individual
+sections using the [local index](../../src/document_review/ranking.rs).
 
 For Markdown sources, headings beginning with `Draft` or `Someday`, ignoring
 case, shall exclude their sections and descendants until the next heading of
@@ -679,17 +681,30 @@ explicit source metadata; ranking shall not grant authority.
 
 The host shall accept at most 256 approved sources totaling 8 MiB. Empty or
 duplicate identities, missing authority or scope, and a corpus with no eligible
-content shall fail. Search queries shall contain 1 through 512 bytes. The review
-loop shall return at most 16 document IDs per search and record omitted matches.
-The first action shall be a search. For the returned documents, search shall
-report the number of matching body sections and preview up to 16, ranked by
-distinct matching terms. A read may request entire documents or specific
-sections. A preview alone shall never qualify as evidence. Every passage in
-the final selection must have appeared in a successful read.
-For both reads and final selections, Rust shall include each section's descendants and its
-ancestor introductions, preserving nested exceptions and parent qualifications.
-Other eligible sections shall be recorded as omitted from the judgment. Invalid actions, oversized
-contexts, and provider failures shall remain failures without truncation.
+content shall fail. When `whole_corpus` is enabled and the eligible corpus
+fits the evidence limit, the judge shall receive all eligible sections.
+Otherwise, the first claim that passes selection shall trigger one in-memory
+index for the review. The index shall record only terms and adjacent term
+pairs from candidate sentences. Each claim shall use its own terms.
+Project priorities and the target paragraph shall not supply search terms.
+
+The ranker shall lowercase terms, retain hyphens, underscores and internal
+periods, and skip common English function words. Score selectable sections
+with BM25 using k1 of 1.2 and b of 0.75. Double a term's contribution for
+an opening Markdown heading match and triple it for a long option or a term
+containing a period or underscore. Add three points per distinct matching
+adjacent pair after filtering. If the approved source's scope contains a
+complete multiword Markdown heading title, double that section's score. Compare
+case-insensitively. This preference cannot create a match or grant authority.
+Break ties by source order.
+
+Select the highest scoring match. Include the runner-up only when it
+ties for first place and both fit. Include each selected
+section's descendants and ancestor introductions to preserve qualifications.
+If the best match exceeds the limit, fail without truncation. Record the
+match count, attempted sections, scores, serialized sizes and admission
+decisions in the trace. Retain the corpus and omitted ranges so callers can
+distinguish a partial check from complete coverage.
 
 The policy shall run existing sentence extraction within paragraph boundaries
 and recover inline code from original spans. It shall retain the complete target
@@ -714,7 +729,10 @@ resolve qualifications without supplying additional assertions to check.
 
 The request shall contain the sentence, target paragraph, and target scope,
 without retrieving reference content. It shall share the open-world claim
-selector's salience question: how much correctness matters to the reader.
+selector's [reader and project context](fact-checking.md#reader-and-project-context)
+and salience question. Selection shall use the current top-level Markdown
+heading unless suppressed, plus any `salience_context` policy text. Only selection receives these extra fields.
+The target paragraph and scope retain their roles in later judgments.
 The open-world suitability question shall keep its public-web requirement;
 the document selector shall not apply that requirement.
 
@@ -742,19 +760,15 @@ Its committed policy shall disable paid execution because of the measured cost a
 The file-based runner shall require explicit
 `enabled: true` before execution; a disabled policy shall fail before credentials,
 source capture, or provider calls. Planning shall remain available.
-The focused native rule configuration shall use phrase filters and the repository recipe shall only plan the review.
+The focused native rule shall filter sentences by phrase before scoring
+salience for each audience. The `document-review` recipe shall only plan
+selection. Only `document-review-live` shall request paid review in this workflow.
 
-The loop shall allow 1 through 32 actions per claim and 1,024 through 196,608
-serialized evidence bytes. Generation requests shall fit 262,144 bytes. These are
-host bounds; the caller must choose a model that accepts them.
-
-When enabled and the entire eligible corpus fits, whole-corpus review shall
-bypass discovery. Otherwise, the report shall preserve each action, returned
-result, provider model identity, selected sections, and whether the selection
-covers the complete corpus. A search miss, empty selection, or exhausted loop
-shall produce `no_evidence`, with the retrieval limit or omission recorded. This
-is a non-blocking retrieval outcome, not a completed claim evaluation. Bounded
-retrieval shall not establish corpus-wide absence or coherence.
+The evidence limit shall be 1,024 through 196,608 serialized bytes.
+A search miss shall record zero matches in the trace, produce `no_evidence`
+and leave the claim unevaluated. Cancellation during retrieval shall fail
+the claim even if the search found no matches.
+A partial selection shall never establish corpus-wide absence or coherence.
 
 Coherence shall be judged without the target claim. A score of 0.80 or higher
 shall allow claim evaluation. Scores below 0.80 shall produce
@@ -816,14 +830,10 @@ The report shall retain original locations, coverage, and probabilities for
 every outcome. These thresholds have no measured accuracy guarantee.
 
 The corpus digest shall include membership, content, authority, scope, exclusions,
-and extraction version. Every generative action shall depend on that digest and
-the exact preceding history. The generation client shall reuse exact responses
-within one client lifetime, with a 256-entry bound. The CLI's `--no-cache`
-shall bypass this reuse and coalescing. Invalid host actions shall
-be removed from that cache so a later review can retry. It shall not apply wall-clock
-expiry. Persistent intermediate reuse and interrupted-run checkpoints are not
-implemented. Existing exact-input decision caching shall remain available for
-unchanged selected evidence and questions, including its existing TTL policy.
+and extraction version. Each review shall rank the current snapshot. The
+generation client shall cache exact conflict localization requests within
+one client lifetime up to 256 entries. The CLI's `--no-cache` shall bypass
+reuse. The existing decision cache can reuse judgments for unchanged inputs.
 
 Evidence: [review implementation](../../src/document_review.rs),
 [execution tests](../../tests/document_review.rs),
@@ -831,3 +841,23 @@ Evidence: [review implementation](../../src/document_review.rs),
 live-document command, and the
 synthetic [retrieval](../../examples/retrieval.rs) and
 [review](../../examples/approved-document-review.rs) examples.
+
+### Why the linter retrieves evidence locally
+
+- ClaimBuster Spotter
+  identifies check-worthy claims. We score before retrieval so projects can
+  reserve judgment for claims that affect their readers.
+- [Lucene BM25](https://lucene.apache.org/core/9_12_1/core/org/apache/lucene/search/similarities/BM25Similarity.html)
+  gives rare terms more weight and accounts for section length. We use its
+  default saturation and length parameters. Heading, identifier and phrase
+  weights are local choices for documentation.
+- [SAFE](https://arxiv.org/abs/2403.18802) searches iteratively and
+  [LangGraph](https://github.com/langchain-ai/docs/blob/main/src/oss/langgraph/agentic-rag.mdx)
+  can rewrite weak queries. We leave those investigations to an agent.
+  A linter should return a repeatable miss with no search charges. It can
+  miss paraphrases with no shared terms.
+- [Claude citations](https://platform.claude.com/docs/en/build-with-claude/citations)
+  point into supplied source text. We likewise resolve evidence to original
+  ranges. [LlamaIndex](https://developers.llamaindex.ai/python/framework-api-reference/query_engine/retriever/)
+  supports configurable citation chunks. We keep Markdown section boundaries
+  because a nested exception can change the meaning of its parent.

@@ -8,11 +8,14 @@ use omnicaliber_core::{
     },
     execution::{
         Finding, RelatedLocation,
-        linked_source::{Linked, LinkedFiles, LiteralKind, SourceFile, has_source_facts},
+        linked_source::{
+            Linked, LinkedFile, LinkedFiles, LiteralKind, SourceFile, has_source_facts,
+        },
         rule_executor::PreparedLinkedSource,
     },
+    finding_management::suppressions::Suppressions,
     formats::Format,
-    rule_definition::{Metadata, RuleDefinition},
+    rule_definition::{Metadata, RuleDefinition, SourceRequirements},
     rules::CheckResult,
 };
 use regex::Regex;
@@ -51,7 +54,25 @@ struct Side {
     select: Selector,
     /// Permit these names to occur only on this side.
     #[serde(default)]
-    allow_extra: Vec<String>,
+    allow_extra: Vec<Exception>,
+}
+
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+enum Exception {
+    Name(String),
+    Explained { name: String, reason: String },
+}
+
+impl Exception {
+    fn into_name(self) -> Result<String, String> {
+        match self {
+            Self::Explained { name, reason } if reason.trim().is_empty() => {
+                Err(format!("allow_extra needs a nonblank reason for {name:?}"))
+            }
+            Self::Name(name) | Self::Explained { name, .. } => Ok(name),
+        }
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
@@ -119,7 +140,11 @@ impl Side {
         };
         Ok(Scope {
             file: self.file,
-            allowed: self.allow_extra.into_iter().collect(),
+            allowed: self
+                .allow_extra
+                .into_iter()
+                .map(Exception::into_name)
+                .collect::<Result<_, _>>()?,
             select,
             label,
         })
@@ -129,6 +154,7 @@ impl Side {
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const SOURCE_REQUIREMENTS: SourceRequirements = SourceRequirements::SourceAndDeclarations;
     const GUIDANCE: Option<&'static str> = Some(
         "Check the selected names in both files. Add missing names or remove obsolete entries.",
     );
@@ -142,9 +168,9 @@ impl RuleDefinition for Definition {
                 rationale: "A registry and its documentation can drift even when they list names in different orders.",
                 fix: "Update either list or allow a deliberate extra on the side where it occurs.",
                 limitations: &[
-                    "Check both checkout-relative files to see both directions. Each checked file reports its own occurrences. The linked file limits of `omnicaliber/sync` apply.",
-                    "Use `equal`, `subset` or `superset` from left to right. Names match exactly. Each side may allow extra names with `allow_extra`.",
-                    "Select one regex capture in raw text, optionally under a unique Markdown heading, or static top-level keys of a named TypeScript object or Python dictionary. Unresolved keys prevent claims of absence on that side.",
+                    "Check either checkout-relative file to compare both sets. Findings cite the file where the name occurs. The linked file limits of `omnicaliber/sync` apply.",
+                    "Use `equal`, `subset` or `superset` from left to right. Names match exactly. On each side, `allow_extra` accepts exact names or objects with `name` and `reason`.",
+                    "Select one regex capture in raw text, optionally under a unique Markdown heading, or static top-level keys of a named JavaScript, TypeScript or TSX object or Python dictionary. Later writes through a simple alias can make the registry ambiguous. Unresolved keys prevent claims of absence on that side.",
                 ],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::LinkedSource,
@@ -157,7 +183,7 @@ impl RuleDefinition for Definition {
             available_in_browser: true,
             supports_comment_bodies: false,
             on_by_default: false,
-            semantics: "1".into(),
+            semantics: "2".into(),
         }
     }
 
@@ -174,17 +200,19 @@ impl RuleDefinition for Definition {
     fn prepare(options: Options) -> Result<Self::Prepared, String> {
         let mut pairs = Vec::new();
         for pair in options.comparisons {
-            pairs.push((pair.left.compile()?, pair.right.compile()?, pair.relation));
+            pairs.push(PreparedPair {
+                options: serde_json::to_value(&pair).map_err(|error| error.to_string())?,
+                left: pair.left.compile()?,
+                right: pair.right.compile()?,
+                relation: pair.relation,
+            });
         }
         Ok(PreparedLinkedSource(Arc::new(
             move |file, files, suppressions| {
                 let mut report = CheckResult::default();
-                for (left, right, relation) in &pairs {
-                    compare(file, files, left, right, *relation, &mut report);
+                for pair in &pairs {
+                    compare(file, files, pair, suppressions, &mut report);
                 }
-                report
-                    .findings
-                    .retain(|f| !suppressions.suppressed(file.source, ID, f.span.start));
                 report
             },
         )))
@@ -230,6 +258,17 @@ fn section_body(
 }
 
 impl Scope {
+    fn read(&self, files: &dyn LinkedFiles) -> Result<Arc<LinkedFile>, String> {
+        match files.read(&self.file) {
+            Linked::Found(link) => Ok(link),
+            Linked::Missing => Err("file does not exist".to_owned()),
+            Linked::OutsideRoot => Err("file resolves outside the checkout".to_owned()),
+            Linked::Unsupported(ext) => Err(format!("unsupported extension {ext}")),
+            Linked::Unreadable(reason) => Err(reason),
+            Linked::LimitReached => Err("linked file limit reached".to_owned()),
+        }
+    }
+
     fn extract(&self, file: &SourceFile<'_>) -> Result<Evidence, String> {
         let mut result = Evidence::default();
         match &self.select {
@@ -298,48 +337,40 @@ impl Scope {
     }
 }
 
+struct PreparedPair {
+    left: Scope,
+    right: Scope,
+    relation: Relation,
+    options: serde_json::Value,
+}
+
 fn compare(
     file: &SourceFile<'_>,
     files: &dyn LinkedFiles,
-    left: &Scope,
-    right: &Scope,
-    relation: Relation,
+    pair: &PreparedPair,
+    suppressions: &Suppressions,
     report: &mut CheckResult,
 ) {
+    let PreparedPair {
+        left,
+        right,
+        relation,
+        options,
+    } = pair;
     let needs_right = !matches!(relation, Relation::Superset);
     let needs_left = !matches!(relation, Relation::Subset);
-    let (local, other, required) = if file.path == left.file {
-        (left, right, needs_right)
+    let (local, other, forward, reverse) = if file.path == left.file {
+        (left, right, needs_right, needs_left)
     } else if file.path == right.file {
-        (right, left, needs_left)
+        (right, left, needs_left, needs_right)
     } else {
         return;
     };
     let observed = local.collect(file, report);
-    let (opposite, related) = if file.path == other.file {
-        let evidence = other.collect(file, report);
-        if needs_left {
-            differences(
-                right,
-                &evidence,
-                left,
-                &observed,
-                &RelatedLocation::SameArtifact(observed.anchor.clone()),
-                report,
-            );
-        }
-        let related = RelatedLocation::SameArtifact(evidence.anchor.clone());
-        (evidence, related)
+    let peer = if file.path == other.file {
+        None
     } else {
-        let link = match files.read(&other.file) {
-            Linked::Found(link) => Ok(link),
-            Linked::Missing => Err("file does not exist".to_owned()),
-            Linked::OutsideRoot => Err("file resolves outside the checkout".to_owned()),
-            Linked::Unsupported(ext) => Err(format!("unsupported extension {ext}")),
-            Linked::Unreadable(reason) => Err(reason),
-            Linked::LimitReached => Err("linked file limit reached".to_owned()),
-        };
-        let link = match link {
+        let link = match other.read(files) {
             Ok(link) => link,
             Err(reason) => {
                 report
@@ -348,20 +379,73 @@ fn compare(
                 return;
             }
         };
-        let evidence = other.collect(
-            &SourceFile {
-                path: &link.path,
-                source: &link.text,
-                facts: &link.facts,
-            },
-            report,
-        );
-        let related = link.cited(evidence.anchor.clone());
-        (evidence, related)
+        Some(link)
     };
-    if required {
-        differences(local, &observed, other, &opposite, &related, report);
+    let linked = peer.as_ref().map(|link| SourceFile {
+        path: &link.path,
+        source: &link.text,
+        facts: &link.facts,
+    });
+    let opposite = other.collect(linked.as_ref().unwrap_or(file), report);
+    let mut emit = |finding: Finding| {
+        if !suppressions.suppressed(file.source, ID, finding.span.start) {
+            report.findings.push(finding);
+        }
+    };
+    if forward {
+        let related = peer.as_ref().map_or_else(
+            || RelatedLocation::SameArtifact(opposite.anchor.clone()),
+            |link| link.cited(opposite.anchor.clone()),
+        );
+        differences(local, &observed, other, &opposite, &related, &mut emit);
     }
+    if !reverse {
+        return;
+    }
+    let anchor = RelatedLocation::SameArtifact(observed.anchor.clone());
+    let Some(link) = peer else {
+        differences(other, &opposite, local, &observed, &anchor, emit);
+        return;
+    };
+    if files.checks_separately(&other.file, ID, &|settings| {
+        settings["comparisons"]
+            .as_array()
+            .is_some_and(|pairs| pairs.contains(options))
+    }) {
+        return;
+    }
+    let directives = match link.suppressions(suppressions) {
+        Ok(directives) => directives,
+        Err(reason) => {
+            report
+                .errors
+                .push(format!("{}: {reason}", link.path).into());
+            return;
+        }
+    };
+    let starts = omnicaliber_core::artifacts::text::line_starts(&link.text);
+    differences(
+        other,
+        &opposite,
+        local,
+        &observed,
+        &anchor,
+        |mut finding| {
+            let offset = finding.span.start;
+            if directives.suppressed(link.text.as_ref(), ID, offset) {
+                return;
+            }
+            let row = starts.partition_point(|start| *start <= offset);
+            let column = offset - starts[row - 1] + 1;
+            finding.message = format!(
+                "{} (found at {}:{row}:{column})",
+                finding.message, link.path
+            );
+            finding.related = vec![link.cited(finding.span)];
+            finding.span = observed.anchor.clone();
+            report.findings.push(finding);
+        },
+    );
 }
 
 fn differences(
@@ -370,7 +454,7 @@ fn differences(
     other: &Scope,
     opposite: &Evidence,
     related: &RelatedLocation,
-    report: &mut CheckResult,
+    mut emit: impl FnMut(Finding),
 ) {
     // Only the side where we claim absence needs complete coverage.
     if !opposite.problems.is_empty() {
@@ -381,7 +465,7 @@ fn differences(
         if known.contains(name) || local.allowed.contains(name) {
             continue;
         }
-        report.findings.push(Finding {
+        emit(Finding {
             rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
             finding_code: Some("missing-name".into()),
             reference_type: None,

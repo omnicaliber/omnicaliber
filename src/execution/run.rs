@@ -560,7 +560,7 @@ pub struct Run {
     project_inputs: Option<PathBuf>,
     /// Or why a run that fixed its files couldn't read them again.
     references: Option<Result<ReferenceInputs, String>>,
-    checkout: Checkout,
+    checkout: Box<Checkout>,
     texts: Texts,
     reads: ReadLog,
     base: PathBuf,
@@ -700,7 +700,7 @@ impl Run {
             discovery,
             models,
             reuse,
-            checkout,
+            checkout: Box::new(checkout),
             planning,
             baseline,
             host: Arc::new(host),
@@ -782,11 +782,13 @@ impl Run {
                 reports.push(failure);
             }
         }
+        let mut groups = super::run_results::ReportedGroups::default();
         let mut unfixed = fixes.unfixed.into_iter();
         while let Some((input, mut report)) = checks.next().await {
             if let Some(reason) = unfixed.next().flatten() {
                 fail_fix(&mut report, reason);
             }
+            groups.retain_first(&mut report);
             on_file(Some(&input), &mut report)?;
             reports.push(report);
         }
@@ -1032,7 +1034,11 @@ impl Run {
         // Finding the checkout runs Git, so do it only for a rule that reads links.
         let reader = path
             .filter(|_| rules.builtin.iter().any(reads_links))
-            .map(|path| self.checkout.reader(path, input.display(), format));
+            .map(|path| {
+                self.checkout
+                    .reader(path, input.display(), format)
+                    .map(|reader| reader.with_plan(&self.inputs))
+            });
         let linked = reader.as_ref().map(|reader| match reader {
             Ok(reader) => Ok(reader.inputs()),
             Err(message) => Err(message.as_str()),

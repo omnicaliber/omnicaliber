@@ -50,6 +50,8 @@ pub struct RunOptions {
     /// Other loaded files by slash-separated path, each at most 256 KiB.
     #[serde(deserialize_with = "absent_as_empty")]
     pub files: std::collections::BTreeMap<String, String>,
+    /// Linked paths the host checks separately with the same rule options.
+    pub checked_peers: std::collections::BTreeSet<String>,
 }
 
 /// JavaScript hosts pass `undefined` or `null` for an omitted map.

@@ -7,6 +7,10 @@ description: Run OmniCaliber on each pull request and show the findings as revie
 Use GitHub Actions to run the OmniCaliber command-line interface (CLI) on each pull request.
 You must have permission to add workflows to the repository.
 
+The examples can use an earlier version.
+For your tag, use the [release notes](https://github.com/omnicaliber/omnicaliber/releases)
+to set `version` in both workflows.
+
 ## Check files without review comments
 
 Both workflows use the `github/setup` action available from `v0.13.0`.

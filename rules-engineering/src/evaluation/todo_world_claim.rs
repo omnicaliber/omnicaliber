@@ -62,6 +62,9 @@ pub struct TodoWorldClaimPolicy {
     /// Minimum salience a cleared condition must score to reach the verifier,
     /// in `0.0..=1.0`. Default `0.0`, which filters nothing.
     pub salience_floor: f64,
+    /// Optional audience, project or company priorities for the selection model only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub salience_context: Option<String>,
     /// Inclusive probability at or above which a condition is open-world
     /// suitable. Default `0.5`.
     pub suitability_threshold: f64,
@@ -82,6 +85,7 @@ impl Default for TodoWorldClaimPolicy {
     fn default() -> Self {
         Self {
             salience_floor: 0.0,
+            salience_context: None,
             suitability_threshold: 0.5,
             verdict_threshold: 0.5,
             recheck_days: 7,
@@ -198,6 +202,14 @@ pub(crate) async fn check(
         return report;
     };
 
+    if local.web_grounded() {
+        report
+            .errors
+            .push(format!("{ID} requires a non-web selection provider").into());
+        analysis.errors = report.errors.iter().map(ToString::to_string).collect();
+        report.claim_analyses.push(analysis);
+        return report;
+    }
     let candidates = gate(candidates, local, policy, &mut analysis, &mut report).await;
     let mut cleared = Vec::new();
     for claim in &candidates {
@@ -268,12 +280,14 @@ async fn gate(
     let mut pending = stream::iter(candidates.into_iter().map(|claim| {
         let questions = &questions;
         async move {
+            let mut state = serde_json::json!({ "claim": &claim.text });
+            omnicaliber_core::execution::claim_selection::add_context(
+                &mut state,
+                policy.salience_context.as_deref(),
+                None,
+            );
             let answer = local
-                .decide_grounded(
-                    &local.request_context(ID),
-                    serde_json::json!({ "claim": &claim.text }),
-                    questions,
-                )
+                .decide_grounded(&local.request_context(ID), state, questions)
                 .await;
             (claim, answer)
         }

@@ -5,10 +5,9 @@
 //! 1. **Extraction + local gate.** Split prose into claim candidates and, in one
 //!    cached local [`Dialect::Jev`](omnicaliber_core::decisions::Dialect) request per claim,
 //!    judge whether it is `open_world_suitable` (a `noul`) and estimate its
-//!    `salience` (a `score`). The gate is local and free, so a claim that
-//!    references internal information is **withheld**, never sent to an external
-//!    API. It fails closed: a missing or low-confidence suitability judgment is
-//!    treated as not suitable.
+//!    `salience` (a `score`). Only the selection provider receives the added
+//!    context. A missing or low suitability score withholds the claim from
+//!    the verifier.
 //!    The same request asks `prior_contradicted` (a `noul`): whether the gate
 //!    model's background knowledge alone says the claim is false.
 //! 2. **Salience floor.** The configured [`FactCheckPolicy::salience_floor`]
@@ -40,7 +39,7 @@ use omnicaliber_core::claims::{
 use omnicaliber_core::{
     artifacts::text::ProseArtifact,
     decisions::{DecisionOutcome, Grounded, NoulQuestion, OpenRouter, Question},
-    execution::{Finding, RelatedLocation},
+    execution::{Finding, RelatedLocation, claim_selection},
 };
 
 const ID: &str = "omnicaliber/fact-check";
@@ -83,6 +82,9 @@ pub struct FactCheckPolicy {
     /// `0.0..=1.0`. `0.0` (the default) filters nothing; raising it trades
     /// coverage for cost. Model-specific, like every decision threshold.
     pub salience_floor: f64,
+    /// Optional audience, project or company priorities for the selection model only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub salience_context: Option<String>,
     /// Which verifier dialect to use.
     pub verifier: Verifier,
     /// Inclusive probability at or above which a claim is open-world-suitable.
@@ -100,6 +102,7 @@ impl Default for FactCheckPolicy {
     fn default() -> Self {
         Self {
             salience_floor: 0.0,
+            salience_context: None,
             verifier: Verifier::Jev,
             suitability_threshold: 0.5,
             verdict_threshold: 0.5,
@@ -142,7 +145,7 @@ impl FactCheckPolicy {
 pub(crate) async fn resolve_overlay(
     document: &(impl ProseArtifact + ?Sized),
     provider: &OpenRouter,
-    suitability_threshold: f64,
+    policy: &FactCheckPolicy,
     suppressions: &omnicaliber_core::finding_management::suppressions::Suppressions,
     report: &mut CheckResult,
 ) -> ClaimAnalysis {
@@ -153,22 +156,45 @@ pub(crate) async fn resolve_overlay(
             .iter()
             .map(|error| format!("{ID}: {error}").into()),
     );
-    let candidates: Vec<_> = analysis.overlay.claims().cloned().collect();
+    let headings = match claim_selection::headings(
+        document,
+        analysis.overlay.claims().map(|claim| claim.span.start),
+        |offset| suppressions.suppressed(document, ID, offset),
+    ) {
+        Ok(headings) => headings,
+        Err(error) => {
+            for evaluation in &mut analysis.evaluations {
+                evaluation.features = FeatureStatus::Failed(error.clone());
+            }
+            report.errors.push(format!("{ID}: {error}").into());
+            return analysis;
+        }
+    };
+    let candidates: Vec<_> = analysis.overlay.claims().collect();
 
-    let questions = omnicaliber_core::execution::claim_selection::questions(
-        omnicaliber_core::execution::claim_selection::Scope::OpenWorld,
-    );
+    let questions = claim_selection::questions(claim_selection::Scope::OpenWorld);
     let model = provider.model().to_owned();
-    let mut pending = stream::iter(candidates.into_iter().map(|claim| {
+    let mut pending = stream::iter(candidates.iter().enumerate().map(|(index, &claim)| {
+        let mut state = serde_json::json!({ "claim": &claim.text });
+        let heading = headings.get(&claim.span.start).map(AsRef::as_ref);
+        claim_selection::add_context(&mut state, policy.salience_context.as_deref(), heading);
+        for (field, neighbor) in [
+            (
+                "previous_sentence",
+                index.checked_sub(1).and_then(|i| candidates.get(i)),
+            ),
+            ("next_sentence", candidates.get(index + 1)),
+        ] {
+            if let Some(other) = neighbor.filter(|other| other.paragraph == claim.paragraph) {
+                state[field] = serde_json::Value::String(other.text.clone());
+            }
+        }
+        let claim = claim.clone();
         let questions = &questions;
         let model = &model;
         async move {
             let answer = provider
-                .decide_grounded(
-                    &provider.request_context(ID),
-                    serde_json::json!({ "claim": &claim.text }),
-                    questions,
-                )
+                .decide_grounded(&provider.request_context(ID), state, questions)
                 .await;
             (claim, model.clone(), answer)
         }
@@ -184,7 +210,7 @@ pub(crate) async fn resolve_overlay(
                 // probability nears either extreme, so a confident judgment reads as
                 // low uncertainty (the `Feature` fail-closed contract, claims.rs).
                 claim.open_world_suitable = Some(Feature::new(
-                    suitable >= suitability_threshold,
+                    suitable >= policy.suitability_threshold,
                     ID,
                     model.clone(),
                     1.0 - (suitable - 0.5).abs() * 2.0,
@@ -212,6 +238,7 @@ pub(crate) async fn resolve_overlay(
         analysis.evaluations[claim.id.0].features = features;
         claims.push(claim);
     }
+    drop(pending);
     claims.sort_by_key(|claim| claim.id.0);
     let mut overlay = ClaimOverlay::builder(analysis.overlay.state());
     for claim in claims {
@@ -264,6 +291,12 @@ pub(crate) async fn lint(
             .push(format!("{ID} requires a decision provider for the local gate").into());
         return setup_failure(report);
     };
+    if local.web_grounded() {
+        report
+            .errors
+            .push(format!("{ID} requires a non-web selection provider").into());
+        return setup_failure(report);
+    }
     let Some(verifier) = verifier else {
         report
             .errors
@@ -277,14 +310,7 @@ pub(crate) async fn lint(
         return setup_failure(report);
     }
 
-    let mut analysis = resolve_overlay(
-        document,
-        local,
-        policy.suitability_threshold,
-        suppressions,
-        &mut report,
-    )
-    .await;
+    let mut analysis = resolve_overlay(document, local, policy, suppressions, &mut report).await;
 
     let to_verify = eligible_claims(
         &analysis.overlay,

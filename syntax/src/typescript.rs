@@ -1,4 +1,5 @@
 //! TypeScript and TSX extraction. Oxc spans index the original UTF-8 source.
+use crate::declarations::{CollectionWrites, collection_mutator};
 use crate::{
     Comment, Declaration, Declarations, Extraction, ExtractionError, Fragment, Kind, Language,
     LiteralKind, LiteralPart, Value, comments, literals,
@@ -204,22 +205,226 @@ pub(crate) fn declarations(source: &str, language: Language) -> Declarations {
     read_declarations(source, language, &parse(&allocator, source, language))
 }
 
+fn lexical_scope(kind: AstKind<'_>) -> bool {
+    matches!(
+        kind,
+        AstKind::BlockStatement(_)
+            | AstKind::CatchClause(_)
+            | AstKind::ForStatement(_)
+            | AstKind::ForInStatement(_)
+            | AstKind::ForOfStatement(_)
+    )
+}
+
+fn nested_body(kind: AstKind<'_>) -> bool {
+    kind.is_function_like() || matches!(kind, AstKind::Class(_) | AstKind::TSModuleDeclaration(_))
+}
+
+fn target_member<'a, 'b>(
+    target: &'b ast::SimpleAssignmentTarget<'a>,
+) -> Option<&'b ast::MemberExpression<'a>> {
+    target
+        .as_member_expression()
+        .or_else(|| target.get_expression()?.get_member_expr())
+}
+
+fn collection_write(kind: AstKind<'_>) -> Option<(&ast::IdentifierReference<'_>, bool)> {
+    let member = match kind {
+        AstKind::AssignmentExpression(expr) => {
+            target_member(expr.left.as_simple_assignment_target()?)?
+        }
+        AstKind::ForInStatement(stmt) => target_member(
+            stmt.left
+                .as_assignment_target()?
+                .as_simple_assignment_target()?,
+        )?,
+        AstKind::ForOfStatement(stmt) => target_member(
+            stmt.left
+                .as_assignment_target()?
+                .as_simple_assignment_target()?,
+        )?,
+        AstKind::UpdateExpression(expr) => target_member(&expr.argument)?,
+        AstKind::UnaryExpression(expr) if expr.operator.is_delete() => {
+            expr.argument.get_member_expr()?
+        }
+        AstKind::CallExpression(expr) => {
+            let member = expr.callee.get_member_expr()?;
+            if !collection_mutator(member.static_property_name()?) {
+                return None;
+            }
+            member
+        }
+        _ => return None,
+    };
+    let mut object = member.object();
+    while let Some(parent) = object.get_member_expr() {
+        object = parent.object();
+    }
+    Some((
+        object.get_inner_expression().get_identifier_reference()?,
+        matches!(kind, AstKind::CallExpression(_)),
+    ))
+}
+
 #[derive(Default)]
-struct Bindings {
+struct Bindings<'a> {
+    pending: Vec<&'a Expression<'a>>,
+    nesting: usize,
+    updates: CollectionWrites,
     expression_depth: usize,
     incomplete: bool,
     occurrences: std::collections::BTreeMap<String, usize>,
     constants: std::collections::BTreeMap<String, usize>,
 }
 
-impl<'a> Visit<'a> for Bindings {
+fn track_flow(updates: &mut CollectionWrites, kind: AstKind<'_>) {
+    let (name, value) = match kind {
+        AstKind::VariableDeclarator(variable) => {
+            let (BindingPattern::BindingIdentifier(id), Some(value)) =
+                (&variable.id, &variable.init)
+            else {
+                return;
+            };
+            (id.name.as_str(), value)
+        }
+        AstKind::AssignmentExpression(expr) if expr.operator.is_assign() => {
+            let ast::AssignmentTarget::AssignmentTargetIdentifier(id) = &expr.left else {
+                return;
+            };
+            (id.name.as_str(), &expr.right)
+        }
+        AstKind::IfStatement(stmt) => {
+            updates.branch(
+                range(stmt.consequent.span()),
+                stmt.alternate.as_ref().map(|other| range(other.span())),
+            );
+            return;
+        }
+        AstKind::ConditionalExpression(expr) => {
+            updates.branch(
+                range(expr.consequent.span()),
+                Some(range(expr.alternate.span())),
+            );
+            return;
+        }
+        _ => {
+            let body = match kind {
+                AstKind::ForStatement(stmt) => {
+                    updates.for_loop(
+                        range(stmt.body.span()),
+                        stmt.update.as_ref().map(|expr| range(expr.span())),
+                    );
+                    return;
+                }
+                AstKind::SwitchStatement(stmt) => {
+                    let cases = stmt.cases.iter().map(|arm| {
+                        (
+                            range(arm.span),
+                            arm.consequent
+                                .iter()
+                                .any(|s| matches!(s, Statement::BreakStatement(_))),
+                        )
+                    });
+                    updates.cases(
+                        cases,
+                        stmt.span.end as usize,
+                        stmt.cases.iter().any(|arm| arm.test.is_none()),
+                    );
+                    return;
+                }
+                AstKind::ForOfStatement(stmt) => stmt.body.span(),
+                AstKind::ForInStatement(stmt) => stmt.body.span(),
+                AstKind::WhileStatement(stmt) => stmt.body.span(),
+                AstKind::LogicalExpression(expr) => expr.right.span(),
+                _ => return,
+            };
+            updates.branch(range(body), None);
+            return;
+        }
+    };
+    updates.bind(
+        kind.span().end as usize,
+        name,
+        value.get_identifier_reference().map(|id| id.name.as_str()),
+    );
+}
+
+impl<'a> Visit<'a> for Bindings<'a> {
+    fn enter_node(&mut self, kind: AstKind<'a>) {
+        if self.nesting == 0 {
+            if lexical_scope(kind) {
+                self.updates.enter();
+            }
+            let binding = match kind {
+                AstKind::VariableDeclarator(variable)
+                    if variable.kind != VariableDeclarationKind::Var =>
+                {
+                    Some(&variable.id)
+                }
+                AstKind::CatchParameter(parameter) => Some(&parameter.pattern),
+                _ => None,
+            };
+            if let Some(binding) = binding {
+                for id in binding.get_binding_identifiers() {
+                    self.updates.shadow(id.name.as_str());
+                }
+            }
+            let id = match kind {
+                AstKind::Function(function) if function.is_declaration() => function.id.as_ref(),
+                AstKind::Class(class) if class.is_declaration() => class.id.as_ref(),
+                _ => None,
+            };
+            if let Some(id) = id {
+                self.updates.shadow(id.name.as_str());
+            }
+            track_flow(&mut self.updates, kind);
+            if let Some((id, call)) = collection_write(kind) {
+                self.updates.record(
+                    id.name.as_str(),
+                    range(id.span),
+                    range(kind.span()),
+                    call,
+                    Vec::new(),
+                );
+            }
+        }
+        if nested_body(kind) {
+            self.nesting += 1;
+        }
+    }
+
+    fn leave_node(&mut self, kind: AstKind<'a>) {
+        if nested_body(kind) {
+            self.nesting -= 1;
+        }
+        if self.nesting == 0 && lexical_scope(kind) {
+            self.updates.leave();
+        }
+    }
+
+    fn visit_switch_cases(&mut self, cases: &oxc_allocator::Vec<'a, ast::SwitchCase<'a>>) {
+        // Case bindings share a scope that excludes the discriminant.
+        self.updates.enter();
+        oxc_ast_visit::walk::walk_switch_cases(self, cases);
+        self.updates.leave();
+    }
+
     fn visit_expression(&mut self, expression: &Expression<'a>) {
         if self.expression_depth >= 64 {
             self.incomplete = true;
+            if self.nesting == 0 {
+                self.pending.push(self.alloc(expression));
+            }
             return;
         }
         self.expression_depth += 1;
         oxc_ast_visit::walk::walk_expression(self, expression);
+        // Resume deep module expressions before leaving the enclosing lexical scope.
+        if self.expression_depth == 1 {
+            while let Some(deferred) = self.pending.pop() {
+                oxc_ast_visit::walk::walk_expression(self, deferred);
+            }
+        }
         self.expression_depth -= 1;
     }
 
@@ -265,7 +470,20 @@ fn read_declarations(source: &str, language: Language, parsed: &ParserReturn<'_>
     let mut declarations = Vec::new();
     let mut bindings = Bindings::default();
     bindings.visit_program(program);
+    let mut writes = std::mem::take(&mut bindings.updates).finish();
+    for write in &mut writes {
+        *bindings.occurrences.entry(write.name.clone()).or_default() += 1;
+        write.leading_comments =
+            leading_comments(source, &program.comments, write.span.start, &mut errors);
+    }
+    let mut writes = writes.into_iter().peekable();
     for statement in &program.body {
+        while writes
+            .peek()
+            .is_some_and(|write| write.span.start < statement.span().start as usize)
+        {
+            declarations.extend(writes.next());
+        }
         let variables = match statement {
             Statement::VariableDeclaration(variables) => variables,
             Statement::ExportNamedDeclaration(export) => {
@@ -314,6 +532,7 @@ fn read_declarations(source: &str, language: Language, parsed: &ParserReturn<'_>
             }
         }
     }
+    declarations.extend(writes);
     Declarations {
         declarations,
         errors: crate::error_messages(source, errors),
@@ -341,7 +560,7 @@ fn reference(mut expr: &Expression<'_>) -> Option<String> {
 fn literal_parts(
     source: &str,
     init: Option<&Expression<'_>>,
-    bindings: &Bindings,
+    bindings: &Bindings<'_>,
 ) -> Vec<LiteralPart> {
     let mut parts = Vec::new();
     let Some(expr) = init else { return parts };
@@ -536,6 +755,19 @@ fn evaluate(source: &str, value: &Expression<'_>) -> Value {
 #[cfg(test)]
 mod tests {
     use crate::{DEFAULT_CONTEXT_BYTES, Language, extract_comments, extract_declarations};
+
+    #[test]
+    fn deep_module_writes_respect_block_scope() {
+        let chain = " && enabled".repeat(500);
+        let source = format!(
+            "const MENU = []; {{ const MENU = []; MENU.pop(){chain}; }} MENU.push(1){chain};"
+        );
+        let result = extract_declarations(&source, Language::TypeScript);
+        let [_, write] = result.declarations.as_slice() else {
+            panic!("{result:?}")
+        };
+        assert_eq!(&source[write.span.clone()], "MENU.push(1)");
+    }
 
     #[test]
     fn deep_expressions_disable_resolution_without_losing_declarations() {

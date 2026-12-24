@@ -18,21 +18,32 @@ fn hook(rev: &str) -> String {
 }
 
 fn check(dir: &TempDir, path: &str, options: &Value, code: i32) -> Value {
+    scan(dir, &[path], options, code)
+}
+
+fn scan(dir: &TempDir, paths: &[&str], options: &Value, code: i32) -> Value {
     let config = common::only(
         json!({"rules":{"omnicaliber/version-pins":{"enabled":true,"options":options}}}),
     );
+    run_config(dir, paths, &config, &[], code)
+}
+
+fn run_config(dir: &TempDir, paths: &[&str], config: &Value, flags: &[&str], code: i32) -> Value {
     fs::write(dir.path().join("omnicaliber.json"), config.to_string()).unwrap();
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
-    cmd.current_dir(dir.path()).kill_on_drop(true).args([
-        "check",
-        "--pre-commit",
+    cmd.current_dir(dir.path()).kill_on_drop(true).arg("check");
+    cmd.args(flags);
+    if paths != ["."] && flags.is_empty() {
+        cmd.arg("--pre-commit");
+    }
+    cmd.args([
         "--force-exclude",
         "--no-env-file",
         "--output-format",
         "json",
         "--",
-        path,
-    ]);
+    ])
+    .args(paths);
     let out = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -40,7 +51,7 @@ fn check(dir: &TempDir, path: &str, options: &Value, code: i32) -> Value {
         .block_on(async {
             tokio::time::timeout(Duration::from_secs(30), cmd.output())
                 .await
-                .unwrap_or_else(|_| panic!("timed out checking {path}"))
+                .unwrap_or_else(|_| panic!("timed out checking {paths:?}"))
                 .unwrap()
         });
     assert_eq!(out.status.code(), Some(code), "{out:?}");
@@ -243,4 +254,258 @@ fn malformed_hook_does_not_hide_a_valid_sibling() {
         "{report}"
     );
     assert!(report.to_string().contains("expected a hook mapping"));
+}
+
+fn script(version: &str) -> String {
+    format!("# /// script\n# dependencies=['omnicaliber-worker=={version}']\n# ///\n")
+}
+
+fn findings(report: &Value) -> Vec<&Value> {
+    report["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|a| a["findings"].as_array().unwrap())
+        .collect()
+}
+
+#[test]
+fn each_group_reports_every_release_once_for_any_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = json!({"groups":[[HOOK,SCRIPT,"other.py"]]});
+    fs::write(dir.path().join(HOOK), hook("v0.17.0")).unwrap();
+    for (first, second) in [
+        ("0.17.0", "0.16.0"),
+        ("0.16.0", "0.16.0"),
+        ("0.16.0", "0.15.0"),
+    ] {
+        fs::write(dir.path().join(SCRIPT), script(first)).unwrap();
+        fs::write(dir.path().join("other.py"), script(second)).unwrap();
+        for paths in [
+            &[SCRIPT][..],
+            &[SCRIPT, "other.py"],
+            &[HOOK, SCRIPT, "other.py"],
+            &["."],
+        ] {
+            let report = scan(&dir, paths, &options, 1);
+            let found = findings(&report);
+            assert_eq!(found.len(), 1, "{report}");
+            let message = found[0]["message"].as_str().unwrap();
+            for part in [
+                "0.17.0",
+                first,
+                second,
+                ".pre-commit-config.yaml:3",
+                "rule.py:2",
+                "other.py:2",
+            ] {
+                assert_eq!(message.matches(part).count(), 1, "{message}");
+            }
+            assert_eq!(found[0]["related"].as_array().unwrap().len(), 2);
+        }
+    }
+}
+
+#[test]
+fn dependency_groups_check_includes_without_repeating_pins() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = json!({"groups":[[HOOK,PROJECT]]});
+    fs::write(dir.path().join(HOOK), hook("v0.17.0")).unwrap();
+    let project = |body: &str| {
+        fs::write(
+            dir.path().join(PROJECT),
+            format!("[dependency-groups]\n{body}"),
+        )
+        .unwrap();
+    };
+    project("dev = ['omnicaliber-worker==0.17.0']");
+    check(&dir, PROJECT, &options, 0);
+    project(
+        "dev = [{include-group='test-tools'}, {include-group='Test.Tools'}]\nTest_Tools = ['omnicaliber-worker==0.16.0']",
+    );
+    let report = check(&dir, HOOK, &options, 1);
+    assert_eq!(
+        findings(&report)[0]["message"]
+            .as_str()
+            .unwrap()
+            .matches("pyproject.toml:3")
+            .count(),
+        1
+    );
+    for body in [
+        "dev=[]",
+        "dev=['omnicaliber-worker>=0.16']",
+        "dev=[{include-group='missing'}]",
+        "dev=[{include-group='dev'}]",
+        "dev=[]\nDEV=[]",
+        "dev=[{other='foo'}]",
+    ] {
+        project(body);
+        check(&dir, PROJECT, &options, 2);
+        project(&format!("{body}\nci=['omnicaliber-worker==0.16.0']"));
+        assert_eq!(
+            findings(&check(
+                &dir,
+                PROJECT,
+                &options,
+                if body == "dev=[]" { 1 } else { 2 }
+            ))
+            .len(),
+            1
+        );
+    }
+}
+
+#[test]
+fn malformed_group_requirements_keep_valid_pins_from_either_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = "rule.py.lock";
+    let options = json!({"groups":[[PROJECT, lock]]});
+    fs::write(
+        dir.path().join(lock),
+        "[[package]]\nname='omnicaliber-worker'\nversion='0.17.0'",
+    )
+    .unwrap();
+    for (entry, version, code) in [
+        ("pytest>=8", "0.17.0", 0),
+        ("pytest>=8,", "0.17.0", 0),
+        ("example===legacy", "0.17.0", 0),
+        ("pytest (>=8,<10,); python_version > \"3.10\"", "0.17.0", 0),
+        ("pytest,", "0.17.0", 2),
+        ("pytest>=8,,", "0.17.0", 2),
+        ("", "0.17.0", 2),
+        ("==0.18.0", "0.17.0", 2),
+        ("pytest>=", "0.16.0", 2),
+    ] {
+        fs::write(
+            dir.path().join(PROJECT),
+            format!("[dependency-groups]\ndev=['{entry}', 'omnicaliber-worker=={version}']"),
+        )
+        .unwrap();
+        for path in [PROJECT, lock] {
+            let report = check(&dir, path, &options, code);
+            if code == 2 {
+                assert!(report.to_string().contains("dev[0]"), "{report}");
+            }
+            assert_eq!(findings(&report).len(), usize::from(version != "0.17.0"));
+        }
+    }
+}
+
+#[test]
+fn lock_only_edits_compare_resolved_packages_and_keep_peer_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = "rule.py.lock";
+    let options = json!({"groups":[[HOOK,SCRIPT,lock]]});
+    fs::write(dir.path().join(HOOK), hook("v0.17.0")).unwrap();
+    fs::write(dir.path().join(SCRIPT), script("0.17.0")).unwrap();
+    let path = dir.path().join(lock);
+    let package = "[[package]]\nname='omnicaliber-worker'\nversion='0.16.0'\n";
+    let stale = format!(
+        "version=1\n[manifest]\nrequirements=[{{name='omnicaliber-worker',specifier='==0.17.0'}}]\n{package}"
+    );
+    fs::write(&path, stale.replace("0.16.0", "0.17.0")).unwrap();
+    check(&dir, lock, &options, 0);
+    fs::write(&path, &stale).unwrap();
+    for selection in [lock, SCRIPT, "."] {
+        let report = check(&dir, selection, &options, 1);
+        let found = findings(&report);
+        assert_eq!(found.len(), 1);
+        assert!(
+            found[0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("0.16.0 at rule.py.lock:6")
+        );
+    }
+    fs::write(dir.path().join(SCRIPT), script("0.15.0")).unwrap();
+    for bytes in [
+        vec![0xff],
+        b"version=1".to_vec(),
+        format!("{stale}{package}").into_bytes(),
+        stale.replace("omnicaliber-worker", "other").into_bytes(),
+    ] {
+        fs::write(&path, bytes).unwrap();
+        let report = check(&dir, SCRIPT, &options, 2);
+        let found = findings(&report);
+        assert_eq!(found.len(), 1);
+        assert!(!found[0]["message"].as_str().unwrap().contains("0.16.0"));
+    }
+}
+
+#[tokio::test]
+async fn explain_example_runs_as_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+    cmd.current_dir(dir.path()).kill_on_drop(true).args([
+        "rule",
+        "explain",
+        "omnicaliber/version-pins",
+    ]);
+    let output = tokio::time::timeout(Duration::from_secs(30), cmd.output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    assert!(help.contains(r#""groups": [[".pre-commit-config.yaml", "rules.py"]]"#));
+    let config: Value =
+        serde_json::from_str(help.lines().find(|line| line.starts_with('{')).unwrap()).unwrap();
+    fs::write(dir.path().join(HOOK), hook("v0.17.0")).unwrap();
+    fs::write(dir.path().join("rules.py"), script("0.16.0")).unwrap();
+    let report = tokio::task::spawn_blocking(move || run_config(&dir, &[HOOK], &config, &[], 1))
+        .await
+        .unwrap();
+    assert!(
+        findings(&report)
+            .iter()
+            .any(|f| f["finding_code"] == "mismatch")
+    );
+}
+
+#[test]
+fn independent_groups_keep_their_own_locations() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = json!({"groups":[[HOOK, PROJECT], ["other.yaml", SCRIPT]]});
+    for path in [HOOK, "other.yaml"] {
+        fs::write(dir.path().join(path), hook("v0.17.0")).unwrap();
+    }
+    fs::write(dir.path().join(PROJECT), "[project]\ndependencies=['omnicaliber-worker==0.16.0','omnicaliber-worker[extra]==0.16.0']").unwrap();
+    fs::write(dir.path().join(SCRIPT), script("0.16.0")).unwrap();
+    let report = check(&dir, ".", &options, 1);
+    let found = findings(&report);
+    assert_eq!(found.len(), 2);
+    let messages = found
+        .iter()
+        .map(|f| f["message"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert!(messages.iter().any(|m| m.contains(HOOK)
+        && m.matches("pyproject.toml:2").count() == 1
+        && !m.contains(SCRIPT)));
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("other.yaml") && m.contains(SCRIPT) && !m.contains(PROJECT))
+    );
+}
+
+#[test]
+fn baseline_accepts_each_checked_anchor_of_a_shared_mismatch() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(HOOK), hook("v0.17.0")).unwrap();
+    fs::write(dir.path().join(SCRIPT), script("0.16.0")).unwrap();
+    let config = common::only(
+        json!({"rules":{"omnicaliber/version-pins":{"enabled":true,"options":{"groups":[[HOOK,SCRIPT]]}}}}),
+    );
+    run_config(
+        &dir,
+        &[HOOK, SCRIPT],
+        &config,
+        &["--write-baseline", "base.json"],
+        0,
+    );
+    for paths in [&[HOOK, SCRIPT][..], &[SCRIPT], &[SCRIPT, HOOK]] {
+        let report = run_config(&dir, paths, &config, &["--baseline", "base.json"], 0);
+        assert!(findings(&report).is_empty(), "{report}");
+    }
 }

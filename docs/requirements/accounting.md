@@ -331,17 +331,17 @@ Evidence: [service](../../src/proposals.rs),
 [proposal cache](../../src/proposals/cache.rs), and
 [tests](../../tests/proposals.rs).
 
-## Retrieval generation
+## Approved document review costs
 
 The [generation service](../../src/generation.rs) shall share the run account
 with Jev evaluation. It shall require explicit model pricing, a finite budget,
 and an output reservation at least as large as the configured output-token cap.
-Every discovery action shall reserve cost before HTTP and settle reported usage
+Each conflict localization request shall reserve cost before HTTP and settle reported usage
 even when the response is malformed. Unsettled calls shall retain their estimate.
 Cancellation and deadlines shall cover queueing and HTTP. The proposal generator
 shall use the same bounded HTTP completion transport.
 
-Conflict localization and confirmation shall share the discovery and judgment
+Conflict localization and confirmation shall share the judgment
 account. An exhausted budget shall preserve the reference-coherence warning and
 report localization or confirmation as incomplete.
 
@@ -349,17 +349,18 @@ Exact generation cache hits shall record reuse without a new reservation.
 Planning shall record suitability and salience requests without HTTP. Both
 retrieval and whole-corpus modes shall stop there, because downstream work
 depends on which candidates pass selection. Neither path shall present its
-estimate as the cost of the complete adaptive run.
+estimate as the cost of the complete review. Local retrieval incurs no provider charges.
 
 The [approved-source rule](rules.md#direct-document-review) shall share the
 check command's budget with other rules. Selection, coherence, judgment,
-discovery and localization shall retain their stage labels in the ledger.
+localization and confirmation shall retain their stage labels in the ledger.
 The example budget sets a USD 0.10 admission limit. The provider can report
 a different cost from an estimate.
 
-The internal experiment's normal README policy shall cap each invocation at $1.50; the focused
-regression policy shall retain its $0.75 cap. Both committed repository policies
-shall disable paid execution. The file-based runner shall require explicit
+The focused native review shall share the example budget across the README
+and the CLI reference. The standalone README experiment shall cap each
+invocation at $1.50. Its committed policy shall disable paid execution.
+The file-based runner shall require explicit
 `enabled: true` before executing, checking it before credential loading,
 accounting setup, source capture, or provider calls. Missing `enabled` shall mean
 disabled. Planning shall remain available. Successful execution shall print the

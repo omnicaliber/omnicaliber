@@ -339,12 +339,14 @@ impl Plugins {
         if !self.rules.contains_key(id) {
             return Err(format!("unknown rule: {id}"));
         }
-        config::schema_with_location(
-            &self.rule(id)?.options_schema,
-            &settings.options,
-            id,
-            locate,
-        )?;
+        if settings.needs_option_validation() {
+            config::schema_with_location(
+                &self.rule(id)?.options_schema,
+                settings.effective_options(),
+                id,
+                locate,
+            )?;
+        }
         if settings.confidence_threshold.is_some() {
             return Err(format!(
                 "{id}: confidence_threshold is not supported; worker findings carry no confidence"

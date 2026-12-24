@@ -275,6 +275,7 @@ Correct or remove a contradicted claim, or cite a source. Raise salience_floor t
 
 Limitations:
 
+- Use \`fact_check.salience_context\` to tell the selection model which decisions readers make. For example, developers planning an upgrade need to know which defaults changed. The verifier receives only the claim.
 - In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
 Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
@@ -292,6 +293,7 @@ Compare the cited passages, check the scope and correct the promise or the appro
 Limitations:
 
 - Select Markdown or plain text files and name each reference relative to the checkout root. Only selected sentences are checked. An unresolved comparison is not a contradiction.
+- Use \`salience_context\` to describe what matters to readers. Only the selection model receives this context. The linter ranks passages in approved documents locally, without a model request.
 - Requires a budget for OpenRouter decisions and GPT-4.1 Mini. Use \`--plan\` to estimate selection before sending content. Executed JSON reports include approved text.
 
 Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
@@ -516,9 +518,9 @@ Update either list or allow a deliberate extra on the side where it occurs.
 
 Limitations:
 
-- Check both checkout-relative files to see both directions. Each checked file reports its own occurrences. The linked file limits of \`omnicaliber/sync\` apply.
-- Use \`equal\`, \`subset\` or \`superset\` from left to right. Names match exactly. Each side may allow extra names with \`allow_extra\`.
-- Select one regex capture in raw text, optionally under a unique Markdown heading, or static top-level keys of a named TypeScript object or Python dictionary. Unresolved keys prevent claims of absence on that side.
+- Check either checkout-relative file to compare both sets. Findings cite the file where the name occurs. The linked file limits of \`omnicaliber/sync\` apply.
+- Use \`equal\`, \`subset\` or \`superset\` from left to right. Names match exactly. On each side, \`allow_extra\` accepts exact names or objects with \`name\` and \`reason\`.
+- Select one regex capture in raw text, optionally under a unique Markdown heading, or static top-level keys of a named JavaScript, TypeScript or TSX object or Python dictionary. Later writes through a simple alias can make the registry ambiguous. Unresolved keys prevent claims of absence on that side.
 
 Suite: `engineering`. Maturity: `preview`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
@@ -965,12 +967,18 @@ OmniCaliber release pins in one group disagree.
 
 An update to the hook can leave a Python rule on an older worker.
 
-Select one release for the installer and worker. Update the pins and refresh the affected lock files.
+Choose one release for the installer and worker. Example configuration for a hook and a Python script:
+
+```json
+{"rules": {"omnicaliber/version-pins": {"enabled": true, "options": {"groups": [[".pre-commit-config.yaml", "rules.py"]]}}}}
+```
+
+For a locked script, add \`rules.py.lock\` to the same group. Run \`uv lock --script rules.py\` and then \`omnicaliber check rules.py.lock\`.
 
 Limitations:
 
-- By default, only the root \`.pre-commit-config.yaml\` participates. Set \`groups\` to compare hook files, Python project dependencies and inline script dependencies.
-- The check reads exact declarations. It cannot establish installed versions or runtime compatibility.
+- By default, only the root \`.pre-commit-config.yaml\` participates. List each required file in \`groups\`. The rule checks all dependency groups in project TOML. A malformed requirement leaves the check incomplete even when the pins agree.
+- The check reads exact declarations and resolved worker versions in configured uv script locks. It cannot establish installed versions or runtime compatibility.
 - For commit pins, supply verified full hashes in \`revisions\`. Unknown revisions and ranges leave the check incomplete.
 
 Suite: `engineering`. Maturity: `preview`. Maintainer: OmniCaliber. Attribution: OmniCaliber.

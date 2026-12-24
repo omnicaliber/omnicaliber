@@ -17,6 +17,7 @@ export interface RunOptions {
   };
   // Other loaded files by slash-separated path.
   files?: Record<string, string>;
+  checked_peers?: string[];
 }
 export type RuleId = string;
 export type RuleService =

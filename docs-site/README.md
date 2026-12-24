@@ -20,14 +20,19 @@ For a new flag or default, put it beside that change only.
 
 ```markdown
 <!-- TODO(release:0.12.0): Verify that the command shipped. -->
-**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks this command, [build the CLI from `main`](/how-to/build-cli/).
 ```
 
 Replace `0.12.0` with the expected CLI version. Start a new paragraph for
 the label immediately after the comment. The version stays out of the
-rendered page.
-When the target release arrives, verify the feature. Remove both lines if
-it shipped. If it slipped, update the version after checking the new plan.
+rendered page. Keep the release link in the same paragraph as the label.
+The tagged copy retains the notice after publication. Link to the list of
+releases because the target version can change before publication.
+
+When the target release arrives, verify the feature. Remove the comment
+and paragraph if it shipped. If it slipped, update the version after checking the new plan.
 Keep source build instructions for development and for platforms without binaries.
 
 ## Develop

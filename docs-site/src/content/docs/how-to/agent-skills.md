@@ -5,7 +5,8 @@ description: Install the OmniCaliber skills in a project and give your agent a t
 ---
 
 A skill gives a coding agent instructions for a task.
-[Install the CLI](/how-to/install/) before you use the skills.
+The coverage skill needs only existing records.
+[Install the CLI](/how-to/install/) for skills that run OmniCaliber.
 You need Git and Node.js with `npx`.
 This example uses the [skills CLI](https://github.com/vercel-labs/skills)
 and the [Codex CLI](https://developers.openai.com/codex/skills/).
@@ -49,6 +50,11 @@ Enter the skill name and its example request together.
 | `$omnicaliber-policy`       | Write and test a rule that requires "invoice" in billing guides. Permit "ticket" in support guides.           |
 | `$omnicaliber-policy-audit` | Rank instructions by risk and identify those that are easy to check without changing files.                   |
 | `$omnicaliber-regression`   | Record a regression test for this finding and a similar example that should pass.                             |
+
+To find missing sources before a rebrand, try this request.
+
+> $omnicaliber-coverage Rank the sources our checks miss.
+> Use existing reports and leave the project unchanged.
 
 If a skill is missing, check for `SKILL.md` directly in its directory.
 For example, look for `.agents/skills/omnicaliber-policy-audit/SKILL.md`.

@@ -229,17 +229,39 @@ fn worker_rules_are_open_outside_the_first_party_scope() {
 }
 
 #[test]
-fn rejects_unknown_fields_and_invalid_rule_specific_options() {
+fn optional_base_rules_and_disabled_options_match_runtime() {
     let validator = schema();
     for value in [
         json!({}),
+        json!({"overrides":[{"files":["*.md"],"rules":{"omnicaliber/required-sections":{"enabled":false}}}]}),
+        json!({"rules":{"omnicaliber/required-sections":{"enabled":false}}}),
+    ] {
+        let source = value.to_string();
+        assert!(
+            validator
+                .validate(&Document::parse_json(&source).unwrap())
+                .is_empty(),
+            "{value}"
+        );
+        serde_json::from_value::<Config>(value)
+            .unwrap()
+            .compile(common::registry(), Path::new("/project"))
+            .unwrap();
+    }
+}
+
+#[test]
+fn rejects_unknown_fields_and_invalid_rule_specific_options() {
+    let validator = schema();
+    for value in [
+        json!({"rulse": {}}),
         json!({"rules": {}, "typo": true}),
         json!({"rules": {}, "exclude": "vendor/**"}),
         json!({"rules": {}, "exclude": ["/vendor/**"]}),
         json!({"rules": {}, "exclude": ["!vendor/keep.md"]}),
         json!({"rules": {"typo": {}}}),
         json!({"rules": {"omnicaliber/no-em-dash": { "options": { "schema": {} } }}}),
-        json!({"rules": {"omnicaliber/em-dash-frequency": {"enabled": false}}}),
+        json!({"rules": {"omnicaliber/em-dash-frequency": {"enabled": false, "options": {}}}}),
         json!({"rules": {"omnicaliber/em-dash-frequency": { "options": { "max_per_1000_words": -1 } }}}),
         json!({"rules": {"omnicaliber/json-schema": { "options": { "schema": "file.json" } }}}),
         json!({"rules": {"omnicaliber/front-matter-schema": {}}}),
@@ -314,7 +336,7 @@ fn config_schema_findings_point_to_invalid_values_in_original_json() {
 fn compilation_checks_constraints_beyond_the_authoring_schema() {
     for value in [
         json!({"rules": {"omnicaliber/json-schema": { "options": { "schema": {"maxLength": -1} } }}}),
-        json!({"rules": {}, "overrides": [{"files": ["*.md"], "rules": {"omnicaliber/em-dash-frequency": {"enabled": false}}}]}),
+        json!({"rules": {}, "overrides": [{"files": ["*.md"], "rules": {"omnicaliber/em-dash-frequency": {"enabled": true}}}]}),
         json!({"rules": {}, "overrides": [{"files": ["["], "rules": {}}]}),
     ] {
         assert!(

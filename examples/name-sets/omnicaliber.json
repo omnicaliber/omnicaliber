@@ -27,7 +27,10 @@
                 "pattern": "(--[a-z-]+)"
               },
               "allow_extra": [
-                "--demo"
+                {
+                  "name": "--demo",
+                  "reason": "Only the quickstart runs the sample."
+                }
               ]
             },
             "relation": "subset",

@@ -182,7 +182,7 @@ fn findings_deduplicate_and_relocate_with_source() {
 fn configuration_rejects_invalid_options_and_inherits_length_overrides() {
     for settings in [
         r#"{"rules":{"omnicaliber/html-title-length":{}}}"#,
-        r#"{"rules":{"omnicaliber/html-title-length":{"enabled":false}}}"#,
+        r#"{"rules":{"omnicaliber/html-title-length":{"enabled":false,"options":{}}}}"#,
         r#"{"rules":{"omnicaliber/html-title-required":{ "options": { "max_chars":60 } }}}"#,
         r#"{"rules":{"omnicaliber/html-title-length":{ "options": { "max_chars":60, "schema":{} } }}}"#,
         r#"{"rules":{"omnicaliber/html-title-length":{ "options": { "max_chars":60, "max_per_1000_words":1 } }}}"#,

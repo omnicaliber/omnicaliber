@@ -374,7 +374,7 @@ impl Host {
         settings: &crate::config::RuleConfig,
         cancel: &Cancellation,
     ) -> Result<PreparedInputs, String> {
-        let options = &settings.options;
+        let options = settings.effective_options();
         let rule = self.rule_definition(id)?;
         let (inputs, plan) = if rule.requires == ["omnicaliber/plan-inputs@1"] {
             let primary = cache.record_planning(id, path, source, options)?;

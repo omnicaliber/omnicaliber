@@ -233,7 +233,7 @@ impl Host {
             .rules
             .get(id.as_str())
             .ok_or("the rule has no configuration")?;
-        requests::object(&settings.options)
+        requests::object(settings.effective_options())
     }
 
     /// Revision of the programs that a file-set rule runs, for comparison within one run.
@@ -276,7 +276,7 @@ impl Host {
             "plugin": self.plugin_facts(worker, cancellation),
             "rule": id,
             "manifest": rule,
-            "options": settings.options,
+            "options": settings.effective_options(),
             "sets": settings.sets,
         });
         self.record_implementation(&mut facts, worker, Some(rule), cancellation);

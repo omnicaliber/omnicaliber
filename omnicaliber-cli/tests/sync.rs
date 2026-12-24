@@ -27,15 +27,20 @@ impl Fixture {
     }
 
     fn check(&self, args: &[&str], files: &[&str]) -> Output {
+        self.invoke(
+            &[
+                &["check", "--no-env-file", "--config", "omnicaliber.json"],
+                args,
+                &["--"],
+                files,
+            ]
+            .concat(),
+        )
+    }
+
+    fn invoke(&self, args: &[&str]) -> Output {
         let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
-        command
-            .kill_on_drop(true)
-            .arg("check")
-            .current_dir(&self.0)
-            .args(["--no-env-file", "--config", "omnicaliber.json"])
-            .args(args)
-            .arg("--")
-            .args(files);
+        command.kill_on_drop(true).current_dir(&self.0).args(args);
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -43,7 +48,7 @@ impl Fixture {
             .block_on(async {
                 tokio::time::timeout(std::time::Duration::from_secs(30), command.output())
                     .await
-                    .unwrap_or_else(|_| panic!("check timed out for {files:?}"))
+                    .unwrap_or_else(|_| panic!("command timed out for {args:?}"))
                     .unwrap()
             })
     }
@@ -2001,6 +2006,246 @@ fn docs(path: &str) -> serde_json::Value {
     serde_json::json!({"file":path,"select":{"section":"Supported rules","pattern":"`([^`]+)`"}})
 }
 
+fn names_in(path: &str) -> serde_json::Value {
+    serde_json::json!({"file":path,"select":{"pattern":"(alpha|beta)"}})
+}
+
+#[test]
+fn name_sets_catch_deletions_from_either_member() {
+    let files = ["r.ts", "r.md"];
+    let f = names_fixture("deletion", names_in(files[0]), names_in(files[1]), "equal");
+    f.git(&["init", "-q"]);
+    f.write("other.md", "alpha");
+    for (missing, survivor) in [(files[0], files[1]), (files[1], files[0])] {
+        f.write(files[0], r#"const names = ["alpha", "beta"]"#);
+        f.write(files[1], "alpha beta");
+        let hook = ["--pre-commit", "--force-exclude"];
+        assert!(f.check(&hook, &[missing]).status.success());
+        f.write(
+            missing,
+            if missing == "r.ts" {
+                r#"const names = ["alpha"]"#
+            } else {
+                "alpha"
+            },
+        );
+        for args in [&[][..], &hook] {
+            for paths in [&[missing][..], &[survivor], &files, &[survivor, missing]] {
+                let out = f.check(args, paths);
+                let log = text(&out);
+                assert_eq!(out.status.code(), Some(1), "{log}");
+                assert_eq!(
+                    log.matches(&format!(r#""beta" is missing from {missing}"#))
+                        .count(),
+                    1,
+                    "{log}"
+                );
+                assert!(log.contains(survivor), "{log}");
+            }
+        }
+        let report = f.json(&[missing]);
+        let citation = &report["artifacts"][0]["findings"][0]["related"][0]["CrossArtifact"];
+        assert_eq!(citation["artifact"]["path"], survivor, "{report}");
+        let source = fs::read_to_string(f.0.join(survivor)).unwrap();
+        let start = source.find("beta").unwrap();
+        assert_eq!(
+            citation["anchor"],
+            serde_json::json!({"start":start,"end":start+4}),
+            "{report}"
+        );
+        assert!(f.check(&hook, &["other.md"]).status.success());
+        fs::write(f.0.join(survivor), [0xff]).unwrap();
+        assert_eq!(f.check(&hook, &[missing]).status.code(), Some(2));
+    }
+}
+
+#[test]
+fn name_sets_use_the_surviving_occurrence_for_suppressions_and_paths() {
+    let f = names_fixture("peer", names_in("r.ts"), names_in("r.md"), "equal");
+    f.write("r.ts", "const names = [];");
+    f.write(
+        "r.md",
+        "<!-- omnicaliber-disable-next-line omnicaliber/name-sets: example -->\nbeta\n",
+    );
+    assert!(f.check(&[], &["r.ts"]).status.success());
+    f.write("r.md", "alpha\nbeta\n");
+    f.write("sub/empty.md", "");
+    for paths in [&["r.ts"][..], &["r.ts", "sub/../r.md"]] {
+        let out = f.check(&[], paths);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{log}");
+        assert_eq!(log.matches("is missing from r.ts").count(), 2, "{log}");
+        assert!(log.contains("r.md:2:1"), "{log}");
+    }
+}
+
+#[test]
+fn name_sets_honor_embedded_peer_suppressions() {
+    let f = names_fixture("embedded", names_in("r.py"), names_in("r.md"), "equal");
+    f.write(
+        "r.py",
+        "# <!-- omnicaliber-disable-next-line omnicaliber/name-sets: example -->\nbeta = 1\n",
+    );
+    f.write("r.md", "");
+    for paths in [&["r.md"][..], &["r.py", "r.md"]] {
+        let out = f.check(&[], paths);
+        assert!(out.status.success(), "{}", text(&out));
+    }
+}
+
+#[test]
+fn name_sets_check_json_on_either_side_without_comment_directives() {
+    for (left, right) in [("r.json", "r.md"), ("r.md", "r.json")] {
+        let f = names_fixture("json-names", names_in(left), names_in(right), "equal");
+        f.write("r.json", r#"["alpha","beta"]"#);
+        let missing = f.check(&[], &["r.json"]);
+        let log = text(&missing);
+        assert_eq!(missing.status.code(), Some(2), "{log}");
+        assert!(
+            log.contains("r.md") && log.contains("file does not exist"),
+            "{log}"
+        );
+
+        f.write("r.md", "alpha");
+        for files in [&["r.json"][..], &["r.md", "r.json"]] {
+            let out = f.check(&[], files);
+            let log = text(&out);
+            assert_eq!(out.status.code(), Some(1), "{log}");
+            assert!(
+                log.contains("r.json:1:11:") && log.contains(r#""beta" is missing from r.md"#),
+                "{log}"
+            );
+        }
+        f.write(
+            "r.json",
+            r#"["alpha", "<!-- omnicaliber-disable-next-line omnicaliber/name-sets -->",
+"beta"]"#,
+        );
+        let out = f.check(&[], &["r.json"]);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        f.write("r.md", "beta alpha");
+        let out = f.check(&[], &["r.json", "r.md"]);
+        assert!(out.status.success(), "{}", text(&out));
+    }
+}
+
+#[test]
+fn name_sets_use_the_json_reader_for_jsonld() {
+    let f = names_fixture(
+        "jsonld-names",
+        names_in("r.jsonld"),
+        names_in("r.md"),
+        "equal",
+    );
+    f.write("r.jsonld", r#"["alpha","beta"]"#);
+    f.write("r.md", "alpha");
+    let out = f.check(&[], &["r.jsonld", "r.md"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("r.jsonld:1:11:") && log.contains("beta"),
+        "{log}"
+    );
+}
+
+#[test]
+fn name_sets_reject_unsupported_source_formats() {
+    for path in ["r.csv", ".json"] {
+        let f = names_fixture(
+            "unsupported-names",
+            names_in(path),
+            names_in("r.md"),
+            "equal",
+        );
+        f.write("r.md", "alpha");
+        let out = f.check(&[], &["r.md"]);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(2), "{log}");
+        assert!(
+            log.contains("supported checkout-relative file") && log.contains(path),
+            "{log}"
+        );
+    }
+}
+
+#[test]
+fn preview_reports_possible_collection_writes() {
+    let f = Fixture::new("preview-writes", "");
+    for path in ["menu.js", "menu.ts", "menu.tsx"] {
+        f.write(
+            path,
+            r#"const MENU = ["home"]; MENU.push("extra"); if (flag) MENU[0] = "new";"#,
+        );
+        let out = f.invoke(&["plugin", "preview-declarations", path]);
+        assert!(out.status.success(), "{}", text(&out));
+        let view: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let declarations = view["facts"]["declarations"].as_array().unwrap();
+        assert_eq!(declarations.len(), 3, "{view}");
+        for (write, reason) in declarations[1..]
+            .iter()
+            .zip(["possible mutating call", "property update"])
+        {
+            assert_eq!(write["name"], "MENU");
+            assert_eq!(write["value"]["reason"], reason, "{view}");
+        }
+    }
+}
+
+#[test]
+fn name_sets_keep_independent_findings_when_a_registry_changes() {
+    for path in ["registry.py", "registry.ts", "registry.tsx"] {
+        let python = path == "registry.py";
+        let source = if python {
+            "RULES = {'home': True}\nalias = RULES\nalias['extra'] = True\nOTHER = {'home': True, 'lost': True}"
+        } else {
+            "const RULES = {home:true}; const alias = RULES; alias.extra = true; const OTHER = {home:true, lost:true};"
+        };
+        let pair = |name: &str| {
+            serde_json::json!({
+                "left":{"file":path,"select":{"keys":name}},
+                "relation":"equal",
+                "right":{"file":"names.md","select":{"pattern":"(home|extra)"}}
+            })
+        };
+        let comparisons = serde_json::json!([pair("RULES"), pair("OTHER")]);
+        let f = Fixture::new(
+            "updated-registry",
+            &format!(r#""omnicaliber/name-sets": {{"options":{{"comparisons":{comparisons}}}}}"#),
+        );
+        f.write("names.md", "home");
+        let files = [path, "names.md"];
+        f.write(path, source);
+        let out = f.check(&[], &files);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(2), "{log}");
+        assert!(
+            log.contains("ambiguous declaration") && log.contains("lost"),
+            "{log}"
+        );
+        if python {
+            continue;
+        }
+        f.write(
+            path,
+            "const RULES = {home:true}; RULES.extra = true; const OTHER = {home:true};",
+        );
+        let out = f.check(&[], &files);
+        assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+        assert!(text(&out).contains("ambiguous declaration"));
+        f.write(path, "const RULES = {home:true}; if (flag) RULES[key] = true; const OTHER = {home:true, lost:true};");
+        let out = f.check(&[], &files);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(2), "{log}");
+        assert!(
+            log.contains("ambiguous declaration") && log.contains("lost"),
+            "{log}"
+        );
+        f.write(path, "const RULES = {home:true}; RULES.home; { const RULES = {}; RULES.extra = true; } const OTHER = {home:true};");
+        let out = f.check(&[], &files);
+        assert!(out.status.success(), "{}", text(&out));
+    }
+}
+
 #[test]
 fn name_sets_locate_each_difference_and_ignore_other_scopes() {
     let f = names_fixture("registry", registry(), docs("README.md"), "equal");
@@ -2028,6 +2273,29 @@ fn name_sets_locate_each_difference_and_ignore_other_scopes() {
 }
 
 #[test]
+fn name_sets_explanations_do_not_remove_members_or_exempt_the_other_side() {
+    let mut left = docs("left.md");
+    left["allow_extra"] = serde_json::json!([
+        {"name":"shared","reason":"Optional on the right"},
+        {"name":"demo","reason":"Example only"}, "left"
+    ]);
+    let f = names_fixture("explained", left.clone(), docs("right.md"), "equal");
+    let files = ["left.md", "right.md"];
+    f.write(files[0], "## Supported rules\n`shared` `demo` `left`");
+    f.write(files[1], "## Supported rules\n`shared`");
+    let out = f.check(&[], &files);
+    assert!(out.status.success(), "{}", text(&out));
+    f.write(files[0], "## Supported rules\n`demo`");
+    let out = f.check(&[], &files);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("right.md:2:2:"));
+    left["allow_extra"][0]["reason"] = serde_json::json!(" ");
+    let invalid = names_fixture("blank", left, docs("right.md"), "equal");
+    invalid.write(files[0], "## Supported rules");
+    assert!(text(&invalid.check(&[], &files[..1])).contains("nonblank reason"));
+}
+
+#[test]
 fn name_sets_direction_and_exceptions() {
     for relation in ["subset", "superset"] {
         let mut quick = docs("quick.md");
@@ -2046,7 +2314,14 @@ fn name_sets_direction_and_exceptions() {
         assert!(out.status.success(), "{}", text(&out));
         f.write(files[1], "## Supported rules\n`Foo`");
         let reference_only = f.check(&[], &["reference.md"]);
-        assert!(reference_only.status.success(), "{}", text(&reference_only));
+        assert_eq!(
+            reference_only.status.code(),
+            Some(1),
+            "{}",
+            text(&reference_only)
+        );
+        assert!(text(&reference_only).contains(r#""foo" is missing from reference.md"#));
+        assert!(!text(&reference_only).contains("demo"));
         let quick_only = f.check(&[], &["quick.md"]);
         assert_eq!(quick_only.status.code(), Some(1), "{}", text(&quick_only));
         assert!(text(&quick_only).contains("quick.md:2:9:"));

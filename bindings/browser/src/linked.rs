@@ -1,6 +1,4 @@
 //! Linked-source rules over the other files the browser host loaded (ADR 0052).
-use std::collections::BTreeMap;
-
 use omnicaliber_core::{
     cancellation::Cancellation,
     execution::{
@@ -18,11 +16,20 @@ use super::stages::Stage;
 
 /// The host's other loaded files, keyed by slash-separated path relative to
 /// the playground's root.
-struct Loaded<'a>(&'a BTreeMap<String, String>);
+struct Loaded<'a>(&'a super::RunOptions);
 
 impl LinkedFiles for Loaded<'_> {
+    fn checks_separately(
+        &self,
+        path: &str,
+        _rule: &str,
+        _matches: &dyn Fn(&serde_json::Value) -> bool,
+    ) -> bool {
+        self.0.checked_peers.contains(path)
+    }
+
     fn read(&self, path: &str) -> Linked {
-        match self.0.get(path) {
+        match self.0.files.get(path) {
             // The playground holds only the files a person loaded, so an
             // absent name says nothing about the repository.
             None => Linked::Unreadable(
@@ -58,7 +65,7 @@ pub(super) fn run(
     if !has_source_facts(path) {
         return (Stage::default(), others);
     }
-    let files = Loaded(&options.files);
+    let files = Loaded(options);
     let inputs = LinkedInputs {
         path,
         files: &files,
@@ -82,7 +89,7 @@ pub(super) async fn run_with(
     if !has_source_facts(path) {
         return (Stage::default(), others);
     }
-    let files = Loaded(&options.files);
+    let files = Loaded(options);
     let inputs = LinkedInputs {
         path,
         files: &files,

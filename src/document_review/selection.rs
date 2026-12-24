@@ -27,8 +27,13 @@ pub(super) async fn select(
     cancel: &Cancellation,
     evaluation: &mut Evaluation,
 ) -> Result<bool, String> {
-    let state = json!({"version": 1, "claim": evaluation.claim,
+    let mut state = json!({"version": 1, "claim": evaluation.claim,
         "target_only_context": evaluation.target_context, "target_scope": target.scope});
+    claim_selection::add_context(
+        &mut state,
+        policy.salience_context.as_deref(),
+        evaluation.target_heading.as_deref(),
+    );
     if state.to_string().len() > 262_144 {
         return Err("selection context exceeds 262144 bytes; nothing truncated".into());
     }

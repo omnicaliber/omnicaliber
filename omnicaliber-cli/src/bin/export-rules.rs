@@ -84,7 +84,10 @@ fn config_schema(root: &Path, registry: &Registry) -> Result<Value, String> {
             .and_then(Value::as_array)
             .is_some_and(|required| !required.is_empty())
         {
-            envelope["required"] = json!(["options"]);
+            envelope["anyOf"] = json!([
+                {"required": ["options"]},
+                {"required": ["enabled"], "properties": {"enabled": {"const": false}}}
+            ]);
         }
         rules.insert(id.to_owned(), envelope);
         let mut patch = json!({
@@ -180,6 +183,19 @@ fn run() -> Result<(), String> {
     write_reference(&root, &registry, check)
 }
 
+fn fix_markdown(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            if line.starts_with('{') && serde_json::from_str::<serde_json::Value>(line).is_ok() {
+                format!("\n```json\n{line}\n```\n")
+            } else {
+                markdown_text(line)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn write_reference(root: &Path, registry: &Registry, check: bool) -> Result<(), String> {
     let mut documentation = String::from(
         "---\ndocumentation-type: reference\ntitle: Rules\ndescription: First-party rules, their default severity, and their required analysis.\n---\n\n<!-- Generated from rule definitions by `bash tools/rule-codegen/generate.sh`. Do not edit. -->\n",
@@ -194,7 +210,7 @@ fn write_reference(root: &Path, registry: &Registry, check: bool) -> Result<(), 
             metadata.id(),
             markdown_text(docs.summary),
             markdown_text(docs.rationale),
-            markdown_text(docs.fix),
+            fix_markdown(docs.fix),
         )
         .map_err(|error| error.to_string())?;
         if !docs.limitations.is_empty() {

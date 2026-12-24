@@ -299,24 +299,41 @@ fn load_suite(path: &Path, selected: Option<&str>) -> Result<Suite, String> {
     let mut suite: Suite =
         serde_json::from_slice(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
     if suite.cases.is_empty() {
-        return Err("expected at least one case".into());
+        return Err(format!("{}: expected at least one case", path.display()));
     }
     let mut names = HashSet::new();
-    for case in &mut suite.cases {
-        if case.name.trim().is_empty() || !names.insert(case.name.clone()) {
+    for (index, case) in suite.cases.iter_mut().enumerate() {
+        if escape_line(&case.name) != case.name {
             return Err(format!(
-                "expected a unique case name at {}",
-                case.path.display()
+                "{}: cases[{index}]: case names cannot contain line breaks or terminal controls: {:?}",
+                path.display(),
+                case.name
             ));
         }
-        case.validate()
-            .map_err(|error| format!("{} ({}): {error}", case.name, case.path.display()))?;
+        if case.name.trim().is_empty() || !names.insert(case.name.clone()) {
+            return Err(format!(
+                "{}: cases[{index}]: expected a unique case name, got {:?}",
+                path.display(),
+                case.name
+            ));
+        }
+        case.validate().map_err(|error| {
+            format!(
+                "{}: {} ({}): {error}",
+                path.display(),
+                case.name,
+                case.path.display()
+            )
+        })?;
     }
 
     if let Some(name) = selected {
         suite.cases.retain(|case| case.name == name);
         if suite.cases.is_empty() {
-            return Err(format!("no case named {name:?} in {}", path.display()));
+            return Err(format!(
+                "no case named {name:?} in {}. Use --list to see exact names.",
+                path.display()
+            ));
         }
     }
     Ok(suite)
@@ -326,8 +343,21 @@ pub(super) async fn run(
     path: &Path,
     budget: Option<PathBuf>,
     selected: Option<&str>,
+    list: bool,
 ) -> Result<u8, String> {
     let suite = load_suite(path, selected)?;
+    if list {
+        use std::io::Write;
+        let mut output = std::io::stdout().lock();
+        for case in suite.cases {
+            writeln!(output, "{}", case.name).map_err(|e| e.to_string())?;
+        }
+        return Ok(0);
+    }
+    execute(path, budget, suite).await
+}
+
+async fn execute(path: &Path, budget: Option<PathBuf>, suite: Suite) -> Result<u8, String> {
     let mut args = Arguments::try_parse_from(["check", "--no-env-file", "--", "-"])
         .map_err(|error| error.to_string())?;
     args.config = Some(path.with_file_name(suite.config));

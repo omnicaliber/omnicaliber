@@ -57,7 +57,7 @@ impl Host {
                 confidence_threshold: None,
                 requires: settings.requires.as_ref().map(ToString::to_string),
                 derivations: None,
-                options: settings.options.clone(),
+                options: settings.effective_options().clone(),
                 plugin: Some(PluginDescription {
                     id: manifest.id.clone(),
                     version: manifest.version.clone(),
@@ -76,7 +76,7 @@ impl Host {
                     .map_err(|error| error.to_string())?,
                 unavailable: self.unavailable(id)?,
                 has_guidance_template: template.is_some(),
-                guidance: crate::describe::guidance(template, &settings.options),
+                guidance: crate::describe::guidance(template, settings.effective_options()),
                 summary: None,
                 rationale: None,
                 fix: None,

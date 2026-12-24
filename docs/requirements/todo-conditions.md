@@ -84,13 +84,17 @@ without those it is the whole TODO, so
 own costs one gate request on its first run. TODOs with an issue reference or a date tag item belong to the other
 two rules and are skipped. Each condition goes through the
 [fact-checking egress gate](fact-checking.md#extraction-and-the-local-egress-gate)
-on the local provider, which answers `open_world_suitable` and `salience` in
-one cached request. The gate never asks `prior_contradicted`. A condition is
+on the configured selection provider, which may run remotely. It answers `open_world_suitable` and `salience` in
+one cached request. The `todo_world_claim` options may include
+[`salience_context`](fact-checking.md#reader-and-project-context) to describe
+which conditions matter to the team. Only the selector receives that text.
+It receives the extracted condition without surrounding code.
+The gate never asks `prior_contradicted`. A condition is
 expected to change, so the gate model's training data is stale by design, and
 only the verifier can settle one. A condition below
-`suitability_threshold` (default `0.5`) is withheld and never leaves the local
-provider; one below `salience_floor` (default `0.0`) is skipped. Neither
-produces a finding.
+`suitability_threshold` (default `0.5`) shall stay out of web verification.
+A condition below `salience_floor` (default `0.0`) is skipped. Neither
+produces a finding. The gate shall reject web-grounded selection providers.
 
 Each cleared, salient condition goes to the provider's web-grounded verifier in
 its own request, which asks whether the condition is true today. The verifier

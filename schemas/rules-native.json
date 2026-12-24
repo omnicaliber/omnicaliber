@@ -1247,6 +1247,7 @@
     "fix_safety": null,
     "id": "omnicaliber/fact-check",
     "limitations": [
+      "Use `fact_check.salience_context` to tell the selection model which decisions readers make. For example, developers planning an upgrade need to know which defaults changed. The verifier receives only the claim.",
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
@@ -1265,6 +1266,13 @@
               "format": "double",
               "type": [
                 "number",
+                "null"
+              ]
+            },
+            "salience_context": {
+              "description": "Optional audience, project or company priorities for the selection model only.",
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -1328,7 +1336,7 @@
       "type": "object"
     },
     "rationale": "A document can state confident facts that are wrong or unverifiable; checking them catches errors a style or schema rule never could, while the local egress gate keeps internal content off the external verifier.",
-    "semantics": "1",
+    "semantics": "2",
     "services": [
       "decision-model"
     ],
@@ -1350,6 +1358,7 @@
     "id": "omnicaliber/fact-check-with-approved-sources",
     "limitations": [
       "Select Markdown or plain text files and name each reference relative to the checkout root. Only selected sentences are checked. An unresolved comparison is not a contradiction.",
+      "Use `salience_context` to describe what matters to readers. Only the selection model receives this context. The linter ranks passages in approved documents locally, without a model request.",
       "Requires a budget for OpenRouter decisions and GPT-4.1 Mini. Use `--plan` to estimate selection before sending content. Executed JSON reports include approved text."
     ],
     "locality": "project",
@@ -1383,6 +1392,21 @@
           },
           "type": "array"
         },
+        "salience_context": {
+          "description": "Optional audience, project or company priorities for the selection model only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "salience_floor": {
+          "default": 0.0,
+          "description": "Minimum importance score for retrieval. Zero keeps every suitable candidate.",
+          "format": "double",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
         "scope": {
           "description": "Shared applicability, such as product, plan and period.",
           "type": "string"
@@ -1396,7 +1420,7 @@
       "type": "object"
     },
     "rationale": "A proposal can promise a service that its contract limits to a different plan or time of day.",
-    "semantics": "1",
+    "semantics": "2",
     "services": [
       "decision-model",
       "document-review"
@@ -2021,9 +2045,9 @@
     "fix_safety": null,
     "id": "omnicaliber/name-sets",
     "limitations": [
-      "Check both checkout-relative files to see both directions. Each checked file reports its own occurrences. The linked file limits of `omnicaliber/sync` apply.",
-      "Use `equal`, `subset` or `superset` from left to right. Names match exactly. Each side may allow extra names with `allow_extra`.",
-      "Select one regex capture in raw text, optionally under a unique Markdown heading, or static top-level keys of a named TypeScript object or Python dictionary. Unresolved keys prevent claims of absence on that side."
+      "Check either checkout-relative file to compare both sets. Findings cite the file where the name occurs. The linked file limits of `omnicaliber/sync` apply.",
+      "Use `equal`, `subset` or `superset` from left to right. Names match exactly. On each side, `allow_extra` accepts exact names or objects with `name` and `reason`.",
+      "Select one regex capture in raw text, optionally under a unique Markdown heading, or static top-level keys of a named JavaScript, TypeScript or TSX object or Python dictionary. Later writes through a simple alias can make the registry ambiguous. Unresolved keys prevent claims of absence on that side."
     ],
     "locality": "project",
     "maintainer": "OmniCaliber",
@@ -2050,6 +2074,29 @@
             "relation"
           ],
           "type": "object"
+        },
+        "Exception": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "reason"
+              ],
+              "type": "object"
+            }
+          ]
         },
         "Relation": {
           "enum": [
@@ -2100,7 +2147,7 @@
               "default": [],
               "description": "Permit these names to occur only on this side.",
               "items": {
-                "type": "string"
+                "$ref": "#/$defs/Exception"
               },
               "type": "array"
             },
@@ -2136,7 +2183,7 @@
       "type": "object"
     },
     "rationale": "A registry and its documentation can drift even when they list names in different orders.",
-    "semantics": "1",
+    "semantics": "2",
     "services": [],
     "severity": "error",
     "suite": "engineering",
@@ -3058,6 +3105,13 @@
               "minimum": 1,
               "type": "integer"
             },
+            "salience_context": {
+              "description": "Optional audience, project or company priorities for the selection model only.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "salience_floor": {
               "default": 0.0,
               "description": "Minimum salience a cleared condition must score to reach the verifier,\nin `0.0..=1.0`. Default `0.0`, which filters nothing.",
@@ -3104,7 +3158,7 @@
       "type": "object"
     },
     "rationale": "A TODO that waits on the outside world stays in place long after the release, deprecation, or support change it waited for, because nothing tells the reader the condition changed.",
-    "semantics": "1",
+    "semantics": "2",
     "services": [
       "decision-model",
       "web-search"
@@ -3473,12 +3527,12 @@
     "availability": {
       "available": true
     },
-    "fix": "Select one release for the installer and worker. Update the pins and refresh the affected lock files.",
+    "fix": "Choose one release for the installer and worker. Example configuration for a hook and a Python script:\n{\"rules\": {\"omnicaliber/version-pins\": {\"enabled\": true, \"options\": {\"groups\": [[\".pre-commit-config.yaml\", \"rules.py\"]]}}}}\nFor a locked script, add `rules.py.lock` to the same group. Run `uv lock --script rules.py` and then `omnicaliber check rules.py.lock`.",
     "fix_safety": null,
     "id": "omnicaliber/version-pins",
     "limitations": [
-      "By default, only the root `.pre-commit-config.yaml` participates. Set `groups` to compare hook files, Python project dependencies and inline script dependencies.",
-      "The check reads exact declarations. It cannot establish installed versions or runtime compatibility.",
+      "By default, only the root `.pre-commit-config.yaml` participates. List each required file in `groups`. The rule checks all dependency groups in project TOML. A malformed requirement leaves the check incomplete even when the pins agree.",
+      "The check reads exact declarations and resolved worker versions in configured uv script locks. It cannot establish installed versions or runtime compatibility.",
       "For commit pins, supply verified full hashes in `revisions`. Unknown revisions and ranges leave the check incomplete."
     ],
     "locality": "project",
@@ -3517,7 +3571,7 @@
       "type": "object"
     },
     "rationale": "An update to the hook can leave a Python rule on an older worker.",
-    "semantics": "2",
+    "semantics": "4",
     "services": [],
     "severity": "error",
     "suite": "engineering",

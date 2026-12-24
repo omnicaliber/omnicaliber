@@ -425,6 +425,16 @@ async fn required_sections_exempt_only_the_moved_records() {
         .unwrap();
     settings["enabled"] = true.into();
     policy["overrides"][0]["rules"][rule] = settings;
+    fs::write(&config, policy.to_string()).unwrap();
+    let (code, findings, errors) = check_records().await;
+    assert_eq!(code, Some(0), "{findings}{errors}");
+
+    fs::write(&record, "# Storage\n## Context\nSlow reads.\n").unwrap();
+    let (code, findings, errors) = check_records().await;
+    assert_eq!(code, Some(1), "{findings}{errors}");
+    assert!(findings.contains("Decision"), "{findings}");
+
+    policy["overrides"][0]["rules"][rule]["options"] = serde_json::json!({});
     fs::write(config, policy.to_string()).unwrap();
     let (code, _, errors) = check_records().await;
     assert_eq!(code, Some(2), "{errors}");

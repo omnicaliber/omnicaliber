@@ -244,18 +244,9 @@ pub fn inapplicable(
     let mut skipped = Vec::new();
     let mut kept = Vec::new();
     for rule in rules {
-        let reason = if linked_source::reads(rule)
-            && rule.descriptor().source_requirements
-                == crate::rule_definition::SourceRequirements::Document
-        {
-            (!matches!(format, Format::Markdown | Format::Text) || path.is_none())
-                .then(|| "needs a Markdown or plain text file with a checkout path".to_owned())
-        } else if linked_source::reads(rule) {
-            let comments = path.is_some_and(|path| {
-                format.is_text()
-                    && linked_source::has_source_comments(&path.to_string_lossy(), format)
-            });
-            (!comments).then(|| linked_source::NO_COMMENTS.to_owned())
+        let reason = if linked_source::reads(rule) {
+            linked_source::rejection(rule.descriptor().source_requirements, format, path)
+                .map(str::to_owned)
         } else {
             rejection(format, rule, fields_selected)
         };

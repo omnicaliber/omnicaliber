@@ -6,7 +6,7 @@ visibility: public
 
 Open-world fact-checking asks whether a claim is true, judged against the open
 web. [ADR 0023](../decisions/0023-open-world-fact-checking.md) architects it as a
-claim overlay, a local egress gate, a configurable salience floor, and a
+claim overlay, an egress gate, a configurable salience floor, and a
 pluggable web-grounded verifier. This spec records the observable contract of the
 `omnicaliber/fact-check` rule and its claim overlay; the rule surface is summarized in
 [rules](rules.md), the provider dialects in [decisions](decisions.md), and
@@ -82,19 +82,125 @@ paragraph after it are separate candidates;
 detector described in the ADR is deferred, so extraction is candidate-level for
 now.
 
-For each candidate the resolver shall make one local decision request carrying an
+The host enforces the gate locally. The configured selection provider may
+run remotely and receives candidates before the gate can withhold them.
+For each candidate the resolver shall make one decision request carrying an
 `open_world_suitable` `noul` question, a `salience` `score` question, and a
 `prior_contradicted` `noul` question, reusing the decision cache. The gate shall be a hard precondition and shall fail closed:
 a claim shall be cleared to reach the verifier only when it is verifiable and its
 suitability probability is at or above the configured `suitability_threshold`
 (default `0.5`). A missing suitability judgment shall leave the claim uncleared,
-so internal content is never sent to an external verifier. A gate request that fails shall leave the feature unset and
+so the verifier never receives an uncleared claim. A gate request that fails shall leave the feature unset and
 record an error, so the run reads as incomplete rather than clean.
 
 The question builder shall share the salience question with approved-document
 review. Its evidence-scope-specific suitability questions shall remain distinct:
 public-web verifiability for this rule, objective project assertions for document
 review. Internal assertions shall remain withheld from this rule's web verifier.
+
+## Reader and project context
+
+Salience shall estimate how an error would affect the intended reader's
+decisions, actions or conclusions. Projects can describe their audience,
+company and priorities in `salience_context`. For example, a library team
+might care most about defaults that affect upgrades. The selector shall trim
+this optional text and omit it when blank, null or absent.
+
+```json
+{
+  "rules": {
+    "omnicaliber/fact-check": {
+      "options": {
+        "fact_check": {
+          "salience_context": "Customers use our guides to choose a plan. Pricing and usage limits affect that choice.",
+          "salience_floor": 0.6
+        }
+      }
+    }
+  },
+  "overrides": [
+    {
+      "files": ["docs/api/**/*.md"],
+      "rules": {
+        "omnicaliber/fact-check": {
+          "options": {
+            "fact_check": {
+              "salience_context": "Developers upgrade in place. Defaults and supported versions affect deployments.",
+              "salience_floor": 0.4
+            }
+          }
+        }
+      }
+    }
+  ]
+}
+```
+
+### How a file selects its audience
+
+Apply [path-scoped overrides](rules.md#path-scoped-overrides) in array order.
+In this example, `README.md` uses the customer priorities and a floor of 0.6.
+`docs/api/client.md` uses only the developer priorities and a floor of 0.4.
+A heading can help the model interpret a sentence within either file. It
+cannot switch the file's policy.
+
+An override that changes only severity keeps the previous options. Supplying
+`options` replaces them in full. If the API override supplied only
+`salience_context` inside `fact_check`, its floor would default to zero.
+Repeat any settings the file still needs, including `verifier` if the base
+policy uses `parallel`. The same replacement rule applies to
+[approved-source review](rules.md#direct-document-review), where the override
+must also supply `references` and `scope`.
+
+### What the selector receives
+
+The gate shall include the previous and next eligible sentences when they
+belong to the same paragraph as the claim. Markdown and HTML shall also
+supply the most recent top-level heading when available. Suppression on
+any line of that heading shall omit the whole heading without falling back
+to an earlier one. A heading directive shall count as used for context only
+when the heading would accompany a selected candidate. Suppressed candidates shall not supply
+neighboring sentences. Other adapters can omit headings.
+
+The selection provider receives this context in the existing request. It may
+run remotely. Only supply text that the configured provider may process.
+Changes to the context shall participate in the decision cache key.
+The suitability and prior questions shall assess the claim on its own.
+The verifier shall receive only the claim, without added context.
+
+### Precedents and tradeoffs
+
+[CodeRabbit path instructions](https://docs.coderabbit.ai/pr-reviews/review-instructions)
+pair file patterns with review guidance. We follow that approach so a project
+can name different readers for API guides and sales pages. We use
+[ESLint's ordered overrides](https://eslint.org/docs/latest/use/configure/configuration-files#cascading-configuration-objects)
+and its [severity-only behavior](https://eslint.org/docs/latest/use/configure/rules)
+so authors can change reporting without rewriting the audience.
+
+[GitHub Copilot](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/configure-custom-instructions/add-repository-instructions-in-your-ide)
+uses both repository and path instructions when both apply. We reject automatic
+concatenation. In the example above, a developer guide would inherit purchasing
+priorities even when its author meant to replace them. Whole-object replacement
+costs some repetition, but authors can see exactly which priorities accompany
+the claim. To keep both audiences, describe both in the matching override.
+
+[ClaimRank](https://aclanthology.org/N18-5006/) learns which claims different
+organizations select from their past decisions. We share its premise that
+priorities vary by organization. We use explicit text so a new project can
+set priorities without collecting labels or training a model.
+[Full Fact](https://fullfact.org/blog/2025/feb/how-ai-can-help-fact-checkers/)
+ranks claims by topic for a daily shortlist. We likewise score importance
+separately from truth. For linting, we reject a fixed shortlist size.
+Adding a more important claim elsewhere in a file should not displace a
+claim that still meets the floor. A floor alone cannot guarantee a spending cap.
+
+[VeriScore](https://arxiv.org/html/2406.19276v1) uses nearby sentences to
+extract claims. We borrow the surrounding context for scoring and keep the
+original candidate intact so findings still point to the author's words.
+[Markup AI](https://docs.markup.ai/developer/agents/fact-checker) separates
+brand documents from factual sources. We keep that boundary too. A company
+can say that response times matter to its customers. Only evidence can
+establish whether its support contract promises a two-hour response.
 
 ## Salience floor
 
@@ -132,8 +238,8 @@ one claim per request, so a request-level citation attaches to that claim. The
 verifier dialect shall be ungrounded Jev (a reaction from training data, no
 citations) or web-grounded Parallel Decisions (a verdict grounded in retrieved
 web evidence, with citations), selected by the rule's `verifier` option. The
-local gate shall always use the local provider; only the verdict shall use the
-configured verifier. With `jev`, the rule declares no
+gate shall reject web-grounded selection providers. Only the verdict
+request may use web grounding. With `jev`, the rule declares no
 [web search](rules.md#services-that-rules-need), so it never receives a grounded
 verifier that another rule in the run needs.
 

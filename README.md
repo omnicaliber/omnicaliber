@@ -37,6 +37,12 @@ inside the repository, ignore that path too. See the
 
 ## Write a Python rule
 
+The examples can use an earlier version.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+For ordinary releases, use the verified installer and worker versions together.
+Keep the previous pair while verification is pending.
+Release candidates have no installer tag. Keep the previous verified hook for those builds.
+
 Install the CLI and Python 3.14 or later. For CLI 0.17.0, run this command
 in the virtual environment of your project.
 
@@ -57,10 +63,13 @@ Use CLI 0.17.0 and the examples in this repository.
 
 ## Add skills to your agent
 
-Install the CLI first. The [history skill](skills/omnicaliber-history/SKILL.md)
+Install the CLI for skills that run OmniCaliber.
+The [history skill](skills/omnicaliber-history/SKILL.md)
 finds repeated corrections. The [policy skill](skills/omnicaliber-policy/SKILL.md)
 checks existing tools first. The [audit skill](skills/omnicaliber-policy-audit/SKILL.md)
 ranks instructions by the harm a mistake could cause and estimates the work to enforce each one.
+The [coverage skill](skills/omnicaliber-coverage/SKILL.md) compares what you
+publish with what you check and ranks missing sources using existing records alone.
 Use the [regression skill](skills/omnicaliber-regression/SKILL.md) to turn
 a finding into a test and a closely related example that should pass.
 

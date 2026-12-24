@@ -58,7 +58,8 @@ impl Baseline {
         let mut baseline = Self::empty();
         let mut copies = BTreeMap::new();
         for artifact in report.artifacts() {
-            let revision = report_revision(artifact, None)?;
+            let findings = artifact.baseline_findings();
+            let revision = report_revision(artifact, &findings, None)?;
             let entry = baseline
                 .entries
                 .entry(artifact.path().clone())
@@ -78,9 +79,7 @@ impl Baseline {
                 return Err("baseline artifact has conflicting capture identities".into());
             }
             entry.revision.evaluations.extend(revision.evaluations);
-            for (mut occurrence, finding) in
-                revision.occurrences.into_iter().zip(artifact.findings())
-            {
+            for (mut occurrence, finding) in revision.occurrences.into_iter().zip(findings.iter()) {
                 let key = digest(
                     &serde_json::to_vec(&(&occurrence.evaluation.check, &occurrence.anchors))
                         .map_err(|e| e.to_string())?,
@@ -180,7 +179,11 @@ impl Baseline {
                     entry.revision.document.namespace == "path"
                         && entry.revision.document.id == *artifact.path()
                 });
-                let revision = report_revision(artifact, predecessor.map(|entry| &entry.revision))?;
+                let revision = report_revision(
+                    artifact,
+                    &artifact.baseline_findings(),
+                    predecessor.map(|entry| &entry.revision),
+                )?;
                 if !documents.insert(revision.document.clone()) {
                     return Err("duplicate logical document in current run".into());
                 }
@@ -475,10 +478,11 @@ fn report_occurrence(
 
 fn report_revision(
     artifact: &crate::execution::run_results::ArtifactReport,
+    findings: &[crate::execution::run_results::Diagnostic],
     predecessor: Option<&Revision>,
 ) -> Result<Revision, String> {
     if let Some(revision) = &artifact.revision() {
-        if revision.occurrences.len() != artifact.findings().len() {
+        if revision.occurrences.len() != findings.len() {
             return Err("revision occurrence count differs from captured findings".into());
         }
         let mut revision = revision.clone();
@@ -496,8 +500,7 @@ fn report_revision(
             .extend(artifact.failures().iter().map(|f| f.message.clone()));
         return Ok(revision);
     }
-    if artifact
-        .findings()
+    if findings
         .iter()
         .flat_map(crate::execution::run_results::Diagnostic::fragments)
         .any(|fragment| {
@@ -512,8 +515,7 @@ fn report_revision(
         .as_ref()
         .map_or("unreadable", |s| s.digest())
         .to_owned();
-    let occurrences: Vec<_> = artifact
-        .findings()
+    let occurrences: Vec<_> = findings
         .iter()
         .enumerate()
         .map(|(i, finding)| report_occurrence(artifact, finding, format!("{snapshot}:{i}")))

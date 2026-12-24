@@ -9,7 +9,8 @@ use crate::execution::run::{
 };
 use crate::execution::run_input::RunInput;
 use crate::execution::run_results::{
-    ArtifactReport, Completion, Diagnostic, Failure, OutcomeStatus, RunReport,
+    ArtifactReport, Completion, Diagnostic, Failure, FileSetMember, FileSetRecord, OutcomeStatus,
+    RunReport,
 };
 use crate::plugins::{Cancellation, Host};
 use crate::rule_services::{RuleService, RuleServices};
@@ -41,6 +42,20 @@ enum StopStatus {
     Incomplete,
     Failed,
     Inconclusive,
+}
+
+fn member_errors(record: &FileSetRecord) -> impl Iterator<Item = (&str, &FileSetMember, &str)> {
+    record.sets.iter().flat_map(|(name, set)| {
+        set.members
+            .iter()
+            .chain(&set.unlisted)
+            .filter_map(move |member| {
+                member
+                    .error
+                    .as_deref()
+                    .map(|reason| (name.as_str(), member, reason))
+            })
+    })
 }
 
 impl ExpectedStop {
@@ -84,13 +99,20 @@ impl ExpectedStop {
             (_, _, Some(input), Some(target)) => format!(" input {input} target {target}"),
             _ => String::new(),
         };
-        format!(
-            "expected {} {:?}{scope} with reason containing {:?}, actual {:?}",
-            self.rule,
-            self.status,
-            self.reason_contains,
-            report.completion()
-        )
+        let mut details = vec![format!(
+            "expected {} {:?}{scope} with reason containing {:?}",
+            self.rule, self.status, self.reason_contains
+        )];
+        for record in report.file_sets() {
+            for (name, member, reason) in member_errors(record) {
+                details.push(format!(
+                    "actual {} Incomplete set {name} member {} with reason {reason:?}",
+                    record.rule, member.path
+                ));
+            }
+        }
+        details.push(format!("run completion: {:?}", report.completion()));
+        details.join("; ")
     }
 
     /// Match the sole cause of a partial report, including every member of a comparison.
@@ -105,25 +127,16 @@ impl ExpectedStop {
             {
                 return false;
             }
-            let mut errors = record.sets.iter().flat_map(|(name, set)| {
-                set.members
-                    .iter()
-                    .chain(&set.unlisted)
-                    .filter(|m| m.error.is_some())
-                    .map(move |m| (name, m))
-            });
-            let Some((name, member)) = errors.next() else {
+            let mut errors = member_errors(record);
+            let Some((name, member, reason)) = errors.next() else {
                 return false;
             };
             if errors.next().is_some()
                 || !member.single_error
-                || self.set.as_ref() != Some(name)
+                || self.set.as_deref() != Some(name)
                 || self.member.as_deref().map(member_path)
                     != Some(member_path(Path::new(&member.path)))
-                || !member
-                    .error
-                    .as_ref()
-                    .is_some_and(|reason| reason.contains(&self.reason_contains))
+                || !reason.contains(&self.reason_contains)
             {
                 return false;
             }
@@ -383,11 +396,52 @@ pub struct Case {
 /// # Errors
 /// Reject anything other than a list of strings.
 pub fn reuse_workers<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeSet<String>, D::Error> {
-    BTreeSet::deserialize(d).map_err(|error| {
-        serde::de::Error::custom(format!(
-            r#"{error}. Use a list of plugin IDs, for example "reuse_workers": ["phrases"]"#
-        ))
-    })
+    use serde::de::{DeserializeSeed, SeqAccess, Visitor};
+    use std::fmt;
+
+    const EXAMPLE: &str = r#""reuse_workers": ["phrases"]"#;
+
+    struct PluginIds;
+
+    impl<'de> Visitor<'de> for PluginIds {
+        type Value = BTreeSet<String>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "a list of plugin IDs, for example {EXAMPLE}")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut ids = BTreeSet::new();
+            while let Some(id) = seq.next_element_seed(PluginId)? {
+                ids.insert(id);
+            }
+            Ok(ids)
+        }
+    }
+
+    struct PluginId;
+
+    impl<'de> DeserializeSeed<'de> for PluginId {
+        type Value = String;
+
+        fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<String, D::Error> {
+            d.deserialize_str(self)
+        }
+    }
+
+    impl Visitor<'_> for PluginId {
+        type Value = String;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "a plugin ID string, for example {EXAMPLE}")
+        }
+
+        fn visit_str<E>(self, id: &str) -> Result<String, E> {
+            Ok(id.to_owned())
+        }
+    }
+
+    d.deserialize_seq(PluginIds)
 }
 
 /// Cases that share a configuration.
@@ -521,7 +575,10 @@ fn suite_error(text: &str, error: &serde_path_to_error::Error<serde_json::Error>
         return error.to_string();
     };
     let mut message = error.to_string();
-    if let Some(Segment::Seq { index }) = error.path().iter().nth(1) {
+    let mut path = error.path().iter();
+    if matches!(path.next(), Some(Segment::Map { key }) if key == "cases")
+        && let Some(Segment::Seq { index }) = path.next()
+    {
         let case = &root["cases"][*index];
         let context = case_context(case["name"].as_str(), case["rule"].as_str());
         message = format!("{context}{message}");

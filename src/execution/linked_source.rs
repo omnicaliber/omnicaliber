@@ -6,6 +6,8 @@
 //! [`super::views::lint_file`] runs the stage for hosts with plugins. A host that
 //! runs a file's other rules itself, such as the browser, calls
 //! [`lint_linked_source`] or [`lint_linked_source_async`].
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
 use std::{future::Future, sync::Arc};
 
 use super::{
@@ -67,6 +69,18 @@ pub struct LinkedFile {
 }
 
 impl LinkedFile {
+    /// Apply the checked file's inline policy to directives in this snapshot.
+    ///
+    /// # Errors
+    /// Returns the extraction failure if embedded comments cannot be read.
+    pub fn suppressions(&self, policy: &Suppressions) -> Result<Suppressions, String> {
+        let embedded = Format::from_path(&self.path)
+            .and_then(|format| embedded_comments(format, &self.text))
+            .transpose()?;
+        let comments = embedded.map_or_else(|| self.facts.comments.clone(), |read| read.all());
+        Ok(policy.for_peer(&self.text, comments))
+    }
+
     /// Cite a span in the exact checkout snapshot read by the host.
     #[must_use]
     pub fn cited(&self, anchor: std::ops::Range<usize>) -> super::RelatedLocation {
@@ -154,6 +168,20 @@ pub struct ValueCheck {
 
 /// Bounded access to linked files.
 pub trait LinkedFiles {
+    /// Whether this run also checks the peer with matching rule options.
+    fn checks_separately(
+        &self,
+        _path: &str,
+        _rule: &str,
+        _matches: &dyn Fn(&serde_json::Value) -> bool,
+    ) -> bool {
+        false
+    }
+
+    /// Report a shared finding once across checked members with the same inputs.
+    /// Use only when every member reports the same evidence in the message.
+    fn group_findings(&self) {}
+
     /// Target format and budgeted generator for a rule that declares document review.
     #[cfg(not(target_arch = "wasm32"))]
     fn review_context(&self) -> Option<(Format, &crate::generation::Client)> {
@@ -302,6 +330,15 @@ impl LinkedFiles for Limited<'_> {
     fn incoming(&self) -> Option<&[usize]> {
         self.files.incoming()
     }
+    fn checks_separately(
+        &self,
+        path: &str,
+        rule: &str,
+        matches: &dyn Fn(&serde_json::Value) -> bool,
+    ) -> bool {
+        self.files.checks_separately(path, rule, matches)
+    }
+
     fn read(&self, path: &str) -> Linked {
         self.read_with(path, || self.files.read(path))
     }
@@ -337,14 +374,27 @@ impl LinkedFiles for Limited<'_> {
 /// [`source_facts`] returns facts for it.
 #[must_use]
 pub fn has_source_facts(path: &str) -> bool {
-    path.rsplit_once('.').is_some_and(|(_, extension)| {
-        omnicaliber_syntax::Language::from_extension(extension).is_some()
-            || ConfigFormat::from_extension(extension).is_some()
-            || matches!(
-                Format::from_extension(extension),
-                Some(Format::Markdown | Format::Mdx)
-            )
-    })
+    Format::from_path(path).is_some_and(has_reader)
+}
+
+fn has_reader(format: Format) -> bool {
+    matches!(format, Format::Markdown | Format::Mdx | Format::Code(_))
+        || format
+            .extensions()
+            .first()
+            .and_then(|ext| ConfigFormat::from_extension(ext))
+            .is_some()
+}
+
+fn source_format(path: &str, format: Format) -> Option<Format> {
+    match format {
+        Format::Configured(_) => Format::from_path(path),
+        _ => Some(format),
+    }
+}
+
+fn source_reader(path: &str, format: Format) -> Option<Format> {
+    source_format(path, format).filter(|reader| has_reader(*reader))
 }
 
 /// Whether a file that the host reads as `format` can hold comments that
@@ -352,15 +402,7 @@ pub fn has_source_facts(path: &str) -> bool {
 /// comment rule has nothing to check in it.
 #[must_use]
 pub fn has_source_comments(path: &str, format: Format) -> bool {
-    let extension = match format {
-        Format::Markdown | Format::Mdx => return true,
-        Format::Configured(_) => path.rsplit_once('.').map(|(_, extension)| extension),
-        _ => format.extensions().first().copied(),
-    };
-    extension.is_some_and(|extension| {
-        has_source_facts(&format!(".{extension}"))
-            && ConfigFormat::from_extension(extension) != Some(ConfigFormat::Json)
-    })
+    source_reader(path, format).is_some_and(|reader| reader != Format::Json)
 }
 
 /// A value directive needs both a comment and a local declaration.
@@ -635,6 +677,7 @@ struct Recording<'a> {
     review: Option<(Format, &'a crate::generation::Client)>,
     #[cfg(not(target_arch = "wasm32"))]
     reports: std::sync::Mutex<Vec<crate::document_review::Report>>,
+    grouped: std::sync::OnceLock<()>,
     checks: std::sync::Mutex<Vec<ValueCheck>>,
     files: &'a dyn LinkedFiles,
     read: std::sync::Mutex<std::collections::BTreeMap<String, InputSource>>,
@@ -660,6 +703,7 @@ impl<'a> Recording<'a> {
                 .map(|generator| (format, generator)),
             #[cfg(not(target_arch = "wasm32"))]
             reports: std::sync::Mutex::default(),
+            grouped: std::sync::OnceLock::new(),
             checks: std::sync::Mutex::default(),
             files,
             read: std::sync::Mutex::default(),
@@ -696,6 +740,10 @@ fn input(source: &str, path: String, snapshot: Option<Snapshot>) -> InputSource 
 }
 
 impl LinkedFiles for Recording<'_> {
+    fn group_findings(&self) {
+        self.grouped.get_or_init(|| ());
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn approved_paths(&self, patterns: &[String]) -> Result<Vec<String>, String> {
         if self.review.is_none() {
@@ -737,6 +785,15 @@ impl LinkedFiles for Recording<'_> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(check);
+    }
+
+    fn checks_separately(
+        &self,
+        path: &str,
+        rule: &str,
+        matches: &dyn Fn(&serde_json::Value) -> bool,
+    ) -> bool {
+        self.files.checks_separately(path, rule, matches)
     }
 
     fn read(&self, path: &str) -> Linked {
@@ -913,7 +970,27 @@ pub(super) fn reads(rule: &Rule) -> bool {
 }
 
 /// Why a linked-source rule has nothing to check in a file.
-pub(super) const NO_COMMENTS: &str = "does not read comments in this type of file";
+const NO_COMMENTS: &str = "does not read comments in this type of file";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn rejection(
+    requirements: SourceRequirements,
+    format: Format,
+    path: Option<&Path>,
+) -> Option<&'static str> {
+    let source = path.filter(|_| format.is_text()).map(Path::to_string_lossy);
+    match requirements {
+        SourceRequirements::Document => (!matches!(format, Format::Markdown | Format::Text)
+            || path.is_none())
+        .then_some("needs a Markdown or plain text file with a checkout path"),
+        SourceRequirements::SourceAndDeclarations => source
+            .is_none_or(|path| source_reader(&path, format).is_none())
+            .then_some("needs a supported source file with a checkout path"),
+        SourceRequirements::Comments | SourceRequirements::CommentsAndDeclarations => {
+            (!source.is_some_and(|path| has_source_comments(&path, format))).then_some(NO_COMMENTS)
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct StageComments<'a> {
@@ -940,13 +1017,13 @@ pub(super) async fn run(
             .filter(|_| format.is_text())
             .ok_or_else(|| NO_COMMENTS.to_owned())?;
         let source = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
-        let reader = if matches!(format, Format::Configured(_)) {
-            Format::from_path(linked.path).ok_or(NO_COMMENTS)?
-        } else {
-            format
-        };
+        let reader = source_format(linked.path, format).ok_or(NO_COMMENTS)?;
         let declarations = rules.iter().any(|rule| {
-            rule.descriptor().source_requirements == SourceRequirements::CommentsAndDeclarations
+            matches!(
+                rule.descriptor().source_requirements,
+                SourceRequirements::CommentsAndDeclarations
+                    | SourceRequirements::SourceAndDeclarations
+            )
         });
         let facts = if reader == Format::Text
             && rules
@@ -1003,6 +1080,14 @@ fn not_run(format: Format, bytes: Option<&[u8]>, rules: &[Rule], message: &str) 
     }
 }
 
+fn embedded_comments(
+    format: Format,
+    source: &str,
+) -> Option<Result<super::source_text::Comments, String>> {
+    (matches!(format, Format::Code(_) | Format::Yaml | Format::Toml) && source.contains("<!--"))
+        .then(|| super::source_text::native_comments(format, source))
+}
+
 fn directive_comments(
     format: Format,
     file: &SourceFile<'_>,
@@ -1010,11 +1095,7 @@ fn directive_comments(
     artifact: &mut super::run_results::ArtifactAccumulator,
 ) -> Vec<SourceComment> {
     // Keep native declarations and TODOs even when an adapter supplies the directives.
-    let read = adapted.or_else(|| {
-        (matches!(format, Format::Code(_) | Format::Yaml | Format::Toml)
-            && file.source.contains("<!--"))
-        .then(|| super::source_text::native_comments(format, file.source))
-    });
+    let read = adapted.or_else(|| embedded_comments(format, file.source));
     match read {
         Some(Ok(comments)) => {
             if matches!(format, Format::Configured(_)) {
@@ -1030,6 +1111,31 @@ fn directive_comments(
             Vec::new()
         }
         None => file.facts.comments.clone(),
+    }
+}
+
+#[derive(Default)]
+struct LinkedEvidence {
+    inputs: std::collections::BTreeMap<String, std::collections::BTreeMap<String, InputSource>>,
+    grouped: Vec<String>,
+    checks: Vec<ValueCheck>,
+    #[cfg(not(target_arch = "wasm32"))]
+    reviews: Vec<crate::document_review::Report>,
+}
+
+impl LinkedEvidence {
+    fn collect(&mut self, id: &str, recording: Recording<'_>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.reviews.extend(recording.take_reviews());
+        self.checks
+            .extend(recording.checks.into_inner().unwrap_or_default());
+        if recording.grouped.get().is_some() {
+            self.grouped.push(id.to_owned());
+        }
+        let read = recording.read.into_inner().unwrap_or_default();
+        if !read.is_empty() {
+            self.inputs.insert(id.to_owned(), read);
+        }
     }
 }
 
@@ -1054,10 +1160,7 @@ async fn check(
         .with_identities(super::identity::run_identities(rules, provider));
     let comments = directive_comments(format, file, adapted, &mut artifact);
     let suppressions = Suppressions::from_comments(document, comments).for_rules(rules);
-    let mut inputs = std::collections::BTreeMap::new();
-    #[cfg(not(target_arch = "wasm32"))]
-    let mut reviews = Vec::new();
-    let mut checks = Vec::new();
+    let mut evidence = LinkedEvidence::default();
     let mut completed = Vec::new();
     let mut failed = Vec::new();
     let mut unplanned = false;
@@ -1107,21 +1210,18 @@ async fn check(
                 &mut failed
             };
             outcome.push(rule.id().to_owned());
-            #[cfg(not(target_arch = "wasm32"))]
-            reviews.extend(recording.take_reviews());
-            checks.extend(recording.checks.into_inner().unwrap_or_default());
-            let read = recording.read.into_inner().unwrap_or_default();
-            if !read.is_empty() {
-                inputs.insert(rule.id().to_owned(), read);
-            }
+            evidence.collect(rule.id(), recording);
         }
     }
-    artifact.record_inputs(inputs);
+    artifact.record_inputs(evidence.inputs);
+    for id in evidence.grouped {
+        artifact.group_findings(&id, file.path);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        artifact.document_reviews = reviews;
+        artifact.document_reviews = evidence.reviews;
     }
-    artifact.value_checks = checks;
+    artifact.value_checks = evidence.checks;
     if files.incoming().is_some() {
         artifact.partial_values = rules.first().map(|rule| rule.id().to_owned());
     }

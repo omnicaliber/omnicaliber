@@ -179,6 +179,8 @@ pub struct Diagnostic {
     pub fix: Option<crate::execution::fix::Fix>,
     #[serde(skip)]
     pending_deletion: Option<Box<PendingDeletion>>,
+    #[serde(skip)]
+    group: Option<GroupMembers>,
     /// No text shows this finding, so its message identifies it in a baseline.
     #[serde(skip)]
     pub(crate) whole_file: bool,
@@ -194,6 +196,52 @@ pub struct Diagnostic {
 struct PendingDeletion {
     fix: crate::execution::fix::Fix,
     unconfirmed: Vec<String>,
+}
+
+type GroupMembers = Vec<(String, Option<String>)>;
+
+#[derive(Default)]
+pub(super) struct ReportedGroups(std::collections::BTreeSet<GroupFinding>);
+
+#[derive(Eq, PartialEq, Ord, PartialOrd)]
+struct GroupFinding {
+    members: GroupMembers,
+    rule: RuleId,
+    code: Option<String>,
+    message: String,
+    severity: crate::severity::Severity,
+    accepted: bool,
+}
+
+impl ReportedGroups {
+    pub(super) fn retain_first(&mut self, report: &mut RunReport) {
+        for artifact in &mut report.artifacts {
+            let mut visible = 0;
+            artifact
+                .grouped_anchors
+                .extend(artifact.findings.extract_if(.., |finding| {
+                    let Some(members) = finding.group.clone() else {
+                        visible += 1;
+                        return false;
+                    };
+                    let first = self.0.insert(GroupFinding {
+                        members,
+                        rule: finding.rule_id.clone(),
+                        code: finding.finding_code.clone(),
+                        message: finding.message.clone(),
+                        severity: finding.severity,
+                        accepted: finding.accepted,
+                    });
+                    if first {
+                        visible += 1;
+                    } else if let Some(comparison) = &mut artifact.comparison {
+                        comparison.matches.remove(visible);
+                    }
+                    !first
+                }));
+        }
+        report.gate = run_gate(report.completion, &report.artifacts);
+    }
 }
 
 impl Diagnostic {
@@ -247,6 +295,7 @@ impl Diagnostic {
             fragments,
             fix: None,
             pending_deletion: None,
+            group: None,
         })
     }
     /// Declare the producer's severity before recording; configured policy replaces it.
@@ -631,6 +680,10 @@ pub struct ArtifactReport {
     completed: Vec<RuleId>,
     /// Valid findings retained from independently completed checks.
     findings: Vec<Diagnostic>,
+    // Baseline generation needs an anchor for each checked path, even when
+    // another group member carries the visible diagnostic.
+    #[serde(skip)]
+    grouped_anchors: Vec<Diagnostic>,
     /// Failed checks or input preparation.
     failures: Vec<Failure>,
     /// Target-level failures and policy uncertainty.
@@ -977,6 +1030,16 @@ impl ArtifactReport {
     pub fn completed(&self) -> &[RuleId] {
         &self.completed
     }
+    pub(crate) fn baseline_findings(&self) -> std::borrow::Cow<'_, [Diagnostic]> {
+        if self.grouped_anchors.is_empty() {
+            return std::borrow::Cow::Borrowed(&self.findings);
+        }
+        let mut findings = self.findings.clone();
+        findings.extend_from_slice(&self.grouped_anchors);
+        order_findings(&mut findings);
+        std::borrow::Cow::Owned(findings)
+    }
+
     /// Read the captured findings.
     #[must_use]
     pub fn findings(&self) -> &[Diagnostic] {
@@ -1396,11 +1459,18 @@ impl RunReport {
                 .artifacts
                 .iter()
                 .zip(&comparisons)
-                .any(|(artifact, comparison)| artifact.findings.len() != comparison.matches.len())
+                .any(|(artifact, comparison)| {
+                    artifact.findings.len() + artifact.grouped_anchors.len()
+                        != comparison.matches.len()
+                })
         {
             return Err("baseline comparison does not cover captured findings".into());
         }
         for (artifact, mut comparison) in self.artifacts.iter_mut().zip(comparisons) {
+            if !artifact.grouped_anchors.is_empty() {
+                artifact.findings.append(&mut artifact.grouped_anchors);
+                order_findings(&mut artifact.findings);
+            }
             // The matcher checks completion per rule. An incomplete file set
             // leaves its rule unfinished but records the failure on the set.
             let allow_acceptance = !self.planned && !artifact.has_failures();
@@ -1410,7 +1480,9 @@ impl RunReport {
             }
             artifact.comparison = Some(comparison);
         }
-        self.gate = run_gate(self.completion, &self.artifacts);
+        // Applying a baseline to an existing run can split a group when
+        // only some of its checked paths have accepted occurrences.
+        ReportedGroups::default().retain_first(self);
         Ok(())
     }
 }
@@ -1589,6 +1661,31 @@ pub struct ArtifactAccumulator {
     unread: Vec<UnreadText>,
 }
 impl ArtifactAccumulator {
+    pub(super) fn group_findings(&mut self, rule: &str, path: &str) {
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        let mut members: GroupMembers = self
+            .inputs
+            .get(rule)
+            .into_iter()
+            .flat_map(|inputs| inputs.values())
+            .map(|input| {
+                (
+                    input.path.clone(),
+                    input.snapshot.as_ref().map(|s| s.digest().to_owned()),
+                )
+            })
+            .collect();
+        members.push((path.to_owned(), Some(snapshot.digest().to_owned())));
+        members.sort();
+        for finding in &mut self.findings {
+            if finding.rule_id.as_str() == rule {
+                finding.group = Some(members.clone());
+            }
+        }
+    }
+
     /// Select identities from configuration, a plugin registry, or a caller.
     ///
     /// A malformed identity cannot be selected as a rule, so it is recorded as a
@@ -1857,6 +1954,7 @@ impl ArtifactAccumulator {
             inputs: self.inputs,
             completed,
             findings: self.findings,
+            grouped_anchors: Vec::new(),
             failures: self.failures,
             outcomes: self.outcomes,
             execution_errors: self.execution_errors,

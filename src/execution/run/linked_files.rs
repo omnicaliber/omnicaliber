@@ -20,6 +20,8 @@ pub struct Checkout {
     start: PathBuf,
     pub(super) incoming: HashMap<String, Vec<usize>>,
     root: OnceLock<Result<PathBuf, String>>,
+    /// Positions in the run plan, using the same path resolution as the reader.
+    planned: OnceLock<HashMap<PathBuf, Vec<usize>>>,
     /// Read before the disk.
     texts: Texts,
     /// Linked files by path.
@@ -51,6 +53,7 @@ impl Checkout {
             start,
             incoming: HashMap::new(),
             root: OnceLock::new(),
+            planned: OnceLock::new(),
             texts: Texts::default(),
             cache: Mutex::default(),
             named: None,
@@ -200,6 +203,7 @@ impl Checkout {
             .replace('\\', "/");
         Ok(Reader {
             checkout: self,
+            plan: &[],
             root,
             checked,
             format,
@@ -210,13 +214,19 @@ impl Checkout {
 /// Cached linked-file access inside the checkout root, for one checked file.
 pub struct Reader<'a> {
     checkout: &'a Checkout,
+    plan: &'a [super::SelectedInput],
     root: &'a Path,
     /// The checked file's slash-separated path relative to the root.
     checked: String,
     format: Format,
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    pub(super) fn with_plan(mut self, plan: &'a [super::SelectedInput]) -> Self {
+        self.plan = plan;
+        self
+    }
+
     /// What the linked-source stage reads beside the checked file.
     #[must_use]
     pub fn inputs(&self) -> LinkedInputs<'_> {
@@ -320,6 +330,38 @@ impl Reader<'_> {
 }
 
 impl LinkedFiles for Reader<'_> {
+    fn checks_separately(
+        &self,
+        path: &str,
+        rule: &str,
+        matches: &dyn Fn(&serde_json::Value) -> bool,
+    ) -> bool {
+        if self.plan.is_empty() {
+            return false;
+        }
+        let planned = self.checkout.planned.get_or_init(|| {
+            let mut index = HashMap::<_, Vec<_>>::new();
+            for (position, input) in self.plan.iter().enumerate() {
+                if input.rules.builtin.iter().any(super::reads_links)
+                    && let Some(path) = input.input.path()
+                    && let Ok(path) = resolved_path(path)
+                {
+                    index.entry(path).or_default().push(position);
+                }
+            }
+            index
+        });
+        planned.get(&self.root.join(path)).is_some_and(|positions| {
+            positions.iter().any(|&position| {
+                self.plan[position]
+                    .rules
+                    .builtin
+                    .iter()
+                    .any(|candidate| candidate.id() == rule && matches(candidate.options()))
+            })
+        })
+    }
+
     fn approved_paths(&self, patterns: &[String]) -> Result<Vec<String>, String> {
         let mut paths = Vec::new();
         for pattern in patterns {

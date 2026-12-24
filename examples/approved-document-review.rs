@@ -1,12 +1,12 @@
 //! Review a document's claims against a caller-approved corpus.
 //!
 //! [`document_review::review`] splits the target into sentence claims. For each
-//! claim, a generative model searches and reads the approved corpus through
-//! [`omnicaliber_core::retrieval`] and selects evidence sections. Calibrated
+//! suitable claim, Rust selects evidence from the approved corpus locally.
+//! Calibrated
 //! decisions then classify the claim as supported, insufficient, irrelevant, or
 //! contradicted by that evidence, or the report records why it could not
 //! (for example `unsuitable`, `no_evidence`, or `failed`). Every claim keeps its
-//! status, the evidence and its source ranges, and the action trace.
+//! status, the evidence and its source ranges, and the retrieval trace.
 //!
 //! The target and corpus here are synthetic. The target says backups are kept
 //! for 90 days and stored in two regions; the approved handbook and policy say

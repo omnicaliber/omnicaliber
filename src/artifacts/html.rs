@@ -132,6 +132,10 @@ impl TextSource for Document<'_> {
     }
 }
 impl ProseArtifact for Document<'_> {
+    fn prose_headings(&self) -> Option<&dyn super::headings::HeadingArtifact> {
+        Some(self)
+    }
+
     fn prose_regions(&self) -> Result<Vec<super::scopes::ProseRegion>, ProseError> {
         use super::{
             headings::HeadingArtifact,

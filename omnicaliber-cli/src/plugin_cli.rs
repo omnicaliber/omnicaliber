@@ -27,6 +27,9 @@ Bundled adr@1 has no digest. Approve executable plugins separately with plugin a
     /// The configuration can run programs with your permissions and environment and call remote services.
     Test {
         suite: PathBuf,
+        /// List case names without loading the policy or reading fixtures.
+        #[arg(long, conflicts_with_all = ["case", "budget"])]
+        list: bool,
         /// Run only the case with this exact name.
         #[arg(long)]
         case: Option<String>,

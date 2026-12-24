@@ -63,7 +63,7 @@ impl Host {
                     json!({"id": module.id, "version": module.version,
                         "module": module.path, "rules": {}, "severities": {}})
                 });
-                provider["rules"][id] = settings.options.clone();
+                provider["rules"][id] = settings.effective_options().clone();
                 if let Some(severity) = settings.severity {
                     provider["severities"][id] = json!(severity);
                 }

@@ -328,12 +328,19 @@ next run and leaves the missing upgrade page.
 level-two headings. The check points to `### Decision` on its own line and
 reports the missing `Consequences` section at the start of the file.
 
+For `omnicaliber/name-sets`, loading a peer in `RunOptions.files` supplies
+evidence. A single call checks both directions of an equality comparison.
+A host that checks peers separately with the same options lists their paths
+in `checked_peers`. The playground lists the other files in its queue so
+each occurrence appears once, in its own file.
+
 [`omnicaliber/sync`](rules.md#synced-values) shall run its existence and value
 checks on loaded code, JSON, YAML, TOML, Markdown, and MDX files. The host passes the other
 loaded text and record files to the engine by name, and the queue acts as the
 checkout: a target resolves to the loaded file whose name equals its
 root-relative path. A target that isn't loaded is an execution failure saying so, not `missing-file`, because the playground doesn't hold the repository. When two loaded files share a name, neither is a target. Each linked file
 keeps the 256 KiB limit. Each sync example loads a pair of files.
+
 "Rust and TypeScript · Out-of-sync limit" links one constant in both directions,
 so both files report `value-mismatch`. "YAML and JSON · Out-of-sync limit"
 reports `value-mismatch` for one key and `missing-name` for a key that the JSON

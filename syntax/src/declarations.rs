@@ -4,6 +4,7 @@ use crate::{
     comments::{body_fragments, is_comment},
     literals::{self, Value},
 };
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use tree_sitter::Node;
 
@@ -81,7 +82,7 @@ pub struct Declaration {
     pub kind: Kind,
     /// Original byte range of the whole declaration statement.
     pub span: Range<usize>,
-    /// Original byte range of the name.
+    /// Original byte range of the name, or the receiver for a write through an alias.
     pub name_span: Range<usize>,
     /// Original byte range of the value expression, when one exists.
     pub value_span: Option<Range<usize>>,
@@ -172,6 +173,7 @@ pub(crate) fn from_tree(
         Language::Rust => reader.rust(root, &mut result.declarations),
         Language::JavaScript => {
             reader.javascript(root, &mut result.declarations);
+            reader.javascript_writes(root, &mut result.declarations);
         }
         Language::TypeScript | Language::TypeScriptDefinition | Language::Tsx => {
             unreachable!("Oxc handles TypeScript")
@@ -195,7 +197,7 @@ fn named_children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     children.into_iter()
 }
 
-fn python_ungroup(mut node: Node<'_>) -> Option<Node<'_>> {
+fn ungroup(mut node: Node<'_>) -> Option<Node<'_>> {
     while node.kind() == "parenthesized_expression" {
         node = named_children(node).next()?;
     }
@@ -224,6 +226,308 @@ fn python_assignment_target(mut target: Node<'_>) -> Option<(Node<'_>, bool)> {
             return None;
         }
         target = named_children(target).next()?;
+    }
+}
+
+pub(crate) fn collection_mutator(method: &str) -> bool {
+    matches!(
+        method,
+        "copyWithin"
+            | "fill"
+            | "pop"
+            | "push"
+            | "reverse"
+            | "shift"
+            | "sort"
+            | "splice"
+            | "unshift"
+            | "add"
+            | "clear"
+            | "delete"
+            | "set"
+    )
+}
+
+#[derive(Clone, Eq, PartialEq, Hash)]
+struct Binding {
+    name: String,
+    scope: usize,
+}
+
+impl From<&str> for Binding {
+    fn from(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            scope: 0,
+        }
+    }
+}
+
+enum Event {
+    Bind(Binding, Option<Binding>),
+    Write(Binding, Box<Declaration>),
+    Branch,
+    Alternative,
+    Join(usize),
+}
+
+// A new assignment can give the same name a different object.
+type Origins = BTreeSet<(String, usize)>;
+type Changes = HashMap<Binding, Origins>;
+
+#[derive(Default)]
+struct Flow {
+    current: Changes,
+    branches: Vec<(Changes, Option<Changes>)>,
+}
+
+impl Flow {
+    fn origins(&self, binding: &Binding) -> Option<&Origins> {
+        self.current.get(binding).or_else(|| {
+            self.branches
+                .iter()
+                .rev()
+                .find_map(|(before, _)| before.get(binding))
+        })
+    }
+
+    fn join(&mut self) {
+        let Some((before, first)) = self.branches.pop() else {
+            return;
+        };
+        let second = std::mem::replace(&mut self.current, before);
+        let first = first.unwrap_or_default();
+        let mut merged = Changes::new();
+        for name in first.keys().chain(second.keys()) {
+            let previous = self.origins(name);
+            let mut origins = first.get(name).or(previous).cloned().unwrap_or_default();
+            if let Some(other) = second.get(name).or(previous) {
+                origins.extend(other.iter().cloned());
+            }
+            merged.insert(name.clone(), origins);
+        }
+        self.current.extend(merged);
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct CollectionWrites {
+    events: Vec<(usize, Event)>,
+    scopes: Vec<(usize, HashSet<String>)>,
+    next_scope: usize,
+    increments: Vec<(Range<usize>, Range<usize>)>,
+}
+
+impl CollectionWrites {
+    pub(crate) fn enter(&mut self) {
+        self.scopes.push((self.events.len(), HashSet::new()));
+    }
+
+    pub(crate) fn shadow(&mut self, name: &str) {
+        if let Some((_, names)) = self.scopes.last_mut() {
+            names.insert(name.to_owned());
+        }
+    }
+
+    pub(crate) fn leave(&mut self) {
+        // Resolve both sides after seeing the entire block, including later declarations.
+        if let Some((start, names)) = self.scopes.pop()
+            && !names.is_empty()
+        {
+            self.next_scope += 1;
+            let resolve = |binding: &mut Binding| {
+                if binding.scope == 0 && names.contains(&binding.name) {
+                    binding.scope = self.next_scope;
+                }
+            };
+            for (_, event) in &mut self.events[start..] {
+                match event {
+                    Event::Bind(target, source) => {
+                        resolve(target);
+                        if let Some(source) = source {
+                            resolve(source);
+                        }
+                    }
+                    Event::Write(target, _) => resolve(target),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub(crate) fn branch(&mut self, body: Range<usize>, alternative: Option<Range<usize>>) {
+        self.events.push((body.start, Event::Branch));
+        if let Some(other) = alternative {
+            self.events.push((other.start, Event::Alternative));
+            self.events.push((other.end, Event::Join(body.start)));
+        } else {
+            self.events.push((body.end, Event::Join(body.start)));
+        }
+    }
+
+    pub(crate) fn cases(
+        &mut self,
+        cases: impl Iterator<Item = (Range<usize>, bool)>,
+        end: usize,
+        exhaustive: bool,
+    ) {
+        let mut cases = cases.peekable();
+        while let Some((arm, exits)) = cases.next() {
+            if exhaustive && cases.peek().is_none() {
+                break;
+            }
+            // Fallthrough adds a path to the next case. A break keeps the arms separate.
+            let alternative = if exits {
+                cases.peek().map(|(next, _)| next.start..end)
+            } else {
+                None
+            };
+            self.branch(arm, alternative);
+        }
+    }
+
+    pub(crate) fn for_loop(&mut self, body: Range<usize>, increment: Option<Range<usize>>) {
+        if let Some(update) = increment {
+            self.increments.push((update, body.clone()));
+        }
+        self.branch(body, None);
+    }
+
+    fn order_increments(&mut self) {
+        // Locate every range before moving nested loops. Only the increment runs after the body.
+        let mut moves = Vec::new();
+        for (update, body) in &self.increments {
+            let start = self.events.partition_point(|(pos, _)| *pos < update.start);
+            let middle = self.events.partition_point(|(pos, _)| *pos <= update.end);
+            if start == middle {
+                continue;
+            }
+            let end = self.events.partition_point(|(pos, event)| {
+                *pos < body.end
+                    || (*pos == body.end
+                        && match event {
+                            Event::Bind(..) => true,
+                            Event::Join(start) => *start > body.start,
+                            _ => false,
+                        })
+            });
+            if middle <= end {
+                moves.push((start, middle, end));
+            }
+        }
+        moves.sort_unstable();
+        for (start, middle, end) in moves.into_iter().rev() {
+            self.events[start..end].rotate_left(middle - start);
+        }
+    }
+
+    pub(crate) fn bind(&mut self, end: usize, name: &str, source: Option<&str>) {
+        self.events
+            .push((end, Event::Bind(name.into(), source.map(Binding::from))));
+    }
+
+    fn write(&mut self, declaration: Declaration) {
+        self.events.push((
+            declaration.span.start,
+            Event::Write(declaration.name.as_str().into(), Box::new(declaration)),
+        ));
+    }
+
+    pub(crate) fn finish(mut self) -> Vec<Declaration> {
+        // Apply bindings after their right operands and before closing the branch.
+        self.events.sort_by_key(|(position, event)| {
+            (
+                *position,
+                match event {
+                    Event::Bind(..) => 0,
+                    Event::Join(_) => 1,
+                    Event::Alternative => 2,
+                    Event::Branch => 3,
+                    Event::Write(..) => 4,
+                },
+                std::cmp::Reverse(if let Event::Join(start) = event {
+                    *start
+                } else {
+                    0
+                }),
+            )
+        });
+        self.order_increments();
+        let mut flow = Flow::default();
+        let mut writes = Vec::new();
+        for (position, event) in self.events {
+            match event {
+                Event::Branch => flow
+                    .branches
+                    .push((std::mem::take(&mut flow.current), None)),
+                Event::Alternative => {
+                    if let Some((_, first)) = flow.branches.last_mut() {
+                        *first = Some(std::mem::take(&mut flow.current));
+                    }
+                }
+                Event::Join(_) => flow.join(),
+                Event::Bind(target, source) => {
+                    let origins = match source {
+                        Some(source) => flow.origins(&source).cloned().unwrap_or_default(),
+                        None if target.scope == 0 => {
+                            BTreeSet::from([(target.name.clone(), position)])
+                        }
+                        None => Origins::new(),
+                    };
+                    flow.current.insert(target, origins);
+                }
+                Event::Write(receiver, write) => {
+                    let mut emitted = HashSet::new();
+                    if let Some(origins) = flow.origins(&receiver) {
+                        for origin in origins {
+                            let name = origin.0.as_str();
+                            if (receiver.scope != 0 || name != receiver.name)
+                                && flow
+                                    .origins(&name.into())
+                                    .is_some_and(|live| live.contains(origin))
+                                && emitted.insert(name)
+                            {
+                                writes.push(Declaration {
+                                    name: name.into(),
+                                    ..(*write).clone()
+                                });
+                            }
+                        }
+                    }
+                    if receiver.scope == 0 {
+                        writes.push(*write);
+                    }
+                }
+            }
+        }
+        writes.sort_by_key(|write| write.span.start);
+        writes
+    }
+
+    pub(crate) fn record(
+        &mut self,
+        name: &str,
+        name_span: Range<usize>,
+        span: Range<usize>,
+        call: bool,
+        leading_comments: Vec<Fragment>,
+    ) {
+        self.write(Declaration {
+            name: name.to_owned(),
+            name_span,
+            span,
+            kind: Kind::Variable,
+            value: Value::not_evaluable(if call {
+                "possible mutating call"
+            } else {
+                "property update"
+            }),
+            value_span: None,
+            operator: None,
+            operand: Vec::new(),
+            parts: Vec::new(),
+            leading_comments,
+        });
     }
 }
 
@@ -305,9 +609,229 @@ impl Reader<'_> {
         }
     }
 
+    fn track_flow(&self, node: Node<'_>, writes: &mut CollectionWrites) {
+        let field = |name| node.child_by_field_name(name);
+        let (target, value) = match node.kind() {
+            "variable_declarator" => (field("name"), field("value")),
+            "assignment_expression" | "assignment" => (field("left"), field("right")),
+            "if_statement" if self.language == Language::Python => {
+                // Python stores elif clauses as siblings. Each starts a nested alternative.
+                let mut arms = std::iter::once(node)
+                    .chain(
+                        named_children(node)
+                            .filter(|arm| matches!(arm.kind(), "elif_clause" | "else_clause")),
+                    )
+                    .peekable();
+                while let Some(current) = arms.next() {
+                    if let Some(body) = current.child_by_field_name("consequence") {
+                        let alternative =
+                            arms.peek().map(|other| other.start_byte()..node.end_byte());
+                        writes.branch(body.byte_range(), alternative);
+                    }
+                }
+                return;
+            }
+            "if_statement" | "ternary_expression" => {
+                if let Some(body) = field("consequence") {
+                    let alternative =
+                        field("alternative").map(|other| other.start_byte()..node.end_byte());
+                    writes.branch(body.byte_range(), alternative);
+                }
+                return;
+            }
+            "switch_body" | "match_statement" => {
+                let container = field("body").unwrap_or(node);
+                let exhaustive = named_children(container).any(|arm| {
+                    arm.kind() == "switch_default"
+                        || (arm.kind() == "case_clause"
+                            && arm.child_by_field_name("guard").is_none()
+                            && arm
+                                .named_child(0)
+                                .is_some_and(|pattern| self.text(pattern) == "_"))
+                });
+                let cases = named_children(container)
+                    .filter(|arm| {
+                        matches!(arm.kind(), "switch_case" | "switch_default" | "case_clause")
+                    })
+                    .map(|arm| {
+                        (
+                            arm.byte_range(),
+                            arm.kind() == "case_clause"
+                                || named_children(arm)
+                                    .any(|child| child.kind() == "break_statement"),
+                        )
+                    });
+                writes.cases(cases, node.end_byte(), exhaustive);
+                return;
+            }
+            "for_statement" => {
+                if let Some(body) = field("body") {
+                    writes.for_loop(
+                        body.byte_range(),
+                        field("increment").map(|n| n.byte_range()),
+                    );
+                }
+                return;
+            }
+            "for_in_statement" | "while_statement" => {
+                if let Some(body) = field("body") {
+                    writes.branch(body.byte_range(), None);
+                }
+                return;
+            }
+            "binary_expression"
+                if field("operator")
+                    .is_some_and(|op| matches!(self.text(op), "&&" | "||" | "??")) =>
+            {
+                if let Some(right) = field("right") {
+                    writes.branch(right.byte_range(), None);
+                }
+                return;
+            }
+            _ => return,
+        };
+        let target = if self.language == Language::Python {
+            target
+                .and_then(python_assignment_target)
+                .and_then(|(name, item)| (!item).then_some(name))
+        } else {
+            target
+                .and_then(ungroup)
+                .filter(|n| n.kind() == "identifier")
+        };
+        if let (Some(target), Some(value)) = (target, value) {
+            let source = ungroup(value)
+                .filter(|n| n.kind() == "identifier")
+                .map(|n| self.text(n));
+            writes.bind(node.end_byte(), self.text(target), source);
+        }
+    }
+
+    fn javascript_writes(&self, root: Node<'_>, declarations: &mut Vec<Declaration>) {
+        let mut writes = CollectionWrites::default();
+        let mut pending = vec![Some(root)];
+        while let Some(next) = pending.pop() {
+            let Some(node) = next else {
+                writes.leave();
+                continue;
+            };
+            match node.kind() {
+                "function_declaration" | "generator_function_declaration" | "class_declaration" => {
+                    if let Some(name) = node.child_by_field_name("name") {
+                        writes.shadow(self.text(name));
+                    }
+                    continue;
+                }
+                "function_expression"
+                | "generator_function"
+                | "arrow_function"
+                | "method_definition"
+                | "class" => continue,
+                "statement_block" | "switch_body" | "for_statement" | "for_in_statement"
+                | "catch_clause" => {
+                    writes.enter();
+                    pending.push(None);
+                    let binding = if node.kind() == "catch_clause" {
+                        node.child_by_field_name("parameter")
+                    } else if node
+                        .child_by_field_name("kind")
+                        .is_some_and(|kind| self.text(kind) != "var")
+                    {
+                        node.child_by_field_name("left")
+                    } else {
+                        None
+                    };
+                    if let Some(binding) = binding {
+                        self.javascript_shadow(binding, &mut writes);
+                    }
+                }
+                "lexical_declaration" => {
+                    for binding in
+                        named_children(node).filter_map(|decl| decl.child_by_field_name("name"))
+                    {
+                        self.javascript_shadow(binding, &mut writes);
+                    }
+                }
+                _ => {}
+            }
+            self.track_flow(node, &mut writes);
+            if let Some((name, call)) = self.javascript_write(node) {
+                let statement = node
+                    .parent()
+                    .filter(|parent| parent.kind() == "expression_statement")
+                    .unwrap_or(node);
+                writes.record(
+                    self.text(name),
+                    name.byte_range(),
+                    node.byte_range(),
+                    call,
+                    self.leading_comments(statement),
+                );
+            }
+            pending.extend(named_children(node).map(Some));
+        }
+        declarations.extend(writes.finish());
+    }
+
+    fn javascript_shadow(&self, binding: Node<'_>, writes: &mut CollectionWrites) {
+        let mut pending = vec![binding];
+        while let Some(node) = pending.pop() {
+            match node.kind() {
+                "identifier" | "shorthand_property_identifier_pattern" => {
+                    writes.shadow(self.text(node));
+                }
+                "pair_pattern" => pending.extend(node.child_by_field_name("value")),
+                "assignment_pattern" | "object_assignment_pattern" => {
+                    pending.extend(node.child_by_field_name("left"));
+                }
+                _ => pending.extend(named_children(node)),
+            }
+        }
+    }
+
+    fn javascript_write<'a>(&self, node: Node<'a>) -> Option<(Node<'a>, bool)> {
+        let call = node.kind() == "call_expression";
+        let target = match node.kind() {
+            "call_expression" => node.child_by_field_name("function")?,
+            "assignment_expression" | "augmented_assignment_expression" | "for_in_statement" => {
+                node.child_by_field_name("left")?
+            }
+            "update_expression" => node.child_by_field_name("argument")?,
+            "unary_expression" if self.text(node.child_by_field_name("operator")?) == "delete" => {
+                node.child_by_field_name("argument")?
+            }
+            _ => return None,
+        };
+        let target = ungroup(target)?;
+        if call {
+            let method = if let Some(property) = target.child_by_field_name("property") {
+                self.text(property).to_owned()
+            } else {
+                let index = ungroup(target.child_by_field_name("index")?)?;
+                if index.kind() != "string" {
+                    return None;
+                }
+                let Value::String(method) = literals::javascript_string(self.text(index)) else {
+                    return None;
+                };
+                method
+            };
+            if !collection_mutator(&method) {
+                return None;
+            }
+        }
+        let mut object = ungroup(target.child_by_field_name("object")?)?;
+        while matches!(object.kind(), "member_expression" | "subscript_expression") {
+            object = ungroup(object.child_by_field_name("object")?)?;
+        }
+        (object.kind() == "identifier").then_some((object, call))
+    }
+
     fn python(&self, root: Node<'_>, declarations: &mut Vec<Declaration>) {
+        let mut writes = CollectionWrites::default();
         let mut pending: Vec<_> = named_children(root).collect();
         while let Some(statement) = pending.pop() {
+            self.track_flow(statement, &mut writes);
             match statement.kind() {
                 "expression_statement" => {}
                 "if_statement" | "elif_clause" | "else_clause" | "for_statement"
@@ -321,14 +845,13 @@ impl Reader<'_> {
             let Some(assignment) = statement.named_child(0) else {
                 continue;
             };
-            if let Some(call) = python_ungroup(assignment)
+            self.track_flow(assignment, &mut writes);
+            if let Some(call) = ungroup(assignment)
                 && call.kind() == "call"
                 && !statement
                     .children(&mut statement.walk())
                     .any(|child| child.kind() == ",")
-                && let Some(method) = call
-                    .child_by_field_name("function")
-                    .and_then(python_ungroup)
+                && let Some(method) = call.child_by_field_name("function").and_then(ungroup)
                 && method.kind() == "attribute"
                 && let Some(attr) = method.child_by_field_name("attribute")
                 && matches!(
@@ -354,7 +877,7 @@ impl Reader<'_> {
                     .child_by_field_name("object")
                     .and_then(python_assignment_target)
             {
-                declarations.push(Declaration {
+                writes.write(Declaration {
                     value: Value::not_evaluable("possible mutating call"),
                     ..self.declaration(statement, name, None, Kind::Variable)
                 });
@@ -395,8 +918,13 @@ impl Reader<'_> {
             } else {
                 self.declaration(statement, name, right, Kind::Variable)
             };
-            declarations.push(declaration);
+            if item || assignment.kind() == "augmented_assignment" {
+                writes.write(declaration);
+            } else {
+                declarations.push(declaration);
+            }
         }
+        declarations.extend(writes.finish());
     }
 
     fn declaration(
@@ -767,6 +1295,202 @@ mod tests {
                 .all(|declaration| declaration.leading_comments.is_empty()),
             "{result:?}"
         );
+    }
+
+    #[test]
+    fn alias_writes_follow_case_entry_and_loop_execution_order() {
+        for language in [Language::JavaScript, Language::TypeScript, Language::Tsx] {
+            let source = "let MENU = [], a = MENU, b = [], c = MENU;
+                switch (x) { case 1: a = []; break; case 2: a.push(1); }
+                switch (x) { case 1: b = MENU; case 2: b.push(2); }
+                switch (x) { case 1: c = []; break; }
+                c.push(3);
+                for (; ready; c = []) { c.push(4); break; }
+                c.push(5);
+                for (; ready; b.push(6)) { b = []; }
+                switch (x) { case 1: a = []; break; default: a = []; }
+                a.push(7);";
+            assert_alias_writes(
+                source,
+                language,
+                &[
+                    "a.push(1)",
+                    "b.push(2)",
+                    "c.push(3)",
+                    "c.push(4)",
+                    "c.push(5)",
+                ],
+            );
+        }
+        let source = "MENU = []
+(a) = MENU
+match x:
+    case 1:
+        a = []
+    case 2:
+        a.append(1)
+match x:
+    case 1:
+        a = []
+    case _:
+        a = []
+a.append(3)
+a = MENU
+(a) = []
+a.append(2)";
+        assert_alias_writes(source, Language::Python, &["a.append(1)"]);
+    }
+
+    #[test]
+    fn aliases_follow_the_object_until_either_name_changes() {
+        for language in [Language::JavaScript, Language::TypeScript, Language::Tsx] {
+            let source = r#"
+                let MENU = ["home"];
+                let a = (MENU);
+                const b = a;
+                a.includes("home");
+                const copy = [...MENU]; copy.push(0);
+                { const a = []; a.push(0); }
+                { const MENU = []; a = MENU; a.push(0); }
+                a = MENU;
+                if (flag) { a = []; a.push(0); } else { a.extra = true; }
+                a.push(1);
+                a = []; a.push(0);
+                b.push(2);
+                MENU = []; b.push(0);
+            "#;
+            assert_alias_writes(
+                source,
+                language,
+                &["a.extra = true", "a.push(1)", "b.push(2)"],
+            );
+        }
+        let source = r#"MENU = ["home"]
+a = (MENU)
+b = a
+copy = MENU.copy()
+copy.append(0)
+a[0]
+def local(a):
+    a.append(0)
+if flag:
+    a = []
+    a.append(0)
+elif other:
+    a = []
+else:
+    a["extra"] = True
+a.append(1)
+a = []
+a.append(0)
+b.append(2)
+b += [3]
+MENU = []
+b.append(0)
+"#;
+        assert_alias_writes(
+            source,
+            Language::Python,
+            &[
+                r#"a["extra"] = True"#,
+                "a.append(1)",
+                "b.append(2)",
+                "b += [3]",
+            ],
+        );
+    }
+
+    fn assert_alias_writes(source: &str, language: Language, expected: &[&str]) {
+        let result = extract_declarations(source, language);
+        assert!(result.errors.is_empty(), "{result:?}");
+        let writes: Vec<_> = result
+            .declarations
+            .iter()
+            .filter(|d| d.name == "MENU" && &source[d.name_span.clone()] != "MENU")
+            .map(|d| &source[d.span.clone()])
+            .collect();
+        assert_eq!(writes, expected, "{language:?}");
+    }
+
+    #[test]
+    fn module_collection_writes_keep_the_root_and_ignore_shadowed_names() {
+        let source = r#"
+            const MENU = ["home"];
+            MENU.length; MENU[0]; MENU.includes("home"); MENU[push]();
+            function f(MENU) { MENU.push(1); }
+            const callback = () => MENU.pop();
+            class Local { run() { MENU.sort(); } }
+            { const MENU = []; MENU.push(2); }
+            { const {MENU} = other; MENU.pop(); }
+            for (const MENU of lists) MENU.splice(1);
+            try {} catch (MENU) { MENU.clear(); }
+            for (MENU.extra of items) {}
+            for (MENU[i] in items) {}
+            switch (MENU.active = value) { default: const MENU = []; MENU.push(1); }
+            if (flag) MENU.extra = true;
+            (MENU)[i] += 2;
+            MENU[0].count++;
+            delete MENU.old;
+            enabled && MENU.push(3);
+            if (flag) { MENU[0]["splice"](1); }
+            const size = MENU.unshift(4);
+        "#;
+        for language in [Language::JavaScript, Language::TypeScript, Language::Tsx] {
+            let result = extract_declarations(source, language);
+            assert!(result.errors.is_empty(), "{result:?}");
+            let writes: Vec<_> = result
+                .declarations
+                .iter()
+                .filter(|d| d.kind == Kind::Variable)
+                .collect();
+            assert_eq!(
+                writes
+                    .iter()
+                    .map(|d| &source[d.span.clone()])
+                    .collect::<Vec<_>>(),
+                [
+                    "for (MENU.extra of items) {}",
+                    "for (MENU[i] in items) {}",
+                    "MENU.active = value",
+                    "MENU.extra = true",
+                    "(MENU)[i] += 2",
+                    "MENU[0].count++",
+                    "delete MENU.old",
+                    "MENU.push(3)",
+                    r#"MENU[0]["splice"](1)"#,
+                    "MENU.unshift(4)"
+                ],
+                "{language:?}"
+            );
+            for write in writes {
+                assert_eq!(&source[write.name_span.clone()], "MENU");
+                assert_eq!(write.name, "MENU");
+                assert!(matches!(write.value, Value::NotEvaluable(_)));
+                assert!(write.parts.is_empty() && write.value_span.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn writes_invalidate_only_the_affected_constant_reference() {
+        let result = extract_declarations(
+            "const MENU = []; MENU!.push(1); const OTHER = 1; const BOTH = [MENU, OTHER];",
+            Language::TypeScript,
+        );
+        let [_, _, _, both] = result.declarations.as_slice() else {
+            panic!("{result:?}")
+        };
+        assert!(matches!(
+            both.parts[1].kind,
+            crate::LiteralKind::Reference { binding: None, .. }
+        ));
+        assert!(matches!(
+            both.parts[2].kind,
+            crate::LiteralKind::Reference {
+                binding: Some(2),
+                ..
+            }
+        ));
     }
 
     #[test]

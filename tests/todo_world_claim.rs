@@ -196,7 +196,7 @@ async fn run_on(source: &str, provider: &OpenRouter, today: &str) -> RunReport {
     let path = "src/polyfill.ts";
     let rules = [common::rule(
         "omnicaliber/todo-world-claim",
-        json!({"todo_world_claim": {"today": today}}),
+        json!({"todo_world_claim": {"today": today, "salience_context": "Browser compatibility"}}),
     )];
     let (report, _) = lint_linked_source_async(
         Format::from_path(path).unwrap(),
@@ -279,6 +279,13 @@ async fn the_gate_decides_what_is_verified_and_only_a_held_condition_is_actionab
     for request in gate_requests.lock().unwrap().iter() {
         let asked: Vec<_> = request["questions"].as_object().unwrap().keys().collect();
         assert_eq!(asked, ["open_world_suitable", "salience"]);
+        assert_eq!(
+            request["state"]["salience_context"],
+            "Browser compatibility"
+        );
+    }
+    for request in web_requests.lock().unwrap().iter() {
+        assert!(request["state"].get("salience_context").is_none());
     }
     // The internal migration is withheld and never sent to the web.
     assert_eq!(

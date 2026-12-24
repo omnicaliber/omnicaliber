@@ -224,6 +224,14 @@ impl Suppressions {
         }
     }
 
+    /// Parse another source's directives under the same inline suppression policy.
+    #[must_use]
+    pub(crate) fn for_peer(&self, source: &str, comments: Vec<SourceComment>) -> Self {
+        let mut peer = Self::from_comments(source, comments);
+        peer.protected.clone_from(&self.protected);
+        peer
+    }
+
     pub(crate) fn for_rules(self, rules: &[crate::rules::Rule]) -> Self {
         self.protect(
             rules

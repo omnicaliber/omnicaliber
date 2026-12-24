@@ -155,9 +155,6 @@ fn uncertain_judgment() -> BTreeMap<String, f64> {
         .collect()
 }
 
-fn action(kind: &str, query: &str, docs: &[usize]) -> Value {
-    json!({"reason": "relevant approved context", "action": kind, "query": query, "documents": docs, "passages": if kind == "finish" { docs } else { &[] }})
-}
 fn server(actions: Vec<Value>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -231,58 +228,100 @@ async fn uncached_generation_repeats_identical_requests() {
 }
 
 #[tokio::test]
-async fn search_again_then_read_preserves_context_and_reuses_exact_actions() {
-    let (url, thread) = server(vec![
-        action("search", "download", &[]),
-        action("search", "exports", &[]),
-        action("read", "", &[0]),
-        action("finish", "", &[0]),
-    ]);
+async fn local_ranking_prefers_identifiers_and_keeps_ties_in_source_order() {
     let account = account(1.0, false);
-    let generator = generator(&url, &account);
-    let (decisions, calls) = decisions(
-        vec![
-            coherent(0.99),
-            judgment("supported"),
-            coherent(0.99),
-            judgment("supported"),
-        ],
-        &account,
-    );
-    let target = source("Customers can download records.");
+    let generator = generator("http://127.0.0.1:1", &account);
+    let (decisions, _) = decisions(vec![coherent(0.99), judgment("supported")], &account);
+    let target = source("The `--rule` option selects checks.");
     let corpus = Corpus::new(vec![source(
-        "Exports are available. Except private tenants.",
-    )])
+        "# Other\nThis option selects checks.\n# --rule\nThis option selects checks.\n# --rule\nThis option selects checks.\n# --rule\nThis option selects checks.",
+    )]).unwrap();
+    let report = review(
+        &target,
+        &corpus,
+        &Policy {
+            whole_corpus: false,
+            ..Policy::default()
+        },
+        &generator,
+        &decisions,
+        &Cancellation::default(),
+    )
+    .await
     .unwrap();
-    let policy = Policy {
-        whole_corpus: false,
-        ..Policy::default()
-    };
-    for _ in 0..2 {
+    let result = &report.evaluations[0];
+    assert_eq!(result.status, "supported");
+    assert_eq!(result.trace.len(), 2);
+    assert_eq!(result.trace[0]["passage"], 1);
+    assert_eq!(result.trace[1]["passage"], 2);
+    assert_eq!(result.evidence[0].omitted.len(), 2);
+    assert!(!result.complete_corpus);
+    assert!(
+        account
+            .report()
+            .unwrap()
+            .entries
+            .iter()
+            .all(|entry| entry.context.rule_id != "document-review/discovery")
+    );
+}
+
+#[tokio::test]
+async fn local_ranking_uses_phrase_order_and_scoped_headings_only_for_matches() {
+    for (scope, first, expected) in [
+        ("Current", "Backups daily.", 1),
+        ("Current: Review policy", "Daily backups.", 0),
+    ] {
+        let mut reference = source(&format!(
+            "# Review policy ##\n{first}\n# Storage policy\nDaily backups."
+        ));
+        reference.scope = scope.into();
+        let account = account(1.0, false);
+        let (decisions, _) = decisions(vec![coherent(0.99), judgment("supported")], &account);
         let report = review(
-            &target,
-            &corpus,
-            &policy,
-            &generator,
+            &source("Daily backups.\n\nExports."),
+            &Corpus::new(vec![reference]).unwrap(),
+            &Policy {
+                whole_corpus: false,
+                ..Policy::default()
+            },
+            &generator("http://127.0.0.1:1", &account),
             &decisions,
             &Cancellation::default(),
         )
         .await
         .unwrap();
-        let result = &report.evaluations[0];
-        assert_eq!(result.status, "supported");
-        assert_eq!(result.trace.len(), 4);
-        assert_eq!(result.trace[0]["result"]["total_matches"], 0);
-        assert!(
-            result.evidence[0].passages[0]
-                .text
-                .contains("Except private tenants")
-        );
-        assert!(result.complete_corpus);
+        assert_eq!(report.evaluations[0].trace.len(), 1);
+        assert_eq!(report.evaluations[0].trace[0]["passage"], expected);
+        assert_eq!(report.evaluations[1].status, "no_evidence");
+        assert_eq!(report.evaluations[1].trace[0]["matching_sections"], 0);
     }
-    assert_eq!(thread.join().unwrap().len(), 4);
-    assert_eq!(account.report().unwrap().cached_decisions, 4);
-    assert_eq!(calls.calls.lock().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn plain_text_hashes_do_not_boost_a_section() {
+    let mut plain = source("# Review policy\nDaily backups.");
+    plain.markdown = false;
+    plain.scope = "Review policy".into();
+    let mut other = plain.clone();
+    other.path = "other.txt".into();
+    other.text = "Review policy\nDaily backups.".into();
+    let account = account(1.0, false);
+    let (decisions, _) = decisions(vec![coherent(0.99), judgment("supported")], &account);
+    let report = review(
+        &source("Review policy requires daily backups."),
+        &Corpus::new(vec![plain, other]).unwrap(),
+        &Policy {
+            whole_corpus: false,
+            ..Policy::default()
+        },
+        &generator("http://127.0.0.1:1", &account),
+        &decisions,
+        &Cancellation::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.evaluations[0].evidence.len(), 2);
 }
 
 #[tokio::test]
@@ -336,22 +375,17 @@ async fn conflict_insufficient_missing_and_failure_do_not_erase_independent_find
 #[tokio::test]
 async fn section_reads_keep_exceptions_and_omit_large_unrelated_sections() {
     let corpus = Corpus::new(vec![source(&format!(
-        "# Exports\nEnabled.\n## Exceptions\nExcept private tenants.\n# Other\n{}",
+        "# Terms\nFor current plans.\n## Exports\nEnabled.\n### Exceptions\nExcept private tenants.\n## Other\n{}",
         "Unrelated. ".repeat(8000)
     ))])
     .unwrap();
-    let (url, thread) = server(vec![
-        action("search", "exports", &[]),
-        json!({"action":"read","reason":"check export terms","documents":[0],"passages":[0],"query":""}),
-        action("finish", "", &[0]),
-    ]);
     let account = account(1.0, false);
     let (model, _) = decisions(vec![coherent(0.99), judgment("insufficient")], &account);
     let report = review(
-        &source("All tenants can export."),
+        &source("Exports are enabled for everyone."),
         &corpus,
         &Policy::default(),
-        &generator(&url, &account),
+        &generator("http://127.0.0.1:1", &account),
         &model,
         &Cancellation::default(),
     )
@@ -359,86 +393,42 @@ async fn section_reads_keep_exceptions_and_omit_large_unrelated_sections() {
     .unwrap();
     let result = &report.evaluations[0];
     assert_eq!(result.status, "insufficient", "{:?}", result.reason);
-    assert_eq!(result.trace[0]["result"]["sections"][0]["passage"], 0);
+    assert_eq!(result.trace[0]["passage"], 1);
     assert!(!result.complete_corpus);
     assert_eq!(result.evidence[0].omitted.len(), 1);
     assert!(
-        result.evidence[0].passages[1]
+        result.evidence[0].passages[2]
             .text
             .contains("Except private tenants")
     );
-    thread.join().unwrap();
 }
 
 #[tokio::test]
-async fn unread_selection_and_oversized_reads_fail_without_judgments() {
-    for (actions, text, reason) in [
-        (
-            vec![action("search", "context", &[]), action("finish", "", &[0])],
-            "Relevant context.".into(),
-            "unread passages",
-        ),
-        (
-            vec![action("search", "context", &[]), action("read", "", &[0])],
-            "Large qualification. ".repeat(1000),
-            "context limit",
-        ),
+async fn local_misses_and_oversized_evidence_never_reach_judgment() {
+    for (reference, status, exit) in [
+        ("Unrelated.".to_owned(), "no_evidence", 0),
+        ("Exports. ".repeat(1000), "failed", 2),
     ] {
-        let (url, thread) = server(actions);
         let account = account(1.0, false);
         let (decisions, calls) = decisions(vec![], &account);
-        let corpus = Corpus::new(vec![source(&text)]).unwrap();
         let report = review(
-            &source("A claim."),
-            &corpus,
+            &source("Exports are enabled."),
+            &Corpus::new(vec![source(&reference)]).unwrap(),
             &Policy {
                 whole_corpus: false,
                 context_bytes: 1024,
                 ..Policy::default()
             },
-            &generator(&url, &account),
+            &generator("http://127.0.0.1:1", &account),
             &decisions,
             &Cancellation::default(),
         )
         .await
         .unwrap();
-        assert_eq!(report.evaluations[0].status, "failed");
-        assert!(report.evaluations[0].reason.contains(reason));
+        assert_eq!(report.exit_status(), exit);
+        assert_eq!(report.evaluations[0].status, status);
+        assert!(report.evaluations[0].evidence.is_empty());
         assert!(calls.calls.lock().unwrap().is_empty());
-        thread.join().unwrap();
-    }
-}
-
-#[tokio::test]
-async fn exhausted_search_and_no_matches_remain_visible_without_failing_lint() {
-    for actions in [
-        vec![
-            action("search", "unknown", &[]),
-            action("search", "stillunknown", &[]),
-        ],
-        vec![action("search", "unknown", &[]), action("finish", "", &[])],
-    ] {
-        let (url, thread) = server(actions);
-        let account = account(1.0, false);
-        let (decisions, calls) = decisions(vec![], &account);
-        let report = review(
-            &source("A claim."),
-            &Corpus::new(vec![source("Unrelated.")]).unwrap(),
-            &Policy {
-                whole_corpus: false,
-                max_steps: 2,
-                ..Policy::default()
-            },
-            &generator(&url, &account),
-            &decisions,
-            &Cancellation::default(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(report.evaluations[0].status, "no_evidence");
-        assert_eq!(report.exit_status(), 0);
-        assert!(calls.calls.lock().unwrap().is_empty());
-        thread.join().unwrap();
     }
 }
 
@@ -476,15 +466,10 @@ async fn planning_cancellation_budget_and_selection_remain_visible() {
 }
 
 #[tokio::test]
-async fn edited_sources_invalidate_discovery_while_unchanged_inputs_reuse_it() {
-    let actions = vec![
-        action("search", "exports", &[]),
-        action("read", "", &[0]),
-        action("finish", "", &[0]),
-    ];
-    let (url, thread) = server(actions.into_iter().cycle().take(6).collect());
+async fn edited_sources_rebuild_local_evidence() {
+    let url = "http://127.0.0.1:1";
     let account = account(1.0, false);
-    let generator = generator(&url, &account);
+    let generator = generator(url, &account);
     let (decisions, _) = decisions(
         vec![
             coherent(0.99),
@@ -512,15 +497,9 @@ async fn edited_sources_invalidate_discovery_while_unchanged_inputs_reuse_it() {
         )
         .await
         .unwrap();
+        assert_eq!(report.evaluations[0].evidence[0].passages[0].text, text);
         statuses.push(report.evaluations[0].status.clone());
     }
-    let requests = thread.join().unwrap();
-    assert_eq!(requests.len(), 6);
-    let first: Value =
-        serde_json::from_str(requests[0]["messages"][1]["content"].as_str().unwrap()).unwrap();
-    let changed: Value =
-        serde_json::from_str(requests[3]["messages"][1]["content"].as_str().unwrap()).unwrap();
-    assert_ne!(first["corpus_digest"], changed["corpus_digest"]);
     assert_eq!(statuses, ["supported", "contradiction"]);
 }
 
@@ -605,17 +584,11 @@ async fn paragraph_selection_retains_inline_identifiers_and_qualifications() {
 }
 
 #[tokio::test]
-async fn invalid_selection_is_retryable_and_coherence_excludes_the_target() {
-    let (url, thread) = server(vec![
-        action("search", "approved", &[]),
-        action("read", "", &[100]),
-        action("read", "", &[0]),
-        action("finish", "", &[0]),
-    ]);
+async fn local_retrieval_keeps_the_target_out_of_coherence() {
     let account = account(1.0, false);
-    let generator = generator(&url, &account);
+    let generator = generator("http://127.0.0.1:1", &account);
     let (decisions, calls) = decisions(vec![coherent(0.99), judgment("supported")], &account);
-    let target = source("A claim.");
+    let target = source("Approved claim.");
     let corpus = Corpus::new(vec![source("Approved context.")]).unwrap();
     let policy = Policy {
         whole_corpus: false,
@@ -631,23 +604,11 @@ async fn invalid_selection_is_retryable_and_coherence_excludes_the_target() {
     )
     .await
     .unwrap();
-    assert_eq!(first.evaluations[0].status, "failed");
-    let second = review(
-        &target,
-        &corpus,
-        &policy,
-        &generator,
-        &decisions,
-        &Cancellation::default(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(second.evaluations[0].status, "supported");
-    assert_eq!(thread.join().unwrap().len(), 4);
+    assert_eq!(first.evaluations[0].status, "supported");
     let requests = calls.calls.lock().unwrap();
     assert!(requests[0]["state"].get("claim").is_none());
     assert!(requests[0]["state"].get("target_only_context").is_none());
-    assert_eq!(requests[1]["state"]["claim"], "A claim.");
+    assert_eq!(requests[1]["state"]["claim"], "Approved claim.");
     let ledger = account.report().unwrap();
     assert_eq!(
         ledger
@@ -1106,12 +1067,13 @@ async fn suitability_and_salience_gate_retrieval_without_hiding_candidates() {
             scores.extend([coherent(0.99), judgment("supported")]);
         }
         let (decisions, calls) = decisions(scores, &account);
-        let target = source("Private tenants retain audit logs for 30 days.");
+        let target = source("# Retention policy\n\nPrivate tenants retain audit logs for 30 days.");
         let report = review(
             &target,
             &Corpus::new(vec![source("Private audit policy.")]).unwrap(),
             &Policy {
                 salience_floor: floor,
+                salience_context: Some("Auditors rely on retention periods".into()),
                 ..Policy::default()
             },
             &generator("http://127.0.0.1:1", &account),
@@ -1137,6 +1099,15 @@ async fn suitability_and_salience_gate_retrieval_without_hiding_candidates() {
         let requests = calls.selection_calls.lock().unwrap();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0]["state"]["target_scope"], "current");
+        assert_eq!(requests[0]["state"]["heading"], "Retention policy");
+        assert_eq!(
+            requests[0]["state"]["salience_context"],
+            "Auditors rely on retention periods"
+        );
+        for call in calls.calls.lock().unwrap().iter() {
+            assert!(call["state"].get("salience_context").is_none());
+            assert!(call["state"].get("heading").is_none());
+        }
         assert!(requests[0]["state"].get("approved_evidence").is_none());
         assert_eq!(requests[0]["questions"]["salience"]["type"], "score");
         assert_eq!(
@@ -1193,6 +1164,43 @@ async fn selection_limits_and_suppressions_prevent_model_calls() {
     assert_eq!(report.omitted, 1);
     assert_eq!(report.evaluations[0].status, "unsuitable");
     assert_eq!(calls.selection_calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn heading_suppressions_count_only_for_selected_paragraphs() {
+    use omnicaliber_core::{
+        artifacts::markdown::Document, document_review::review_with_suppressions,
+        finding_management::suppressions::Suppressions,
+    };
+    let id = "omnicaliber/fact-check-with-approved-sources";
+    let text = format!(
+        "<!-- omnicaliber-disable-next-line {id} -->\n# First\n\nSelected.\n\n<!-- omnicaliber-disable-next-line {id} -->\n# Second\n\nOmitted.\n\n<!-- omnicaliber-disable-next-line {id} -->\n# Trailing"
+    );
+    let directives = Suppressions::new(&Document::parse(&text));
+    let account = account(1.0, false);
+    let (decisions, calls) = decisions(vec![selection_scores(0.1, 0.8)], &account);
+    let report = review_with_suppressions(
+        &source(&text),
+        &Corpus::new(vec![source("Reference.")]).unwrap(),
+        &Policy {
+            max_claims: 1,
+            suppression_rule: Some(RuleId::new(id).unwrap()),
+            ..Policy::default()
+        },
+        &generator("http://127.0.0.1:1", &account),
+        &decisions,
+        &Cancellation::default(),
+        Some(&directives),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.omitted, 1);
+    assert!(
+        calls.selection_calls.lock().unwrap()[0]["state"]
+            .get("heading")
+            .is_none()
+    );
+    assert_eq!(directives.unused(&[id].into_iter().collect()).len(), 2);
 }
 
 #[tokio::test]
@@ -1265,7 +1273,7 @@ async fn approved_source_rule_keeps_findings_evidence_and_uncertainty_together()
     };
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("offer.txt");
-    let text = "Phone support runs all day. We ship worldwide.";
+    let text = "Phone support runs all day. We ship worldwide. Our logo is blue.";
     std::fs::write(&target, text).unwrap();
     std::fs::write(
         dir.path().join("hours.md"),
@@ -1279,19 +1287,20 @@ async fn approved_source_rule_keeps_findings_evidence_and_uncertainty_together()
     assert!(matches!(reader.read_document("ref.txt"), Linked::Found(_)));
     assert!(matches!(reader.read("ref.txt"), Linked::Unsupported(_)));
     let account = account(1.0, false);
-    let (model, _) = decisions(
+    let (model, calls) = decisions(
         vec![
             coherent(0.99),
             judgment("contradiction"),
             coherent(0.99),
             uncertain_judgment(),
+            selection_scores(0.99, 0.3),
         ],
         &account,
     );
     let model = model.with_review_generator(generator("http://127.0.0.1:1", &account));
     let rule = common::rule(
         "omnicaliber/fact-check-with-approved-sources",
-        json!({"scope":"Enterprise","references":["*.md"]}),
+        json!({"scope":"Enterprise","references":["*.md"],"salience_context":"Support hours matter", "salience_floor":0.5}),
     );
     let (report, _) = lint_linked_source_async(
         Format::Text,
@@ -1307,6 +1316,11 @@ async fn approved_source_rule_keeps_findings_evidence_and_uncertainty_together()
     assert!(artifact.failures().is_empty(), "{artifact:?}");
     let review = &artifact.document_reviews()[0];
     assert_eq!(review.evaluations[1].status, "unresolved");
+    assert_eq!(review.evaluations[2].status, "low_salience");
+    assert_eq!(
+        calls.selection_calls.lock().unwrap()[0]["state"]["salience_context"],
+        "Support hours matter"
+    );
     assert_eq!(review.corpus.documents()[0].excluded.len(), 1);
     assert_eq!(artifact.findings().len(), 1);
     let finding = &artifact.findings()[0];
@@ -1349,17 +1363,41 @@ async fn approved_source_reopens_decisions_and_rechecks_changed_evidence() {
         ],
         &account,
     );
-    let rule = common::rule(
-        "omnicaliber/fact-check-with-approved-sources",
-        json!({"scope":"Enterprise","references":["contracts/*.txt"]}),
-    );
-    for (hours, restricted, status, requests) in [
-        ("Every day.", false, "supported", 2),
-        ("Every day.", false, "supported", 2),
-        ("Every day.", true, "contradiction", 4),
-        ("Every day.", false, "supported", 4),
-        ("Weekdays only.", false, "contradiction", 6),
+    for (hours, restricted, status, requests, context, selections) in [
+        ("Every day.", false, "supported", 2, None, 1),
+        ("Every day.", false, "supported", 2, Some("  "), 1),
+        ("Every day.", true, "contradiction", 4, None, 1),
+        ("Every day.", false, "supported", 4, None, 1),
+        ("Weekdays only.", false, "contradiction", 6, None, 1),
+        (
+            "Weekdays only.",
+            false,
+            "contradiction",
+            6,
+            Some("Customers"),
+            2,
+        ),
+        (
+            "Weekdays only.",
+            false,
+            "contradiction",
+            6,
+            Some("Customers"),
+            2,
+        ),
+        (
+            "Weekdays only.",
+            false,
+            "contradiction",
+            6,
+            Some("Staff"),
+            3,
+        ),
     ] {
+        let rule = common::rule(
+            "omnicaliber/fact-check-with-approved-sources",
+            json!({"scope":"Enterprise","references":["contracts/*.txt"],"salience_context":context}),
+        );
         std::fs::write(contracts.join("hours.txt"), hours).unwrap();
         if restricted {
             std::fs::write(&exception, "Exception: no phone support on Sundays.").unwrap();
@@ -1395,6 +1433,6 @@ async fn approved_source_reopens_decisions_and_rechecks_changed_evidence() {
         assert!(artifact.failures().is_empty(), "{artifact:?}");
         assert_eq!(artifact.document_reviews()[0].evaluations[0].status, status);
         assert_eq!(calls.calls.lock().unwrap().len(), requests);
-        assert_eq!(calls.selection_calls.lock().unwrap().len(), 1);
+        assert_eq!(calls.selection_calls.lock().unwrap().len(), selections);
     }
 }

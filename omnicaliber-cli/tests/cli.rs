@@ -995,6 +995,35 @@ fn plugins_test_distinguishes_invalid_expectations_from_mismatches() {
 }
 
 #[test]
+fn both_suites_locate_invalid_reuse_workers_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    for (value, column) in [("true", 23), ("[false]", 25)] {
+        let suite = format!(
+            r#"{{
+  "config": "omnicaliber.json",
+  "reuse_workers": {value},
+  "cases": [{{"name": "unrelated", "rule": "team/check"}}]
+}}"#
+        );
+        std::fs::write(root.join("cases.json"), suite).unwrap();
+        for args in [
+            &["test", "cases.json"][..],
+            &["plugin", "test-suite", "cases.json"],
+        ] {
+            let error = String::from_utf8(command_output(root, args, 2).stderr).unwrap();
+            assert!(error.contains(r#""reuse_workers": ["phrases"]"#), "{error}");
+            assert!(!error.contains("unrelated"), "{error}");
+            assert_eq!(error.matches("at line ").count(), 1, "{error}");
+            assert!(
+                error.contains(&format!("at line 3 column {column}")),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn suite_preserves_word_boundaries_and_check_quotes_each_source_span() {
     use serde_json::json;
     let directory = tempfile::tempdir().unwrap();
@@ -1022,9 +1051,6 @@ fn suite_preserves_word_boundaries_and_check_quotes_each_source_span() {
         std::fs::write(root.join("cases.json"), cases.to_string()).unwrap();
         command_output(root, &["plugin", "test-suite", "cases.json"], status)
     };
-    suite["reuse_workers"] = json!(false);
-    let error = String::from_utf8(run_suite(&suite, 2).stderr).unwrap();
-    assert!(error.contains(r#""reuse_workers": ["phrases"]"#), "{error}");
     suite["reuse_workers"] = json!(["unknown"]);
     run_suite(&suite, 2);
     suite["reuse_workers"] = json!(["phrases"]);
@@ -5352,6 +5378,31 @@ fn rules_that_cannot_check_a_file_are_skipped_and_reported() {
 }
 
 #[test]
+fn rule_explain_keeps_each_name_exception_on_its_side() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let id = "omnicaliber/name-sets";
+    let extras =
+        json!([{"name":"demo","reason":"Sample only"},{"name":"debug","reason":"Internal flag"}]);
+    let comparison = json!({"relation":"equal",
+        "left":{"file":"a.ts","select":{"keys":"A"},"allow_extra":extras},
+        "right":{"file":"b.ts","select":{"keys":"B"}}});
+    std::fs::write(
+        dir.path().join("omnicaliber.json"),
+        json!({
+            "rules":{id:{"options":{"comparisons":[comparison]}}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let result = command_output(dir.path(), &["rule", "explain", id, "--for", "a.ts"], 0);
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let pair = &report["files"][0]["policy"]["options"]["comparisons"][0];
+    assert_eq!(pair["left"]["allow_extra"], extras);
+    assert_eq!(pair["right"]["allow_extra"], json!([]));
+}
+
+#[test]
 fn rule_explain_reports_disabled_and_excluded_rules_without_selecting_them() {
     let dir = tempfile::tempdir().unwrap();
     let id = "omnicaliber/required-sections";
@@ -7453,7 +7504,7 @@ fn option_schema_marks_worker_values() {
 fn option_schema_marks_rule_when_options_are_absent() {
     let error = option_failure(
         "missing.json5",
-        "{rules: {'omnicaliber/max-lines':\r  {enabled:false}}}",
+        "{rules: {'omnicaliber/max-lines':\r  {enabled:true}}}",
     );
     assert!(
         error.contains(
@@ -7462,7 +7513,7 @@ fn option_schema_marks_rule_when_options_are_absent() {
         "{error}"
     );
     assert!(
-        error.contains("\n  {enabled:false}}}\n  ^^^^^^^^^^^^^^^\n"),
+        error.contains("\n  {enabled:true}}}\n  ^^^^^^^^^^^^^^\n"),
         "{error}"
     );
 }
@@ -7496,7 +7547,9 @@ fn option_schema_keeps_error_when_source_is_unavailable_or_changed() {
             .rules
             .get_mut("omnicaliber/max-lines")
             .unwrap()
-            .options["max"] = serde_json::json!("bad");
+            .options
+            .as_mut()
+            .unwrap()["max"] = serde_json::json!("bad");
         let error = config
             .compile(common::opt_in_registry(), dir.path())
             .err()
@@ -7623,6 +7676,75 @@ fn rule_cycle_examples_keep_case_inputs_separate_and_preview_configured_matches(
         ],
         2,
     );
+}
+
+#[test]
+fn policy_list_validates_the_whole_suite_without_loading_inputs() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let case = json!({"name":"Title case","fixture":"missing.txt","path":"post.md",
+        "expect":[{"rule":"omnicaliber/no-em-dash","lines":[]}]});
+    let mut second = case.clone();
+    second["name"] = json!("title case");
+    let write = |other: &serde_json::Value| {
+        std::fs::write(
+            root.join("suite.json"),
+            json!({
+                "config":"missing.json","cases":[case,other]
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+    write(&second);
+    let list = ["test", "--list", "suite.json"];
+    assert_eq!(
+        command_output(root, &list, 0).stdout,
+        b"Title case\ntitle case\n"
+    );
+    command_output(
+        root,
+        &["test", "--list", "suite.json", "--case", "Title case"],
+        2,
+    );
+    second["expect"] = json!([]);
+    for (bad, message) in [
+        (&case, "unique case name"),
+        (&second, "at least one assertion"),
+    ] {
+        write(bad);
+        let result = command_output(root, &list, 2);
+        assert_eq!(result.stdout, b"");
+        let diagnostic = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            diagnostic.contains("suite.json") && diagnostic.contains(message),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn policy_list_rejects_names_that_would_print_as_another_case() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let case = |name: &str| {
+        json!({"name":name,"text":"hello","path":"post.md",
+        "expect":[{"rule":"omnicaliber/no-em-dash","lines":[]}]})
+    };
+    let suite = json!({"config":"missing.json","cases":[case(r"A\nB"),case("A\nB")]});
+    std::fs::write(dir.path().join("suite.json"), suite.to_string()).unwrap();
+    for args in [
+        vec!["test", "--list", "suite.json"],
+        vec!["test", "suite.json", "--case", r"A\nB"],
+    ] {
+        let result = command_output(dir.path(), &args, 2);
+        assert_eq!(result.stdout, b"");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("cases[1]: case names cannot contain"),
+            "{result:?}"
+        );
+    }
 }
 
 #[test]

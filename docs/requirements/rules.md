@@ -115,7 +115,8 @@ skip a selected rule for a file when:
 `omnicaliber/todo-date`, read Markdown, MDX, and source files whose syntax has
 comments. They shall be skipped for other files and for stdin. JSON has no
 comments, so they shall be skipped for `.json` files, although a directive in
-another file can link to a JSON value.
+another file can link to a JSON value. The `omnicaliber/name-sets` rule
+gets its selectors from configuration, so it can check JSON directly.
 
 The file's other rules, and other files, shall still run.
 
@@ -549,11 +550,24 @@ to catch deletions and files omitted from discovery.
   `omnicaliber/omnicaliber-pre-commit` installer on GitHub and
   `additional_dependencies` on all hooks, including local test hooks.
   The system hook in the main repository uses the CLI on `PATH`.
-- In TOML read `project.dependencies`. In Python read the dependencies
-  array in one inline `# /// script` block. Exclude `project.optional-dependencies`,
-  dependency groups, lock files and shell commands. A file
-  with several independent hook environments needs a narrower policy
-  than this rule provides.
+- Read `project.dependencies` and every array in `dependency-groups`
+  in project TOML, even when the project table is absent. Check each
+  requirement at its declaration. Validate every string in a dependency
+  group as a Python requirement before filtering by package name.
+  An empty string or a missing package name such as `==0.18.0` makes
+  the check incomplete even if all known pins agree.
+  Validate `include-group` references
+  after normalizing names for case and runs of dots, underscores and
+  hyphens. Unknown targets, cycles, duplicate normalized names and
+  malformed entries leave the check incomplete.
+- In Python read the dependencies array in one inline `# /// script`
+  block. Exclude `project.optional-dependencies` and shell commands.
+- Recognize `.py.lock` as TOML so a lock-only edit can trigger the rule.
+  Compare only explicitly listed locks. Require one `[[package]]` entry
+  named `omnicaliber-worker` after normalization and read its `version`.
+  Ignore manifest requirements and references from other packages.
+  Missing or multiple worker entries leave the resolution unknown.
+  The rule does not choose an environment from a forked resolution.
 - Match the normalized Python names `omnicaliber-worker` and
   `omnicaliber-pre-commit` with unconditional `==` pins. Accept extras
   after the package name, as in `omnicaliber-worker[msgpack]==0.16.0`.
@@ -572,15 +586,29 @@ relevant pin. Other configurations require a supported declaration in each
 listed file. Missing or unreadable peers, malformed inputs, dynamic
 dependencies, ranges, conditional requirements and unresolved revisions
 leave the check incomplete. Keep comparisons between exact pins even
-when another declaration fails. Report both versions, anchor the finding
-in the checked file and cite the other declaration. Neither a match nor
-a mismatch establishes installed versions or API compatibility.
+when another declaration fails.
 
-#### Why compare declarations
+Report one mismatch per group in input order. List each normalized
+release with its paths and line numbers. Anchor the finding on the
+first pin in the checked file, or the file start if only peers disagree.
+Cite the remaining spans in their original snapshots. Keep the first
+unsuppressed result across equivalent checks. Different input snapshots,
+severities or baseline decisions remain distinct. When writing a
+baseline, record each checked member's unsuppressed anchor so checking
+any of those paths alone still matches the baseline. Preserve failures for
+each checked file. With the default severity, agreement exits 0, a known
+mismatch exits 1 and incomplete checks exit 2 even with a mismatch.
+
+For a hook and script, `rule explain` shall show a working configuration
+with `"groups": [[".pre-commit-config.yaml", "rules.py"]]`. To check a
+lock, add `rules.py.lock` to the same list. After aligning the declarations,
+run `uv lock --script rules.py` and `omnicaliber check rules.py.lock`.
+
+#### Why compare declarations and locks
 
 [Apache Maven Enforcer](https://maven.apache.org/enforcer-archives/enforcer-LATEST/enforcer-rules/dependencyConvergence.html)
 reports dependency paths when versions of one artifact diverge. We keep
-both locations but relate different package names by release and group.
+all locations in one finding but relate different package names by release and group.
 Resolving a dependency tree would answer a different question when the
 hook and the worker have separate installers.
 
@@ -589,6 +617,20 @@ finds direct dependencies on different versions across Maven modules.
 It estimates the work to unify versions from API use. We follow its
 focus on direct declarations. The pins alone give us no basis to choose
 an upgrade over a rollback or judge overlapping ranges.
+
+The [Python dependency group specification](https://packaging.python.org/en/latest/specifications/dependency-groups/)
+defines includes as insertion of another list. We check every group
+because a development dependency can supply the worker. Expanding each
+include would repeat the same source location without adding evidence.
+
+[Snyk Open Source](https://docs.snyk.io/supported-languages/supported-languages-list/python/support-for-uv)
+builds a dependency graph from a project's `uv.lock`. We also use the
+resolved version, but follow [uv's script workflow](https://docs.astral.sh/uv/guides/scripts/#locking-dependencies)
+for the file name. Explicit membership lets projects check unlocked
+scripts without guessing whether an absent lock was deleted. Snyk's
+project documentation does not establish support for script locks.
+Neither the Maven study nor a lock entry tells us which release the
+project intended, what is installed or whether the APIs are compatible.
 
 [GitHub Dependabot groups](https://docs.github.com/en/code-security/tutorials/secure-your-dependencies/optimizing-pr-creation-version-updates)
 select packages by name patterns and update level and propose a shared
@@ -765,8 +807,8 @@ other files in the same run store their results. Only a host grant enables
   in the browser. Otherwise registration shall fail.
 - Without a configuration, only the default rules shall run.
 - A configuration's `rules` object shall add to the default rules. An entry for a
-  default rule changes its settings. An empty object shall run only the default
-  rules. Other rules that the object omits shall be off.
+  default rule changes its settings. Omitting the top-level `rules` key shall have the same effect as
+  `"rules": {}`. Both start with the default rules before overrides apply. Other rules that the object omits shall be off.
 - Each rule entry shall default to enabled. `enabled: false` shall turn the rule off,
   and is the only way to turn off a default rule. No setting turns them all off.
 - Set `allow_inline_suppression` to `false` to [forbid directives from disabling a rule](finding-management.md#forbidding-inline-suppression). It defaults to `true`.
@@ -775,7 +817,7 @@ other files in the same run store their results. Only a host grant enables
   `confidence_threshold` in `0.0..=1.0`; other rules shall reject it. See
   [Finding severity and confidence](#finding-severity-and-confidence).
 - `omnicaliber/em-dash-frequency` shall require a finite, non-negative
-  `max_per_1000_words`, even when disabled. `omnicaliber/no-em-dash` and `omnicaliber/unslop-decision-model` shall
+  `max_per_1000_words` when enabled or given options. `omnicaliber/no-em-dash` and `omnicaliber/unslop-decision-model` shall
   reject that option.
 - Unknown rule IDs and unknown configuration fields shall fail validation.
 - Selection shall restrict the enabled set. By default, selecting an unknown or disabled rule
@@ -864,7 +906,7 @@ Configuration validation has two complementary stages:
   JSON Schema draft 2020-12 to check the supplied configuration's structure. It
   shall list supported rule IDs, reject unknown fields and options that do not
   apply to a rule, and constrain numeric limits and provider settings. Base rule
-  entries shall include their required options even when `enabled` is `false`.
+  entries shall include their required options unless disabled.
 - Runtime validation shall check numeric representation while loading settings.
   `Config::compile` shall validate the base rules and each override applied to
   those base rules, compile the override globs, and validate inline schemas.
@@ -881,7 +923,7 @@ since loading, omit the location. Never search for the value by text.
 
 Override entries are patches to base rule settings. The authoring schema shall
 accept partial patches because omitted or null fields inherit their base
-values. The merged rule must still satisfy its required options. A patch that
+values. An enabled rule must still satisfy its required options. A patch that
 introduces a rule without the required options can therefore pass the schema
 and fail compilation. Options that do not apply to a rule shall remain invalid
 in the authoring schema, including when their value is null.
@@ -1134,8 +1176,24 @@ as the top-level `exclude`: a pattern that matches a directory covers everything
 below it, and `!` patterns fail. Apply matching entries in array order.
 Within a rule, supplied common controls replace earlier values independently.
 A supplied `options` object replaces the entire previous options object; omitted
-or null values inherit. Option fields are never merged individually. A newly introduced rule defaults
-to enabled and must supply its required options.
+or null values inherit. Option fields are never merged individually. A new rule defaults to enabled.
+A disabled rule may omit `options`. Validate every supplied object, including
+`{}`, even when disabled. Enabling a rule requires valid effective options.
+For example, a draft override can set `"omnicaliber/required-sections": {"enabled": false}` alone, even if only another override supplies headings.
+
+[ESLint configuration objects](https://eslint.org/docs/latest/use/configure/configuration-files)
+let authors scope rules to files without a global rule list. We follow that
+practice because an empty base adds no information. Keep the required
+`rules` key inside each override so an author can distinguish an intentionally
+empty patch from a missing rule list. Like [ESLint's severity changes](https://eslint.org/docs/latest/use/configure/rules),
+turning a rule off preserves its settings. We keep the switch separate from
+severity so an exception can restore the original severity by enabling the rule.
+
+[Yin et al.](https://web.eecs.umich.edu/~ryanph/jhu/cs624/spring21/readings/misconfig-study.pdf)
+found parameter mistakes that violated explicit constraints in commercial and
+open-source systems. That supports checking supplied options and rejecting
+misspelled keys early. The study did not compare lint configuration formats
+or measure how often authors miss a policy case or an exemption.
 
 Validate base rules and every override before checking input. Each override must
 be valid when applied to base rules alone, including disabled rules. Invalid
@@ -1383,13 +1441,15 @@ shared prose stages. See the [shared prose contract](prose.md).
 ## Fact-checking
 
 `omnicaliber/fact-check` shall extract verifiable claims from decoded prose, gate each one
-locally, and report a verdict for the claims that clear the gate. It is opt-in,
+through the configured selection provider, and report a verdict for the claims that clear the gate. It is opt-in,
 has `Prose` analysis and `Document` locality, and requires the async runner and a
 decision provider. The full contract, including the claim overlay and the egress
 gate, is in [fact-checking](fact-checking.md); this section records its rule
 surface.
 
-Its `fact_check` option shall carry a `salience_floor` in `[0, 1]` (default
+Its `fact_check` option shall accept optional
+[reader and project context](fact-checking.md#reader-and-project-context)
+in `salience_context`. It shall carry a `salience_floor` in `[0, 1]` (default
 `0.0`), a `verifier` of `jev` (default) or `parallel`, and inclusive
 `suitability_threshold` and `verdict_threshold` in `(0, 1]` (default `0.5`), and
 a nullable `prior_contradiction_threshold` in `(0, 1]` (default `0.9`).
@@ -1438,8 +1498,8 @@ not satisfy these checks.
 | `omnicaliber/html-description-length`   | Report each nonempty description exceeding the configured inclusive `max_chars`.                                            |
 | `omnicaliber/html-img-alt`              | Report each HTML image without an `alt` attribute, excluding template contents and hidden subtrees. Empty `alt` shall pass. |
 
-Length rules shall require a non-negative integer `max_chars`, including when
-disabled. Other rules shall reject that option. HTML rules shall reject `schema`
+Length rules shall require a non-negative integer `max_chars` when enabled
+or given options. Other rules shall reject that option. HTML rules shall reject `schema`
 and `max_per_1000_words`. Path overrides shall replace `max_chars` when supplied
 and inherit it when omitted or null. Unknown options and rule IDs shall retain
 the existing validation behavior.
@@ -1817,6 +1877,12 @@ An unrelated failure, a second error or a complete check shall
 fail the case. Setup, configuration, fixture and harness errors cannot
 satisfy `stop`.
 
+When a stop assertion fails, show the expected rule, status, scope and
+reason fragment. For each member error, give the actual rule, set, path
+and reason, even when several members share a summary. Label run completion
+separately. A run can be partial both when the wrong file fails and when
+the right file fails for a different reason.
+
 Label a matched interruption as an expected stop. Keep its reason and any
 withheld count even on success. A case can match its stop and still fail a
 separate assertion.
@@ -1861,6 +1927,15 @@ published behavior. We did not run the other tools against these fixtures.
   We adopt the distinct label and always print the reason. In one project’s
   suite, fifteen passing cases said `fixture failed`. A reviewer looking for
   a broken case needs to see which assertion failed.
+- [pytest exception checks](https://docs.pytest.org/en/latest/_modules/_pytest/raises.html)
+  show the pattern and the text that failed to match. We show both values
+  but keep the fragment literal so punctuation in a worker message needs
+  no regular expression escapes.
+- [Barik and colleagues](https://static.barik.net/barik/errviz/6150a087.pdf)
+  studied how students explain compiler errors with visual annotations.
+  We apply their idea of showing the evidence behind a decision by naming
+  each member beside its reason. Suite logs must stand alone in a terminal,
+  so we use paths in plain text. The study did not test this format.
 - [Jest](https://jestjs.io/docs/api#testfailingname-fn-timeout) passes a
   `test.failing` test when it throws. We reject that broad match. A missing
   executable could otherwise satisfy a test for a malformed header.
@@ -1874,7 +1949,9 @@ published behavior. We did not run the other tools against these fixtures.
   a commercial policy framework, lets a test check individual rule values
   alongside the main decision. We pair a failure with independent evidence,
   such as the dash above. A false predicate can be a completed decision,
-  so it cannot prove that evaluation stopped.
+  so it cannot prove that evaluation stopped. We also separate the member
+  error from run completion. A Boolean result alone cannot
+  identify which file caused a comparison to stop.
 - [Lonetti and Marchetti](https://arxiv.org/abs/1809.02712) trace XACML
   policy coverage separately from outcomes. We require evidence of a
   checked target for clean project cases and vary the path to test rule
@@ -4375,7 +4452,7 @@ want a heading rewritten automatically.
 names and level on a disabled base rule. Each override must validate against
 that base alone. The numbered records enable the rule and the later exception
 disables it for moved stubs. Putting the options only on the numbered records
-would leave the exception without required options.
+would also work because the exception only turns the rule off.
 
 For baseline matching, give each missing heading a `finding_code` of
 `h<level>-<hex>`. Encode the normalized name's UTF-8 bytes in lowercase
@@ -4814,7 +4891,7 @@ same declarations:
   to one name, only at module scope. Destructuring and function-local bindings
   aren't declarations. In a chained assignment such as `A = B = 1`, the first
   name is declared but not evaluable. JavaScript and TypeScript variables
-  retain their initializers. The extractor ignores later writes to them.
+  retain their initializers and report [collection writes](#javascript-and-typescript-collection-writes).
   Python reports assignments and augmented assignments to a name or
   its items in source order. Each possible write yields a declaration.
   See [Python augmented assignments](#python-augmented-assignments).
@@ -4926,7 +5003,7 @@ Use the same scope as assignments. Keep the statement and name spans.
 Leave the operator, operand, value span and parts empty. A custom method
 can share a name without changing anything. We accept that uncertainty
 because ignoring `MENU.append(link)` leaves a stale menu. Calls embedded
-in other expressions and writes through aliases remain outside this check.
+in other expressions remain outside this check. See [collection aliases](#collection-aliases) for writes through another name.
 
 The projection stays complete when extraction succeeds. Workers that need
 the whole menu must inspect every occurrence and report the check incomplete
@@ -4952,6 +5029,110 @@ types or deciding which branch executes. We keep the
 single-file scope and leave runtime types and mutation analysis out of the
 provider because the worker only needs to know that the menu changed.
 Neither source reports results for this menu check.
+
+### JavaScript and TypeScript collection writes
+
+A `const` binding can still point to a changing object. In this example
+the initializer alone would let a list containing only `home` pass.
+
+```ts
+const RULES = { home: true };
+if (enabled) RULES.extra = true;
+```
+
+In JavaScript, TypeScript and TSX, keep the initializer and emit a separate
+variable declaration for each possible write in source order. Use the
+update expression's span and the root identifier's name and span. Follow
+nested properties and indexes through parentheses and TypeScript assertions.
+
+- Report property and index assignments, compound assignments, increments,
+  decrements and `delete` with reason `property update`. For a property
+  or index target in a `for…in` or `for…of` loop, use the loop span
+  because there is no separate assignment expression.
+- Report calls to `copyWithin`, `fill`, `pop`, `push`, `reverse`, `shift`,
+  `sort`, `splice`, `unshift`, `add`, `clear`, `delete` and `set` with
+  reason `possible mutating call`. A custom method may share a name.
+
+Leave the result unknown and the value span, parts, operator and operand
+empty. A property value tells us too little to rebuild the collection.
+Include conditional expressions, branches and loops without predicting
+which path runs. Skip functions and classes. Respect lexical shadowing. Use simple rebinding
+to track [collection aliases](#collection-aliases). Destructuring targets and
+dynamic method names remain outside this check.
+
+As with [Python updates](#python-augmented-assignments), keep the projection
+complete. A consumer that needs final contents must check every occurrence.
+For example, `name-sets` reports an ambiguous declaration for `RULES`.
+It cannot rely on the original keys because a write can remove one.
+Comparisons of other registries can still report missing names.
+
+[ESLint's property check](https://eslint.org/docs/latest/rules/no-param-reassign#props)
+distinguishes modifying a parameter's properties from reassigning the
+parameter. We use that distinction for module bindings because even a
+fixed binding can have stale keys. [Semgrep](https://docs.semgrep.dev/writing-rules/data-flow/constant-propagation)
+treats a method call with an unused result as a possible mutation. We
+use method names instead. A discarded `includes` result gives no evidence
+of a write, and `const size = MENU.push(item)` still changes the array.
+
+We follow Semgrep Community Edition's single-file scope for constant
+propagation. The commercial AppSec Platform can follow constants across
+functions and files. [TAJS](https://www.brics.dk/TAJS/) infers JavaScript
+types through abstract interpretation. Neither cross-file analysis nor
+type inference is necessary to identify a direct write in one snapshot.
+These sources give no accuracy measurements for detecting stale registries
+or for this choice of methods.
+
+### Collection aliases
+
+A menu worker that reads only `MENUITEMS` must see the possible write in
+this Python example, even though the call names `menu`.
+
+```python
+MENUITEMS = [("Home", "/")]
+menu = MENUITEMS
+menu.append(("Gone", "/gone.html"))
+```
+
+In Python, JavaScript, TypeScript and TSX, follow simple assignments from
+one name to another in module code, including chains of separate assignments.
+Keep the initializer and the direct write. For each original module binding
+that can still refer to the same object, emit the write under that name too.
+Keep the write's reason, operand evidence and source span. The `name_span`
+points to the receiver (`menu` here), so a diagnostic can underline the
+actual write. A worker can report an unreadable menu and still flag broken
+links in the initializer. A registry comparison must likewise treat the
+keys as ambiguous after `alias = RULES` and `alias["extra"] = True`.
+
+Rebinding either name to a fresh collection breaks the link. A read adds
+no write. Treat a copy such as `MENUITEMS.copy()` or `[...MENU]` as a
+separate object. Resolve block bindings before following assignments so
+a local `menu` cannot change the outer binding by accident. Analyze each
+arm of an `if` from the incoming bindings and keep possible origins from
+either arm. Otherwise a conditional reassignment could hide a later write.
+
+Allow entry at each Python `match` arm or JavaScript and TypeScript
+`switch` case. Include fallthrough unless a direct `break` separates
+the cases. Keep the no-match path unless there is a `default` or an
+unguarded `case _`. For a `for` loop, allow zero iterations and analyze the
+body before the increment.
+
+This single pass can combine incompatible paths after a join. It misses
+effects that require another loop iteration and can follow unreachable
+code after an early exit.
+It does not model exceptions, correlations between tests, destructuring,
+aliases stored in properties, shared children of shallow copies or calls
+that return their argument.
+
+We follow [CodeQL's local data flow](https://codeql.github.com/docs/codeql-language-guides/analyzing-data-flow-in-javascript-and-typescript/#local-data-flow)
+through assignments. A property write ends the search for evidence of a
+change. Following the stored value through later property reads would
+require a model of the heap. Like [Semgrep Community Edition](https://docs.semgrep.dev/writing-rules/data-flow/constant-propagation),
+we stay within a file. The commercial AppSec Platform can propagate scalar
+constants across calls and files, but the reader has only one snapshot.
+We track possible origins because one reachable write can invalidate a
+registry. Inferring types as in [Jensen, Møller and Thiemann's JavaScript analysis](https://www.cs.au.dk/~amoeller/papers/tajs/)
+would go beyond the evidence a worker needs. These sources give no
+accuracy estimates for the menu and registry cases.
 
 ### Literal parts in TypeScript and Python
 
@@ -5101,7 +5282,9 @@ or save this as `omnicaliber.json` in the checkout root.
             "left": {
               "file": "quick.md",
               "select": {"section": "Options", "pattern": "(--[a-z-]+)"},
-              "allow_extra": ["--demo"]
+              "allow_extra": [
+                {"name": "--demo", "reason": "Only the quickstart runs the sample."}
+              ]
             },
             "relation": "subset",
             "right": {
@@ -5133,17 +5316,31 @@ echo 'Options include --quiet and --verbose.' > reference.md
 printf '%s\n' '## Supported rules' '- `ads-hide`' '- `tracking-pixel`' > README.md
 omnicaliber check README.md quick.md reference.md rules.ts rules.py
 printf '%s\n' '## Supported rules' '- `ads-hide`' '- `popup-block`' > README.md
-omnicaliber check README.md rules.ts
+omnicaliber check README.md
 ```
 
 ### Scope and evidence
 
 Require at least one comparison. Each side names a slash-separated path
 from the checkout root. Follow [ADR 0052](../decisions/0052-linked-source-stage.md)
-for supported files, read limits and suppressions. Each checked member reads
-its peer and reports only occurrences in the checked member. Check both to
-see both directions. Unrelated files trigger no comparison. A missing peer
-makes the check incomplete.
+for supported files, read limits and suppressions. Checking either member
+evaluates the configured relation in full. Unrelated files trigger no
+comparison. A missing or unreadable peer makes the check incomplete.
+
+Report each unmatched occurrence once. When both files run the comparison,
+each reports its own occurrences. When only the file missing a name runs it,
+anchor the finding at its selector (file start for a whole-file pattern).
+Cite the surviving occurrence by path, line and column in the message and
+by snapshot and byte range in the related location. Honor suppressions at
+the occurrence. For example, deleting `beta` from `r.ts` while it remains
+in `r.md` fails a changed-file hook even when the hook passes only `r.ts`.
+
+Reject a comparison at configuration time if either path lacks a supported
+source reader. JSON can appear on either side. For example, if `r.json`
+contains `["alpha","beta"]` and `r.md` contains `alpha`, use `(alpha|beta)`
+on both sides with `equal`. Both `omnicaliber check r.json` and
+`omnicaliber check r.md r.json` report `beta` in `r.json` and exit 1.
+A directive inside a JSON string has no effect.
 
 - `pattern` uses one Rust regex capture group. Scan non-overlapping matches
   in raw source, including comments and examples. An optional `section`
@@ -5161,9 +5358,38 @@ makes the check incomplete.
   right name on the left. `equal` requires both. Compare decoded keys and
   captured text exactly, without trimming, case folding or Unicode
   normalization. Order and repetition don't affect membership. Report
-  each unmatched occurrence at its key or capture and identify the opposite
-  file and selector. A side's `allow_extra` exempts those exact names from
-  reporting there. They still count as members.
+  each unmatched occurrence at its key or capture when its file runs the
+  comparison. Otherwise cite it from the missing side as described above.
+  Identify the opposite file and selector. A side's `allow_extra` exempts those exact names from
+  reporting there. They still count as members. Accept a string or an object
+  with `name` and a nonblank `reason`. Preserve each entry in order under its
+  side in `rule explain omnicaliber/name-sets --for FILE`. Only the name
+  affects membership.
+
+[Snyk ignore](https://docs.snyk.io/developer-tools/snyk-cli/commands/ignore)
+can record a reason and an expiry for an exception. Keep the reason with
+each name because one comment above a list can leave some names unexplained.
+Omit expiry because a comparison should give the same result tomorrow if
+its inputs and policy stay the same.
+
+### Why either file triggers the comparison
+
+Like [Bazel's reverse dependency query](https://bazel.build/query/language#rdeps),
+start with the selected input and find the checks that depend on it.
+Stop at the configured pair. Following transitive dependencies would
+check unrelated comparisons that happen to share a file.
+
+[SonarQube Server pull request analysis](https://docs.sonarsource.com/sonarqube-server/discovering/code-analysis/pull-request-analysis)
+limits reports to issues on new code. That filter would hide a deletion
+when the surviving name sits on an unchanged line. Keep that line as
+evidence even when the selected file has no names left.
+
+Build Systems à la Carte
+defines minimality in terms of executing a task at most once per build
+and only when needed. Apply that principle to reporting each occurrence.
+Keep per-file evaluation so each file can apply its own suppressions and
+baseline. These sources don't measure the cost of extracting both sets
+twice or compare diagnostic locations for deleted names.
 
 ### Why a separate rule
 
@@ -5175,6 +5401,21 @@ between `RULE_DEFAULTS` keys and a skill's rule list. Patterns can also
 compare lists of site rule types or DOM marker names. Checking which
 rules default to off or whether each rule belongs to the right group
 still needs values or grouping logic.
+
+Like [ripgrep](https://github.com/BurntSushi/ripgrep), search text with a
+regular expression regardless of comment syntax. Keep the file type check
+for structural selectors, as in [IntelliJ IDEA structural search](https://www.jetbrains.com/help/idea/structural-search-and-replace-dialogs.html).
+A heading needs a Markdown parser. A capture in JSON needs only the source
+text. Follow [ESLint's JSON plugin](https://github.com/eslint/json) in
+distinguishing JSON from JSON with comments so registry data can't disable
+a check.
+
+[Miller's Lightweight Structure in Text](https://www.cs.cmu.edu/~rcm/papers/thesis/)
+uses text regions that patterns or parsers can identify. Use those regions
+to locate each difference. A single capture or key already identifies the
+name, so selectors omit Miller's general algebra for combining regions.
+These sources describe search and selection. They don't measure how often
+a regex picks up unrelated names in a JSON registry.
 
 Follow the [dbt relationships test](https://github.com/dbt-labs/dbt-adapters/blob/main/dbt-adapters/src/dbt/include/global_project/macros/generic_test_sql/relationships.sql)
 in checking each occurrence against another column's membership. Use two
@@ -5299,10 +5540,11 @@ module `const` with a scalar literal, including in a selected property or
 as the entire initializer. Keep the use site as evidence. Reject forward
 references, chains, imports, mutable bindings and collection aliases.
 A second binding or direct assignment anywhere in the syntax tree blocks
-resolution, even if a nested scope could explain it. The binding scan
-stops descending after 64 nested expressions to bound stack use. If
-it reaches that limit, skip constant resolution and constructor recognition
-throughout the file because a skipped expression could hide a write.
+resolution, even if a nested scope could explain it. At 64 nested expressions, the binding scan defers deeper module
+expressions until the stack unwinds and skips deeper function and class
+expressions. It still reports module writes. Skip constant resolution and
+constructor recognition throughout the file at this limit because skipped
+expressions could hide a binding.
 Python assignments
 can change, so Python references remain unknown. A conditional write or
 item update still cannot supply a value.
@@ -5773,6 +6015,10 @@ authoritative documents and their shared scope. Run it with
   Markdown directives for the rule shall apply before model selection and
   count toward suppression usage. A selection with no candidates shall fail
   unless directives suppressed all matching candidates.
+- `salience_context` may describe the audience and project priorities.
+  `salience_floor` shall accept values in `[0, 1]` and default to zero.
+  Only candidates that meet the floor and pass suitability reach retrieval.
+  Neither setting changes the scope of approved evidence.
 - The rule shall use the [native review engine](decisions.md#approved-document-retrieval).
   A contradiction or a reference coherence warning shall produce a finding
   on the claim with related source ranges. Both default to error severity.
@@ -5781,17 +6027,19 @@ authoritative documents and their shared scope. Run it with
   Missing support, irrelevance and uncertain classifications shall produce
   no contradiction finding.
 - The JSON artifact shall retain `document_reviews` with the corpus, claim
-  spans, omissions, outcome scores and search history. Evidence ranges
+  spans, omissions, outcome scores and evidence selection trace. Evidence ranges
   describe what the judge read. They can include a whole document. The
   report can expose sensitive text even when the rule finds no problems.
   The next run shall capture the current files and directory membership.
 
 The source repository's `document-review` recipe shall plan the native rule
-against the current README and the rules, CLI and Markdown specifications.
-It shall make no provider calls. The live review instructions
-shall require a separate invocation with an explicit shared budget.
+without calling a provider. File overrides shall prioritize configuration and
+rule selection in the README and failure handling and spending decisions in
+the CLI reference. Each shall set a positive salience floor.
+The live review instructions
+shall require a separate `document-review-live` invocation with one shared budget.
 The [native review contract](decisions.md#approved-document-retrieval) defines
-claim selection, bounded discovery, Jev judgments, coverage, and failure behavior.
+claim selection, local retrieval, Jev judgments, coverage, and failure behavior.
 This opt-in command shall remain separate from the structured regression command
 and shall not become a recurring paid CI gate.
 
@@ -5893,8 +6141,8 @@ for rule-owned settings. Existing applicability restrictions on common controls
 shall be declared by the definition and enforced by core. The authoring schema
 shall reject unknown common fields and unknown rule-specific fields, including
 on disabled rules. Rules without options shall accept only an empty options
-object. An omitted `options` object shall be treated as `{}` and succeed only
-when the rule's required settings and defaults permit it.
+object. For enabled rules, treat omitted `options` as `{}` and validate the
+result. For disabled rules, validate options only when supplied.
 
 Preferred terminology declares its settings directly in the options object:
 

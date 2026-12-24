@@ -386,6 +386,16 @@ Run `omnicaliber test suite.json --case 'check the title'` to select an exact na
 For multiline text, replace the case's `text` field with `"fixture": "title.md"`.
 Save that file beside the suite. Keep `path` as `post.md` so the same overrides apply.
 
+<!-- TODO(release:0.18.0): Verify that the feature shipped. -->
+
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks this feature, [build the CLI from `main`](/how-to/build-cli/).
+
+Run `omnicaliber test --list suite.json` to see the case names in order.
+The command checks the suite without loading the configuration or reading fixture files.
+Run a separate command to use `--case` or `--budget`. The CLI rejects either option with `--list`.
+
 ### Preview configured references
 
 Run `omnicaliber reference preview post.md --project project.json` to inspect configured matches.

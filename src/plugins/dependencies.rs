@@ -133,7 +133,7 @@ impl Host {
             "plugin": plugin,
             "rule": id,
             "manifest": rule,
-            "options": settings.options,
+            "options": settings.effective_options(),
         });
         self.record_implementation(&mut facts, worker, Some(rule), cancellation);
         // Planning chooses inputs from every configured source, and the choice

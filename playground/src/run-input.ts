@@ -53,6 +53,10 @@ export async function runInput(
   const references = native.some((rule) =>
     rule.services.includes('project-files'),
   );
+  const files =
+    references || native.some((rule) => rule.analysis === 'linked-source')
+      ? linkedFiles(input, others)
+      : undefined;
   const options = {
     path: input.name,
     extracted_text: ['images', 'audio', 'documents'].includes(input.kind),
@@ -69,10 +73,8 @@ export async function runInput(
           ),
         }
       : undefined,
-    files:
-      references || native.some((rule) => rule.analysis === 'linked-source')
-        ? linkedFiles(input, others)
-        : undefined,
+    files,
+    checked_peers: Object.keys(files ?? {}),
   };
   const errors: string[] = [];
   let source = input.source;

@@ -461,7 +461,8 @@ async fn run(command: plugin_cli::Command) -> Result<u8, String> {
             suite,
             budget,
             case,
-        } => project_tests::run(&suite, budget, case.as_deref())
+            list,
+        } => project_tests::run(&suite, budget, case.as_deref(), list)
             .await
             .map_err(|error| escape_lines(&error)),
         Command::Pack(command) => packs::run(command).await,
@@ -2471,7 +2472,7 @@ omnicaliber rule list
 omnicaliber run-diff <old> <new> output-format=text|json
 omnicaliber server allow-config-commands root
 omnicaliber suggest <files> budget cache cache-namespace config env-file generation-config max-candidates model no-env-file no-ignore output-format=text|json plan rule
-omnicaliber test <suite> budget case"
+omnicaliber test <suite> budget case list"
         );
     }
 

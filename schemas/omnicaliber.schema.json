@@ -1141,6 +1141,13 @@
                 "null"
               ]
             },
+            "salience_context": {
+              "description": "Optional audience, project or company priorities for the selection model only.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "salience_floor": {
               "default": 0.0,
               "description": "Minimum salience a claim must score to reach the paid verifier, in\n`0.0..=1.0`. `0.0` (the default) filters nothing; raising it trades\ncoverage for cost. Model-specific, like every decision threshold.",
@@ -1226,6 +1233,21 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "salience_context": {
+          "description": "Optional audience, project or company priorities for the selection model only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "salience_floor": {
+          "default": 0.0,
+          "description": "Minimum importance score for retrieval. Zero keeps every suitable candidate.",
+          "format": "double",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
         },
         "scope": {
           "description": "Shared applicability, such as product, plan and period.",
@@ -1464,6 +1486,29 @@
           ],
           "type": "object"
         },
+        "Exception": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "reason"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "Relation": {
           "enum": [
             "equal",
@@ -1513,7 +1558,7 @@
               "default": [],
               "description": "Permit these names to occur only on this side.",
               "items": {
-                "type": "string"
+                "$ref": "#/$defs/options:omnicaliber~1name-sets/$defs/Exception"
               },
               "type": "array"
             },
@@ -1873,6 +1918,13 @@
               "maximum": 90,
               "minimum": 1,
               "type": "integer"
+            },
+            "salience_context": {
+              "description": "Optional audience, project or company priorities for the selection model only.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "salience_floor": {
               "default": 0.0,
@@ -6027,6 +6079,23 @@
         },
         "omnicaliber/date-interval": {
           "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
           "properties": {
             "allow_inline_suppression": {
               "default": true,
@@ -6066,13 +6135,27 @@
               "$ref": "#/$defs/severityPatch"
             }
           },
-          "required": [
-            "options"
-          ],
           "type": "object"
         },
         "omnicaliber/documentation": {
           "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
           "properties": {
             "allow_inline_suppression": {
               "default": true,
@@ -6112,13 +6195,27 @@
               "$ref": "#/$defs/severityPatch"
             }
           },
-          "required": [
-            "options"
-          ],
           "type": "object"
         },
         "omnicaliber/documentation-decision-model": {
           "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
           "properties": {
             "allow_inline_suppression": {
               "default": true,
@@ -6158,13 +6255,27 @@
               "$ref": "#/$defs/severityPatch"
             }
           },
-          "required": [
-            "options"
-          ],
           "type": "object"
         },
         "omnicaliber/em-dash-frequency": {
           "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
           "properties": {
             "allow_inline_suppression": {
               "default": true,
@@ -6204,9 +6315,6 @@
               "$ref": "#/$defs/severityPatch"
             }
           },
-          "required": [
-            "options"
-          ],
           "type": "object"
         },
         "omnicaliber/email-address-policy": {
@@ -6770,6 +6878,23 @@
         },
         "omnicaliber/fact-check-with-approved-sources": {
           "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
           "properties": {
             "allow_inline_suppression": {
               "default": true,
@@ -6809,13 +6934,27 @@
               "$ref": "#/$defs/severityPatch"
             }
           },
-          "required": [
-            "options"
-          ],
           "type": "object"
         },
         "omnicaliber/front-matter-schema": {
           "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
           "properties": {
             "allow_inline_suppression": {
               "default": true,
@@ -6855,9 +6994,6 @@
               "$ref": "#/$defs/severityPatch"
             }
           },
-          "required": [
-            "options"
-          ],
           "type": "object"
         },
         "omnicaliber/front-matter-truncated-value": {
@@ -6948,6 +7084,23 @@
         },
         "omnicaliber/html-description-length": {
           "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
           "properties": {
             "allow_inline_suppression": {
               "default": true,
@@ -6987,9 +7140,6 @@
               "$ref": "#/$defs/severityPatch"
             }
           },
-          "required": [
-            "options"
-          ],
           "type": "object"
         },
         "omnicaliber/html-description-required": {
@@ -7166,6 +7316,23 @@
         },
         "omnicaliber/html-title-length": {
           "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
           "properties": {
             "allow_inline_suppression": {
               "default": true,
@@ -7205,9 +7372,6 @@
               "$ref": "#/$defs/severityPatch"
             }
           },
-          "required": [
-            "options"
-          ],
           "type": "object"
         },
         "omnicaliber/html-title-required": {
@@ -7384,6 +7548,23 @@
         },
         "omnicaliber/json-schema": {
           "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
           "properties": {
             "allow_inline_suppression": {
               "default": true,
@@ -7423,13 +7604,27 @@
               "$ref": "#/$defs/severityPatch"
             }
           },
-          "required": [
-            "options"
-          ],
           "type": "object"
         },
         "omnicaliber/link-text-matches-destination": {
           "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
           "properties": {
             "allow_inline_suppression": {
               "default": true,
@@ -7469,13 +7664,27 @@
               "$ref": "#/$defs/severityPatch"
             }
           },
-          "required": [
-            "options"
-          ],
           "type": "object"
         },
         "omnicaliber/max-lines": {
           "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
           "properties": {
             "allow_inline_suppression": {
               "default": true,
@@ -7515,13 +7724,27 @@
               "$ref": "#/$defs/severityPatch"
             }
           },
-          "required": [
-            "options"
-          ],
           "type": "object"
         },
         "omnicaliber/name-sets": {
           "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
           "properties": {
             "allow_inline_suppression": {
               "default": true,
@@ -7561,9 +7784,6 @@
               "$ref": "#/$defs/severityPatch"
             }
           },
-          "required": [
-            "options"
-          ],
           "type": "object"
         },
         "omnicaliber/no-em-dash": {
@@ -7611,6 +7831,23 @@
         },
         "omnicaliber/numeric-bound": {
           "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
           "properties": {
             "allow_inline_suppression": {
               "default": true,
@@ -7650,9 +7887,6 @@
               "$ref": "#/$defs/severityPatch"
             }
           },
-          "required": [
-            "options"
-          ],
           "type": "object"
         },
         "omnicaliber/pdf-covered-text": {
@@ -7829,6 +8063,23 @@
         },
         "omnicaliber/preferred-terms": {
           "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
           "properties": {
             "allow_inline_suppression": {
               "default": true,
@@ -7868,9 +8119,6 @@
               "$ref": "#/$defs/severityPatch"
             }
           },
-          "required": [
-            "options"
-          ],
           "type": "object"
         },
         "omnicaliber/prose-placeholder": {
@@ -8004,6 +8252,23 @@
         },
         "omnicaliber/required-sections": {
           "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
           "properties": {
             "allow_inline_suppression": {
               "default": true,
@@ -8043,9 +8308,6 @@
               "$ref": "#/$defs/severityPatch"
             }
           },
-          "required": [
-            "options"
-          ],
           "type": "object"
         },
         "omnicaliber/stale-adr-reference": {
@@ -8523,6 +8785,23 @@
         },
         "omnicaliber/ubiquitous-language-decision-model": {
           "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
           "properties": {
             "allow_inline_suppression": {
               "default": true,
@@ -8562,13 +8841,27 @@
               "$ref": "#/$defs/severityPatch"
             }
           },
-          "required": [
-            "options"
-          ],
           "type": "object"
         },
         "omnicaliber/unique-values": {
           "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
           "properties": {
             "allow_inline_suppression": {
               "default": true,
@@ -8608,9 +8901,6 @@
               "$ref": "#/$defs/severityPatch"
             }
           },
-          "required": [
-            "options"
-          ],
           "type": "object"
         },
         "omnicaliber/unslop-decision-model": {
@@ -9112,9 +9402,6 @@
       "$ref": "#/$defs/structured"
     }
   },
-  "required": [
-    "rules"
-  ],
   "title": "OmniCaliber configuration",
   "type": "object"
 }

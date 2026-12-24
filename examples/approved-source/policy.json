@@ -4,6 +4,8 @@
       "options": {
         "references": ["examples/approved-source/contract.md"],
         "scope": "Enterprise support",
+        "salience_context": "Customers plan incident response around our support hours and contact channels.",
+        "salience_floor": 0.0,
         "max_claims": 4
       }
     }

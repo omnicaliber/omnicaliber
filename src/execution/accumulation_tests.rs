@@ -674,3 +674,39 @@ fn malformed_selections_fail_without_being_selected() {
             .contains("builtin/no-em-dash")
     );
 }
+
+#[test]
+fn applying_a_partial_baseline_reveals_the_unaccepted_group_member() {
+    use crate::{artifacts::evidence::Snapshot, finding_management::baseline::Baseline};
+    let member = |path: &str, peer: &str| {
+        let mut capture = capture(&["test/check"]);
+        let snapshot = Snapshot::new(b"x");
+        capture.capture_snapshot(snapshot.clone());
+        capture.record(&id("test/check"), [Ok(finding())]);
+        let input = InputSource {
+            evaluation: None,
+            source: "linked".into(),
+            path: peer.into(),
+            snapshot: Some(snapshot),
+            error: None,
+        };
+        capture.record_inputs([("test/check".into(), [(peer.into(), input)].into())].into());
+        capture.group_findings("test/check", path);
+        let mut report = run(capture);
+        report.identify(path);
+        report
+    };
+    let first = member("a.md", "b.md");
+    let partial = Baseline::from_report(&first).unwrap();
+    let mut report = first.merge(member("b.md", "a.md"));
+    ReportedGroups::default().retain_first(&mut report);
+    assert!(report.artifacts()[1].findings().is_empty());
+    let complete = Baseline::from_report(&report).unwrap();
+    partial.apply(&mut report).unwrap();
+    assert_eq!(report.gate(), Gate::Findings);
+    assert!(report.artifacts()[0].findings()[0].accepted());
+    assert!(!report.artifacts()[1].findings()[0].accepted());
+    complete.apply(&mut report).unwrap();
+    assert_eq!(report.gate(), Gate::Clean);
+    assert!(report.artifacts()[1].findings().is_empty());
+}

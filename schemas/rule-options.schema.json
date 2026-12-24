@@ -773,6 +773,13 @@
                 "null"
               ]
             },
+            "salience_context": {
+              "description": "Optional audience, project or company priorities for the selection model only.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "salience_floor": {
               "default": 0.0,
               "description": "Minimum salience a claim must score to reach the paid verifier, in\n`0.0..=1.0`. `0.0` (the default) filters nothing; raising it trades\ncoverage for cost. Model-specific, like every decision threshold.",
@@ -858,6 +865,21 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "salience_context": {
+          "description": "Optional audience, project or company priorities for the selection model only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "salience_floor": {
+          "default": 0.0,
+          "description": "Minimum importance score for retrieval. Zero keeps every suitable candidate.",
+          "format": "double",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
         },
         "scope": {
           "description": "Shared applicability, such as product, plan and period.",
@@ -1096,6 +1118,29 @@
           ],
           "type": "object"
         },
+        "Exception": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "reason"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "Relation": {
           "enum": [
             "equal",
@@ -1145,7 +1190,7 @@
               "default": [],
               "description": "Permit these names to occur only on this side.",
               "items": {
-                "type": "string"
+                "$ref": "#/properties/omnicaliber~1name-sets/$defs/Exception"
               },
               "type": "array"
             },
@@ -1505,6 +1550,13 @@
               "maximum": 90,
               "minimum": 1,
               "type": "integer"
+            },
+            "salience_context": {
+              "description": "Optional audience, project or company priorities for the selection model only.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "salience_floor": {
               "default": 0.0,

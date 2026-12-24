@@ -73,6 +73,97 @@ fn omitted_fields_inherit_and_new_rules_can_be_added() {
 }
 
 #[test]
+fn override_only_policy_matches_an_empty_base() {
+    use serde_json::json;
+    let id = "omnicaliber/required-sections";
+    let mut policy = json!({"overrides":[
+        {"files":["docs/**"],"rules":{id:{"options":{"names":["Usage"],"level":2}}}},
+        {"files":["docs/drafts/**"],"rules":{id:{"enabled":false}}}
+    ]});
+    let compile = |value| {
+        serde_json::from_value::<Config>(value)
+            .unwrap()
+            .compile(common::registry(), Path::new("/project"))
+            .unwrap()
+    };
+    let implicit = compile(policy.clone());
+    policy["rules"] = json!({});
+    let explicit = compile(policy);
+    for (file, active) in [
+        ("docs/a.md", true),
+        ("docs/drafts/a.md", false),
+        ("a.md", false),
+    ] {
+        let path = Path::new("/project").join(file);
+        let ids = |rules: Vec<omnicaliber_core::rules::Rule>| {
+            rules
+                .into_iter()
+                .map(|rule| rule.id().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let actual = ids(implicit.select(Some(&path), &[]).unwrap().builtin);
+        assert_eq!(
+            actual,
+            ids(explicit.select(Some(&path), &[]).unwrap().builtin)
+        );
+        assert_eq!(actual.iter().any(|rule| rule == id), active);
+        assert_eq!(
+            implicit.explain_rule(&path, id).unwrap(),
+            explicit.explain_rule(&path, id).unwrap()
+        );
+    }
+    assert!(serde_json::from_value::<Config>(json!({"rulse":{},"overrides":[]})).is_err());
+}
+
+#[test]
+fn disabling_alone_does_not_supply_options_for_reactivation() {
+    use serde_json::json;
+    let id = "omnicaliber/required-sections";
+    let mut policy = json!({"overrides":[{"files":["*.md"],"rules":{id:{"enabled":false}}}]});
+    let compile = |value| {
+        serde_json::from_value::<Config>(value)
+            .unwrap()
+            .compile(common::registry(), Path::new("/project"))
+    };
+    let report = compile(policy.clone())
+        .unwrap()
+        .explain_rule(Path::new("/project/a.md"), id)
+        .unwrap();
+    assert_eq!(report["enabled"], false);
+    assert!(report["options"].is_null());
+    policy["rules"] = json!({id:{"enabled":false}});
+    let patch = &mut policy["overrides"][0]["rules"][id];
+    patch["enabled"] = json!(true);
+    assert!(compile(policy.clone()).is_err());
+    policy["overrides"][0]["rules"][id]["options"] = json!({"names":["Usage"],"level":2});
+    assert!(compile(policy).is_ok());
+}
+
+#[test]
+fn disabled_worker_may_omit_options_but_supplied_options_are_checked() {
+    use serde_json::json;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/plugins");
+    for (entry, valid) in [
+        (json!({"enabled":false}), true),
+        (json!({"enabled":false,"options":{}}), false),
+        (json!({"enabled":false,"options":null}), false),
+        (json!({"enabled":true}), false),
+        (json!({"options":{"phrase":"runtime"}}), true),
+    ] {
+        let config: Config = serde_json::from_value(json!({
+            "plugins":[{"manifest":"phrases.json","version":"1.0.0"}],
+            "rules":{"phrases/avoid":entry}
+        }))
+        .unwrap();
+        assert_eq!(
+            config.compile(common::registry(), &root).is_ok(),
+            valid,
+            "{entry}"
+        );
+    }
+}
+
+#[test]
 fn all_overrides_are_validated_even_when_unmatched() {
     for entry in [
         r"{files: [], rules: {}}",
@@ -81,7 +172,7 @@ fn all_overrides_are_validated_even_when_unmatched() {
         r"{files: ['*.md'], exclude: ['!a.md'], rules: {}}",
         r"{files: ['/docs/*.md'], rules: {}}",
         r"{files: ['docs/*.md'], rules: {typo: {}}}",
-        r"{files: ['docs/*.md'], rules: {'omnicaliber/em-dash-frequency': {enabled: false}}}",
+        r"{files: ['docs/*.md'], rules: {'omnicaliber/em-dash-frequency': {enabled: true}}}",
         r"{files: ['docs/*.md'], rules: {'omnicaliber/em-dash-frequency': { options: { max_per_1000_words: -1 } }}}",
         r"{files: ['docs/*.md'], rules: {'omnicaliber/no-em-dash': { options: { schema: {} } }}}",
         r"{files: ['docs/*.md'], rules: {'omnicaliber/front-matter-schema': { options: { schema: {type: 'bogus'} } }}}",

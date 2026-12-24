@@ -2335,6 +2335,11 @@ fn suites_require_one_incomplete_member_and_report_withheld_findings() {
         "{}",
         outcome.stdout
     );
+    let actual = |path: &str| {
+        format!(
+            r#"actual {ACTIONS} Incomplete set workflows member {path} with reason "'broken' has no version""#
+        )
+    };
     for (key, value) in [
         ("set", "registry"),
         ("member", "ci/b.yml"),
@@ -2342,14 +2347,29 @@ fn suites_require_one_incomplete_member_and_report_withheld_findings() {
     ] {
         let mut wrong = cases.clone();
         wrong[1]["stop"][key] = json!(value);
-        assert_eq!(run(&wrong).code, Some(1));
+        let outcome = run(&wrong);
+        assert_eq!(outcome.code, Some(1));
+        let output = outcome.stdout;
+        assert!(output.contains(&actual("ci/d.yml")), "{output}");
+        assert!(output.contains("run completion: Partial"), "{output}");
+        if key == "reason_contains" {
+            assert!(output.contains(r#"reason containing "other""#), "{output}");
+        }
     }
     let mut changed = cases.clone();
     changed[1]["files"][2]["path"] = json!("./ci/d.yml");
     changed[1]["stop"]["member"] = json!("./ci/d.yml");
     assert_eq!(run(&changed).code, Some(0));
     changed[1]["files"] = json!([a, broken, file("ci/e.yml", "broken")]);
-    assert_eq!(run(&changed).code, Some(1));
+    let multiple = run(&changed);
+    assert_eq!(multiple.code, Some(1));
+    for path in ["ci/d.yml", "ci/e.yml"] {
+        assert!(
+            multiple.stdout.contains(&actual(path)),
+            "{}",
+            multiple.stdout
+        );
+    }
     changed[1]["files"] = json!([a, file("ci/d.yml", "broken\n      - uses: another")]);
     assert_eq!(run(&changed).code, Some(1));
     changed[1]["files"] = json!([a, file("ci/d.yml", "actions/checkout@v5")]);
@@ -3037,7 +3057,16 @@ else:
     );
     let mutated = check("[('P', '/pages/p.html')]\nMENUITEMS.append(('Gone', '/pages/gone.html'))");
     assert_eq!(mutated.findings(), Vec::<String>::new());
-    for run in [&appended, &grouped, &unknown, &conditional, &mutated] {
+    let aliased =
+        check("[('P', '/pages/p.html')]\nmenu = MENUITEMS\nmenu.append(('Gone', '/gone.html'))");
+    for run in [
+        &appended,
+        &grouped,
+        &unknown,
+        &conditional,
+        &mutated,
+        &aliased,
+    ] {
         assert_eq!(run.code, Some(2), "{}", run.stdout);
         assert!(
             run.failures().join(" ").contains("unreadable MENUITEMS"),

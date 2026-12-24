@@ -18,7 +18,9 @@ when the selected rules enable it. The CLI shall require `--budget` with
 prices for the configured decision model and `openai/gpt-4.1-mini` plus a
 finite run limit. Use the default OpenRouter endpoint. A custom endpoint or
 another provider shall fail before review. The CLI shall use the configured
-decision timeout for generation and reserve up to 2,048 output tokens.
+decision timeout for conflict localization and reserve up to 2,048 output
+tokens for that request. Evidence retrieval runs locally and makes no model
+calls. The generation budget covers localization if references disagree.
 
 ```sh
 omnicaliber check examples/approved-source/proposal.md \
@@ -1554,7 +1556,8 @@ names it (`configured`). An untouched default has `configured: false`. Report to
 discovery exclusion separately because explicit paths bypass it unless
 `check` uses `--force-exclude`. Include effective options with the winning
 JSON Pointer for supplied top-level keys and label values filled by the
-definition as defaults. Treat this output as private configuration.
+definition as defaults. If a disabled rule has no options, return `null` for
+`options` and an empty `option_sources` map. Treat this output as private configuration.
 The report shall say no checks ran. It cannot establish format eligibility,
 file-set membership or execution. Use `check --rule-coverage` for run evidence.
 
@@ -3601,7 +3604,22 @@ process credentials without reading dotenv files. With `--budget`, print one
 ledger to standard error after all cases, including failures. The sandbox-only
 policy rejects this command.
 
-Validate the whole suite structure and unique names before selection.
+Use `omnicaliber test --list SUITE` to print one case name per line in suite
+order. Reject names that require terminal escaping, including line breaks.
+Otherwise a newline and a literal `\n` could print alike and select different
+cases. Preserve literal backslashes. Reject `--case`
+and `--budget` with `--list`. Validate the whole suite structure and unique names
+before printing anything or selecting a case. A malformed suite shall give
+a diagnostic and exit 2. Listing exits 0 without loading configuration,
+fixtures, workers or services. It cannot certify that a case will run.
+
+Like [pytest collection](https://docs.pytest.org/en/stable/example/markers.html),
+discovery gives authors identifiers they can use to select tests. Keep the
+exact match from plugin suites. A substring filter like pytest's `-k` could
+run several cases and spend the model budget on the wrong one. A policy case
+can assert several rules, so listing a single rule beside its name would
+misrepresent the case.
+
 `--case` shall match one exact, case-sensitive name. Report the name and exit
 2 if none matches. Load fixture files and run checks only for selected
 cases. The selected case keeps its full policy, assertions and exit rules.
@@ -3623,14 +3641,23 @@ from the [assertion result](rules.md#expected-interruptions-in-either-suite).
 A matched interruption alone does not raise the exit status.
 Label each line paired with a severity, for example
 `expected [line 2 error], actual [line 1 warning]`. For an empty `findings`
-array suggest `"lines": []`. For a boolean `reuse_workers` in either suite,
-show a list of plugin IDs such as `"reuse_workers": ["phrases"]`.
+array suggest `"lines": []`. If `reuse_workers` has the wrong type or contains
+a non-string entry, both suite commands shall exit 2, report the JSON
+parser's line and column once and show `"reuse_workers": ["phrases"]`.
+
+[Serde](https://docs.rs/serde/latest/serde/de/trait.Visitor.html#tymethod.expecting)
+lets the reader describe the expected value. We put the example there
+and let the JSON parser supply the location. Wrapping a formatted error
+in a new parser error repeats the coordinates.
+[Visual Studio's Error List](https://learn.microsoft.com/en-us/visualstudio/ide/error-list-window?view=visualstudio)
+also separates the description from the line and column. We keep them
+together in one CLI message so authors can read it without a table.
 
 The Skills review read `[2 error]` as two errors.
 [Marceau, Fisler and Krishnamurthi](https://cs.brown.edu/people/sk/Publications/Papers/Published/mfk-mind-lang-novice-inter-error-msg/paper.pdf)
 found that novice programmers misinterpreted terminology and source
-highlighting in DrRacket. Their study did not test these labels. We use
-the reported misreading to choose the word `line` and follow the
+highlighting in DrRacket. Their study did not test these labels or repeated
+coordinates. We use the reported misreading to choose the word `line` and follow the
 [Rust compiler](https://rustc-dev-guide.rust-lang.org/diagnostics/diagnostic-structs.html)
 in giving concrete help. We leave the edit to the author because only
 they know which workers can safely handle another request.

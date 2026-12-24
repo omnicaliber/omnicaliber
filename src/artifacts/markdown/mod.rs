@@ -411,6 +411,10 @@ fn syntax<'d, 'a>(document: &'d Document<'a>) -> impl Iterator<Item = &'d NodeKi
 }
 
 impl ProseArtifact for crate::artifacts::markdown::Document<'_> {
+    fn prose_headings(&self) -> Option<&dyn super::headings::HeadingArtifact> {
+        Some(self)
+    }
+
     fn prose_regions(&self) -> Result<Vec<super::scopes::ProseRegion>, super::prose::ProseError> {
         use super::{
             headings::HeadingArtifact,

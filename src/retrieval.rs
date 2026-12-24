@@ -65,6 +65,9 @@ pub struct Evidence {
 pub struct Corpus {
     digest: String,
     documents: Vec<Evidence>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub(crate) titles: std::collections::BTreeMap<usize, String>,
 }
 
 /// Bounded search result. A miss never establishes semantic absence.
@@ -90,6 +93,8 @@ impl Corpus {
         let mut total = 0;
         let mut documents = Vec::new();
         let mut next_passage = 0;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut titles = std::collections::BTreeMap::new();
         for source in sources {
             total += source.text.len();
             if source.path.trim().is_empty()
@@ -101,12 +106,19 @@ impl Corpus {
             {
                 return Err("invalid, duplicate, empty, or oversized approved source".into());
             }
-            let excluded = if source.markdown {
-                excluded_sections(&source.text)
+            let headings = if source.markdown {
+                parse_headings(&source.text)
             } else {
                 Vec::new()
             };
-            let passages = sections(&source, &excluded, &mut next_passage);
+            let excluded = excluded_sections(&headings, source.text.len());
+            let passages = sections(&source, &headings, &excluded, &mut next_passage);
+            #[cfg(not(target_arch = "wasm32"))]
+            for (_, start, title) in headings {
+                if let Ok(index) = passages.binary_search_by_key(&start, |p| p.span.start) {
+                    titles.insert(passages[index].id, title);
+                }
+            }
             documents.push(Evidence {
                 id: documents.len(),
                 path: source.path,
@@ -128,7 +140,12 @@ impl Corpus {
         let digest = hash(
             &serde_json::to_vec(&("approved-corpus-v1", &documents)).map_err(|e| e.to_string())?,
         );
-        Ok(Self { digest, documents })
+        Ok(Self {
+            digest,
+            documents,
+            #[cfg(not(target_arch = "wasm32"))]
+            titles,
+        })
     }
 
     /// Digest of membership, bytes, authority, scope, and extraction version.
@@ -148,46 +165,58 @@ impl Corpus {
     /// Rejects unknown or duplicate passage IDs.
     pub fn select(&self, ids: &[usize]) -> Result<Vec<Evidence>, String> {
         let mut selected = std::collections::BTreeSet::new();
-        let all: std::collections::BTreeMap<_, _> = self
+        let all: Vec<_> = self
             .documents
             .iter()
             .flat_map(|doc| &doc.passages)
-            .map(|p| (p.id, p))
             .collect();
         for id in ids {
             if !selected.insert(*id) {
                 return Err("duplicate selected passage".into());
             }
-            if !all.contains_key(id) {
-                return Err("unknown selected passage".into());
-            }
-            if !all[id].selectable {
+            let passage = all.get(*id).ok_or("unknown selected passage")?;
+            if !passage.selectable {
                 return Err(
                     "select body sections; ancestor headings are included automatically".into(),
                 );
             }
         }
-        for passage in all.values() {
+        for passage in &all {
             if passage.ancestors.iter().any(|id| ids.contains(id)) {
                 selected.insert(passage.id);
             }
         }
         for id in ids {
-            selected.extend(&all[id].ancestors);
+            selected.extend(&all[*id].ancestors);
         }
         let mut evidence = Vec::new();
         for doc in &self.documents {
-            let mut doc = doc.clone();
-            doc.omitted = doc
+            let passages: Vec<_> = doc
+                .passages
+                .iter()
+                .filter(|p| selected.contains(&p.id))
+                .cloned()
+                .collect();
+            if passages.is_empty() {
+                continue;
+            }
+            let omitted = doc
                 .passages
                 .iter()
                 .filter(|p| !selected.contains(&p.id))
                 .map(|p| p.span.clone())
                 .collect();
-            doc.passages.retain(|p| selected.contains(&p.id));
-            if !doc.passages.is_empty() {
-                evidence.push(doc);
-            }
+            evidence.push(Evidence {
+                id: doc.id,
+                path: doc.path.clone(),
+                digest: doc.digest.clone(),
+                byte_length: doc.byte_length,
+                authority: doc.authority.clone(),
+                scope: doc.scope.clone(),
+                passages,
+                excluded: doc.excluded.clone(),
+                omitted,
+            });
         }
         Ok(evidence)
     }
@@ -219,35 +248,6 @@ impl Corpus {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl Search {
-    pub(crate) fn matching_sections<'a>(
-        &self,
-        corpus: &'a Corpus,
-    ) -> impl ExactSizeIterator<Item = (usize, &'a Passage)> {
-        let terms = self
-            .query
-            .split_whitespace()
-            .map(str::to_lowercase)
-            .collect();
-        let mut hits = Vec::new();
-        for &doc in &self.documents {
-            for passage in corpus.documents[doc]
-                .passages
-                .iter()
-                .filter(|p| p.selectable)
-            {
-                let score = match_score(std::slice::from_ref(passage), &terms);
-                if score > 0 {
-                    hits.push((std::cmp::Reverse(score), doc, passage));
-                }
-            }
-        }
-        hits.sort_by_key(|(score, _, _)| *score);
-        hits.into_iter().map(|(_, doc, passage)| (doc, passage))
-    }
-}
-
 fn match_score(passages: &[Passage], terms: &std::collections::BTreeSet<String>) -> usize {
     let text = passages
         .iter()
@@ -275,7 +275,9 @@ fn hash(bytes: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(bytes))
 }
 
-fn excluded_sections(source: &str) -> Vec<Range<usize>> {
+type Heading = (pulldown_cmark::HeadingLevel, usize, String);
+
+fn parse_headings(source: &str) -> Vec<Heading> {
     let mut headings = Vec::new();
     let mut current = None;
     for (event, span) in Parser::new(source).into_offset_iter() {
@@ -296,6 +298,10 @@ fn excluded_sections(source: &str) -> Vec<Range<usize>> {
             _ => {}
         }
     }
+    headings
+}
+
+fn excluded_sections(headings: &[Heading], source_len: usize) -> Vec<Range<usize>> {
     let mut excluded: Vec<Range<usize>> = Vec::new();
     for (i, (level, start, title)) in headings.iter().enumerate() {
         let word = title
@@ -311,23 +317,24 @@ fn excluded_sections(source: &str) -> Vec<Range<usize>> {
         let end = headings[i + 1..]
             .iter()
             .find(|(next, _, _)| next <= level)
-            .map_or(source.len(), |(_, offset, _)| *offset);
+            .map_or(source_len, |(_, offset, _)| *offset);
         excluded.push(*start..end);
     }
     excluded
 }
 
-fn sections(source: &Source, excluded: &[Range<usize>], next_id: &mut usize) -> Vec<Passage> {
+fn sections(
+    source: &Source,
+    headings: &[Heading],
+    excluded: &[Range<usize>],
+    next_id: &mut usize,
+) -> Vec<Passage> {
     let mut boundaries = vec![(0, 0)];
-    if source.markdown {
-        for (event, span) in Parser::new(&source.text).into_offset_iter() {
-            if let Event::Start(Tag::Heading { level, .. }) = event {
-                if span.start == 0 {
-                    boundaries.clear();
-                }
-                boundaries.push((span.start, level as usize));
-            }
+    for (level, start, _) in headings {
+        if *start == 0 {
+            boundaries.clear();
         }
+        boundaries.push((*start, *level as usize));
     }
     boundaries.push((source.text.len(), 0));
     let mut stack: Vec<(usize, usize)> = Vec::new();

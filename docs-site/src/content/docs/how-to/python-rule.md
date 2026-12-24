@@ -12,6 +12,12 @@ Use Python 3.14 or later. The worker does not need Rust.
 The examples use CLI 0.17.0 and `omnicaliber-worker` 0.17.0.
 Use `omnicaliber --version` to check the CLI version.
 
+The examples can use an earlier version.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+For ordinary releases, use the verified installer and worker versions together.
+Keep the previous pair while verification is pending.
+Release candidates have no installer tag. Keep the previous verified hook for those builds.
+
 A rule can also use only the standard library of Python 3.10 or later.
 [Read the status of an architecture decision record (ADR)](/how-to/spec-driven-development/#read-the-status-of-an-adr-from-its-text)
 shows a rule that does not use the package.

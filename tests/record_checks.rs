@@ -484,22 +484,27 @@ async fn code_rules_keep_record_identity_after_skips_and_errors() {
 
 #[test]
 fn configuration_validates_disabled_rules_and_describes_effective_bounds() {
-    for settings in [
+    let id = "omnicaliber/numeric-bound";
+    let disabled: Config = serde_json::from_value(json!({"rules":{id:{"enabled":false}}})).unwrap();
+    assert!(
+        disabled
+            .select(common::opt_in_registry(), &[])
+            .unwrap()
+            .is_empty()
+    );
+
+    for options in [
         json!({}),
         json!({"bounds":{"lower":"[","upper":"$.upper"}}),
         json!({"bounds":{"lower":"$.lower","upper":"$.upper","missing":"pass"}}),
     ] {
-        let mut settings = settings;
-        settings["enabled"] = json!(false);
-        let config = serde_json::from_value::<Config>(
-            json!({"rules":{"omnicaliber/numeric-bound":settings}}),
-        );
-        assert!(config.is_err() || config.unwrap().select(common::registry(), &[]).is_err());
+        let config: Config = serde_json::from_value(json!({
+            "rules": {id: {"enabled": false, "options": options}}
+        }))
+        .unwrap();
+        assert!(config.select(common::registry(), &[]).is_err(), "{options}");
     }
-    let rule = configured(
-        "omnicaliber/numeric-bound",
-        json!({"numeric_strings":true,"allow_equal":false}),
-    );
+    let rule = configured(id, json!({"numeric_strings":true,"allow_equal":false}));
     let params = serde_json::to_value(rule.options().clone()).unwrap();
     assert_eq!(params["bounds"]["allow_equal"], false);
     assert_eq!(params["bounds"]["numeric_strings"], true);

@@ -176,6 +176,8 @@ pub enum SourceRequirements {
     Comments,
     /// Extract declarations too when the language provides them.
     CommentsAndDeclarations,
+    /// Read source text and available declarations even in formats without comments.
+    SourceAndDeclarations,
     /// A Markdown or plain text document with optional Markdown directives.
     Document,
 }

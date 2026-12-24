@@ -148,6 +148,8 @@ pub struct Claim {
     /// Remaining source fragments supporting the assertion, in source order.
     /// Together with `span`, these retain the claim across inline markup.
     pub supporting_spans: Vec<Range<usize>>,
+    /// Paragraph identity within one extraction, for grouping eligible sentences.
+    pub paragraph: usize,
     /// The trimmed verifiable assertion.
     pub text: String,
     /// Whether the claim is objective, specific, and decidable.
@@ -171,6 +173,7 @@ impl Claim {
             id: ClaimId(id),
             span,
             supporting_spans: Vec::new(),
+            paragraph: id,
             text: text.into(),
             verifiable: true,
             open_world_suitable: None,
@@ -447,12 +450,13 @@ pub fn extract(
         ExtractionState::Failed
     };
     let mut overlay = ClaimOverlay::builder(state);
-    for (index, occurrence) in candidates.into_iter().enumerate() {
+    for (index, (paragraph, occurrence)) in candidates.into_iter().enumerate() {
         let mut claim = Claim::new(
             index,
             occurrence.spans[0].clone(),
             prose.text()[occurrence.text].to_owned(),
         );
+        claim.paragraph = paragraph;
         claim.supporting_spans = occurrence.spans.into_iter().skip(1).collect();
         let evidence = std::iter::once(&claim.span)
             .chain(&claim.supporting_spans)
@@ -473,13 +477,13 @@ fn extract_candidates(
     prose: &crate::artifacts::prose::ProseView,
     include: &impl Fn(usize) -> bool,
     analysis: &mut ClaimAnalysis,
-) -> Vec<crate::artifacts::prose::Occurrence> {
+) -> Vec<(usize, crate::artifacts::prose::Occurrence)> {
     let mut candidates = Vec::new();
-    for range in sentences(prose) {
+    for (paragraph, range) in sentences(prose) {
         match prose.occurrence(range) {
             Ok(occurrence) => {
                 if include(occurrence.spans[0].start) {
-                    candidates.push(occurrence);
+                    candidates.push((paragraph, occurrence));
                 } else {
                     analysis.suppressed_candidates += 1;
                 }
@@ -495,7 +499,7 @@ fn extract_candidates(
 
 /// Trimmed sentence ranges. A sentence never spans an adapter block break (a
 /// heading and its paragraph) or a blank line in plain-text and transcript prose.
-fn sentences(prose: &crate::artifacts::prose::ProseView) -> Vec<Range<usize>> {
+fn sentences(prose: &crate::artifacts::prose::ProseView) -> Vec<(usize, Range<usize>)> {
     static BLANK_LINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"\n[^\S\n]*\n\s*")
             .unwrap_or_else(|error| panic!("invalid built-in blank-line pattern: {error}"))
@@ -516,7 +520,7 @@ fn sentences(prose: &crate::artifacts::prose::ProseView) -> Vec<Range<usize>> {
                 let end = offset - (chunk.len() - chunk.trim_end().len());
                 // Punctuation alone, such as a Markdown table's `|`, states nothing.
                 if start < end && text[start..end].contains(char::is_alphanumeric) {
-                    ranges.push(start..end);
+                    ranges.push((paragraph_start, start..end));
                 }
             }
             paragraph_start = next;

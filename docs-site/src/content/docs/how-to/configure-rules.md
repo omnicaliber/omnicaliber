@@ -69,7 +69,18 @@ first entry in your `overrides` array.
 
 ## Enable a rule for some files
 
-A disabled entry still needs valid options. For example,
+<!-- TODO(release:0.18.0): Verify that the feature shipped. -->
+
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks this feature, [build the CLI from `main`](/how-to/build-cli/).
+
+You can omit the top-level `rules` key when you use only overrides.
+The default rules still apply.
+To turn off a rule, you can now set `"enabled": false` alone.
+Supply the required options when you enable it again.
+
+If you supply options for a disabled rule, supply all required settings. For example,
 `"omnicaliber/required-sections": {"enabled": false, "options": {"level": 2}}`
 fails because `names` is missing. Even an override that supplies names
 cannot repair the base. Save this correction as `omnicaliber.json`.

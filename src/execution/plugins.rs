@@ -117,7 +117,7 @@ impl Host {
             groups
                 .entry((plugin, inputs))
                 .or_default()
-                .push((id, &settings.options));
+                .push((id, settings.effective_options()));
         }
         let Some(source) = source else { return results };
         let captured = super::capture::Fragments::new(source);
@@ -216,9 +216,13 @@ impl Host {
             .prepare_rule_facts(id, path, source, facts, settings, cancellation)
             .await?;
         let (findings, outcomes) = self
-            .check_fact_inputs(id, &settings.options, &prepared, cancellation, |finding| {
-                fact_diagnostic(id, finding, self.rule_producer(id)?)
-            })
+            .check_fact_inputs(
+                id,
+                settings.effective_options(),
+                &prepared,
+                cancellation,
+                |finding| fact_diagnostic(id, finding, self.rule_producer(id)?),
+            )
             .await?;
         for outcome in outcomes {
             let message = format!("{}: {}: {}", outcome.target, outcome.status, outcome.reason);

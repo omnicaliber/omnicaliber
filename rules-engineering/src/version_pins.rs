@@ -48,10 +48,12 @@ impl RuleDefinition for Definition {
             docs: omnicaliber_core::rules::catalog::RuleDoc {
                 summary: "OmniCaliber release pins in one group disagree.",
                 rationale: "An update to the hook can leave a Python rule on an older worker.",
-                fix: "Select one release for the installer and worker. Update the pins and refresh the affected lock files.",
+                fix: r#"Choose one release for the installer and worker. Example configuration for a hook and a Python script:
+{"rules": {"omnicaliber/version-pins": {"enabled": true, "options": {"groups": [[".pre-commit-config.yaml", "rules.py"]]}}}}
+For a locked script, add `rules.py.lock` to the same group. Run `uv lock --script rules.py` and then `omnicaliber check rules.py.lock`."#,
                 limitations: &[
-                    "By default, only the root `.pre-commit-config.yaml` participates. Set `groups` to compare hook files, Python project dependencies and inline script dependencies.",
-                    "The check reads exact declarations. It cannot establish installed versions or runtime compatibility.",
+                    "By default, only the root `.pre-commit-config.yaml` participates. List each required file in `groups`. The rule checks all dependency groups in project TOML. A malformed requirement leaves the check incomplete even when the pins agree.",
+                    "The check reads exact declarations and resolved worker versions in configured uv script locks. It cannot establish installed versions or runtime compatibility.",
                     "For commit pins, supply verified full hashes in `revisions`. Unknown revisions and ranges leave the check incomplete.",
                 ],
             },
@@ -65,7 +67,7 @@ impl RuleDefinition for Definition {
             available_in_browser: true,
             supports_comment_bodies: false,
             on_by_default: false,
-            semantics: "2".into(),
+            semantics: "4".into(),
         }
     }
     fn validate(options: &mut Options) -> Result<(), String> {
@@ -80,13 +82,13 @@ impl RuleDefinition for Definition {
             for path in group {
                 if path.contains(['\\', ':', '*', '?'])
                     || path.split('/').any(|s| matches!(s, "" | "." | ".."))
-                    || ![".yaml", ".yml", ".toml", ".py"]
+                    || ![".yaml", ".yml", ".toml", ".py", ".py.lock"]
                         .iter()
                         .any(|suffix| path.ends_with(suffix))
                     || !seen.insert(path)
                 {
                     return Err(format!(
-                        "use a unique checkout-relative YAML, TOML or Python path for {path}"
+                        "use a unique checkout-relative YAML, TOML, Python or .py.lock path for {path}"
                     ));
                 }
             }
@@ -267,13 +269,16 @@ impl Pins<'_> {
             (source, 0)
         };
         let document = toml_edit::Document::parse(text).map_err(|e| e.to_string())?;
-        let table = if script {
+        let table: &dyn toml_edit::TableLike = if script {
             document.as_table()
         } else {
-            document
-                .get("project")
-                .and_then(toml_edit::Item::as_table)
-                .ok_or("expected a project table")?
+            if let Some(groups) = document.get("dependency-groups") {
+                self.dependency_groups(groups);
+            }
+            let Some(project) = document.get("project") else {
+                return Ok(());
+            };
+            project.as_table_like().ok_or("expected a project table")?
         };
         if !script
             && let Some(dynamic) = table.get("dynamic")
@@ -297,6 +302,113 @@ impl Pins<'_> {
         }
         Ok(())
     }
+
+    fn dependency_groups(&mut self, groups: &toml_edit::Item) {
+        let Some(table) = groups.as_table_like() else {
+            self.errors
+                .push("expected a dependency-groups table".into());
+            return;
+        };
+        // Every group participates. Validate includes without expanding shared subgraphs.
+        let mut includes = BTreeMap::new();
+        for (name, item) in table.iter() {
+            let targets = includes.entry(normalize(name)).or_insert_with(Vec::new);
+            let Some(deps) = item.as_array() else {
+                self.errors
+                    .push(format!("expected an array in dependency group {name}"));
+                continue;
+            };
+            for (index, dep) in deps.iter().enumerate() {
+                if let (Some(value), Some(span)) = (dep.as_str(), dep.span()) {
+                    if pyreq::Requirement::parse(value).is_err() {
+                        self.errors.push(format!(
+                            "invalid Python requirement in dependency group {name}[{index}]"
+                        ));
+                        continue;
+                    }
+                    self.requirement(value, span);
+                } else if let Some(target) = dep
+                    .as_inline_table()
+                    .filter(|t| t.len() == 1)
+                    .and_then(|t| t.get("include-group"))
+                    .and_then(toml_edit::Value::as_str)
+                {
+                    targets.push(normalize(target));
+                } else {
+                    self.errors.push(format!(
+                        "invalid requirement or include in dependency group {name}"
+                    ));
+                }
+            }
+        }
+        if includes.len() != table.len() {
+            self.errors
+                .push("ambiguous normalized dependency group names".into());
+        }
+        let mut incoming: BTreeMap<_, usize> = includes.keys().map(|k| (k, 0)).collect();
+        for target in includes.values().flatten() {
+            if let Some(count) = incoming.get_mut(target) {
+                *count += 1;
+            } else {
+                self.errors
+                    .push(format!("missing included dependency group {target}"));
+            }
+        }
+        let mut ready: Vec<_> = incoming
+            .iter()
+            .filter_map(|(&name, &n)| (n == 0).then_some(name))
+            .collect();
+        while let Some(name) = ready.pop() {
+            incoming.remove(name);
+            for target in &includes[name] {
+                if let Some(n) = incoming.get_mut(target) {
+                    *n -= 1;
+                    if *n == 0 {
+                        ready.push(target);
+                    }
+                }
+            }
+        }
+        if !incoming.is_empty() {
+            self.errors
+                .push("cycle in dependency group includes".into());
+        }
+    }
+
+    fn script_lock(&mut self, source: &str) -> Result<(), String> {
+        let document = toml_edit::Document::parse(source).map_err(|e| e.to_string())?;
+        let packages = document
+            .get("package")
+            .and_then(toml_edit::Item::as_array_of_tables)
+            .ok_or("expected [[package]] entries in uv script lock")?;
+        let mut worker = None;
+        for package in packages {
+            let Some(name) = package.get("name").and_then(toml_edit::Item::as_str) else {
+                self.errors
+                    .push("missing package name in uv script lock".into());
+                continue;
+            };
+            if normalize(name) == "omnicaliber-worker" && worker.replace(package).is_some() {
+                return Err("ambiguous worker resolution in uv script lock".into());
+            }
+        }
+        let version = worker
+            .ok_or("missing omnicaliber-worker in uv script lock")?
+            .get("version")
+            .ok_or("missing resolved worker version")?;
+        let (Some(value), Some(span)) = (version.as_str(), version.span()) else {
+            return Err("invalid resolved worker version".into());
+        };
+        self.add(value, span, false);
+        Ok(())
+    }
+}
+
+fn normalize(name: &str) -> String {
+    static SEPARATORS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new("[-_.]+").unwrap_or_else(|error| panic!("invalid name pattern: {error}"))
+    });
+    SEPARATORS.replace_all(name, "-").to_ascii_lowercase()
 }
 
 fn installer_repo(url: &str) -> bool {
@@ -343,6 +455,7 @@ impl Options {
         };
         let parsed = match path.rsplit_once('.').map(|(_, ext)| ext) {
             Some("yaml" | "yml") => pins.yaml(text),
+            Some("lock") => pins.script_lock(text),
             Some("py") => pins.toml(text, true),
             Some("toml") => pins.toml(text, false),
             _ => Err("unsupported version pin file".into()),
@@ -378,97 +491,61 @@ impl Options {
         else {
             return report;
         };
-        let local = self.pins(file.path, file.source, &mut report);
-        if let Some((first, others)) = local.split_first() {
-            for pin in others {
-                compare(
-                    &mut report,
-                    pin,
-                    file.path,
-                    first,
-                    RelatedLocation::SameArtifact(first.span.clone()),
-                );
-            }
-        }
-        // A range in the staged file must not hide conflicts between its peers.
-        let mut peer: Option<(&str, Pin, RelatedLocation)> = None;
-        for path in group.iter().filter(|p| *p != file.path) {
-            let target = match files.read(path) {
-                Linked::Found(target) => target,
-                failure => {
-                    report
-                        .errors
-                        .push(format!("cannot read required pin file {path}: {failure:?}").into());
-                    continue;
+        let mut releases: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut primary = None;
+        let mut related = Vec::new();
+        for path in group {
+            let peer = if path == file.path {
+                None
+            } else {
+                match files.read(path) {
+                    Linked::Found(target) => Some(target),
+                    failure => {
+                        report.errors.push(
+                            format!("cannot read required pin file {path}: {failure:?}").into(),
+                        );
+                        continue;
+                    }
                 }
             };
-            let pins = self.pins(path, &target.text, &mut report);
-            for pin in pins {
-                let location = target.cited(pin.span.clone());
-                if let Some(first) = local.first() {
-                    compare(&mut report, first, path, &pin, location);
-                } else if let Some((name, first, citation)) = &peer {
-                    if first.version != pin.version {
-                        mismatch(
-                            &mut report,
-                            0..0,
-                            &format!("{} at {name}:{}", first.version, first.line),
-                            path,
-                            &pin,
-                            vec![citation.clone(), location],
-                        );
-                    }
+            let text = peer
+                .as_ref()
+                .map_or(file.source, |target| target.text.as_ref());
+            for pin in self.pins(path, text, &mut report) {
+                let locations = releases.entry(pin.version).or_default();
+                let location = format!("{path}:{}", pin.line);
+                if locations.last() != Some(&location) {
+                    locations.push(location);
+                }
+                if let Some(target) = &peer {
+                    related.push(target.cited(pin.span));
+                } else if primary.is_none() {
+                    primary = Some(pin.span);
                 } else {
-                    peer = Some((path, pin, location));
+                    related.push(RelatedLocation::SameArtifact(pin.span));
                 }
             }
+        }
+        if releases.len() > 1 {
+            files.group_findings();
+            let versions = releases
+                .into_iter()
+                .map(|(version, paths)| format!("{version} at {}", paths.join(", ")))
+                .collect::<Vec<_>>()
+                .join("; ");
+            report.findings.push(Finding {
+                rule_id: omnicaliber_core::rule_id::RuleId::from_static(RULE),
+                finding_code: Some("mismatch".into()),
+                reference_type: None,
+                structured: None,
+                message: format!("OmniCaliber pins disagree: {versions}. Choose one release, align the installer and worker pins, and refresh affected locks."),
+                span: primary.unwrap_or(0..0),
+                related,
+                frequency: None,
+                confidence: None,
+                fix: None,
+            });
         }
         report
     }
-}
-
-fn compare(
-    report: &mut CheckResult,
-    here: &Pin,
-    path: &str,
-    other: &Pin,
-    location: RelatedLocation,
-) {
-    if here.version == other.version {
-        return;
-    }
-    mismatch(
-        report,
-        here.span.clone(),
-        &format!("{} here", here.version),
-        path,
-        other,
-        vec![location],
-    );
-}
-
-fn mismatch(
-    report: &mut CheckResult,
-    span: Range<usize>,
-    first: &str,
-    path: &str,
-    other: &Pin,
-    related: Vec<RelatedLocation>,
-) {
-    let message = format!(
-        "OmniCaliber is pinned to {first} and {} at {path}:{}. Update the installer and worker pins to the same release and refresh their locks.",
-        other.version, other.line
-    );
-    report.findings.push(Finding {
-        rule_id: omnicaliber_core::rule_id::RuleId::from_static(RULE),
-        finding_code: Some("mismatch".into()),
-        reference_type: None,
-        structured: None,
-        message,
-        span,
-        related,
-        frequency: None,
-        confidence: None,
-        fix: None,
-    });
 }

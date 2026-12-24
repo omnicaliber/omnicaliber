@@ -251,6 +251,83 @@ async fn internal_claim_is_withheld_and_never_sent() {
 }
 
 #[tokio::test]
+async fn selection_uses_only_eligible_neighbors_in_the_same_paragraph() {
+    let (url, requests) = server(
+        "authorization: bearer test-key",
+        5,
+        vec![("open_world_suitable", 0.95), ("salience", 0.2)],
+        false,
+    );
+    let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
+    let document = Document::parse(
+        "# Upgrade **guide**\n\nOld version. New default. Restart required.\n\n<!-- omnicaliber-disable-next-line omnicaliber/fact-check -->\n# Hidden heading\n\nSeparate paragraph.",
+    );
+    let rules = [common::rule(
+        "omnicaliber/fact-check",
+        json!({"fact_check": {"salience_floor": 0.5, "salience_context": "Integrators rely on defaults."}}),
+    )];
+    let report = lint_async(
+        &document,
+        &rules,
+        Services::new(Some(&client)),
+        &Cancellation::default(),
+    )
+    .await;
+    assert_eq!(findings(&report).len(), 5);
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 5);
+    assert!(!json!(*requests).to_string().contains("Hidden heading"));
+    let state = |text: &str| {
+        &requests
+            .iter()
+            .find(|r| r["state"]["claim"] == text)
+            .unwrap()["state"]
+    };
+    assert_eq!(
+        *state("New default."),
+        json!({
+            "claim":"New default.",
+            "heading":"Upgrade guide",
+            "salience_context":"Integrators rely on defaults.",
+            "previous_sentence":"Old version.",
+            "next_sentence":"Restart required."
+        })
+    );
+    assert!(state("Old version.").get("previous_sentence").is_none());
+    assert!(state("Restart required.").get("next_sentence").is_none());
+    assert!(state("Separate paragraph.").get("heading").is_none());
+}
+
+#[tokio::test]
+async fn a_suppressed_line_clears_the_entire_setext_heading() {
+    let (url, requests) = server(
+        "authorization: bearer test-key",
+        2,
+        vec![("open_world_suitable", 0.05), ("salience", 0.2)],
+        false,
+    );
+    let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
+    let document = Document::parse(
+        "Public.\nPrivate. <!-- omnicaliber-disable-line omnicaliber/fact-check -->\n===\n\nBody.",
+    );
+    let rules = [common::rule("omnicaliber/fact-check", json!({}))];
+    let report = lint_async(
+        &document,
+        &rules,
+        Services::new(Some(&client)),
+        &Cancellation::default(),
+    )
+    .await;
+    assert_eq!(findings(&report).len(), 2);
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    for request in requests.iter() {
+        assert!(request["state"].get("heading").is_none());
+        assert!(!request.to_string().contains("Private."));
+    }
+}
+
+#[tokio::test]
 async fn salience_floor_skips_a_low_salience_claim() {
     let (url, _requests) = server(
         "authorization: bearer test-key",
@@ -284,7 +361,7 @@ async fn salience_floor_skips_a_low_salience_claim() {
 async fn parallel_verifier_grounds_the_verdict_with_citations() {
     // Gate runs on the local Jev provider; the verdict runs on the Parallel
     // verifier, which authenticates with x-api-key and returns citations.
-    let (jev_url, _) = server(
+    let (jev_url, gate_requests) = server(
         "authorization: bearer test-key",
         1,
         vec![("open_world_suitable", 0.95), ("salience", 0.9)],
@@ -308,7 +385,7 @@ async fn parallel_verifier_grounds_the_verdict_with_citations() {
     let document = Document::parse(DOC);
     let rules = [common::rule(
         "omnicaliber/fact-check",
-        serde_json::json!({"fact_check": policy(Verifier::Parallel, 0.0)}),
+        json!({"fact_check": {"verifier": "parallel", "salience_context": "Company priority"}}),
     )];
     let findings = findings(
         &lint_async(
@@ -329,7 +406,12 @@ async fn parallel_verifier_grounds_the_verdict_with_citations() {
         "a grounded verdict carries its citation: {:?}",
         findings[0].related
     );
+    assert_eq!(
+        gate_requests.lock().unwrap()[0]["state"]["salience_context"],
+        "Company priority"
+    );
     let recorded = parallel_requests.lock().unwrap();
+    assert_eq!(recorded[0]["state"], json!({"claim": DOC.trim()}));
     // Parallel rejects unknown fields, so the model and the cache-only
     // dialect tag stay off the wire.
     let fields: Vec<_> = recorded[0].as_object().unwrap().keys().collect();

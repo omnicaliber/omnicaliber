@@ -697,6 +697,14 @@ impl Format {
     /// Recognize a path, including TypeScript declaration suffixes.
     #[must_use]
     pub fn from_path(path: impl AsRef<Path>) -> Option<Self> {
+        if path
+            .as_ref()
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .is_some_and(|name| name.ends_with(".py.lock"))
+        {
+            return Some(Self::Toml);
+        }
         Language::from_path(&path)
             .map(Self::Code)
             .or_else(|| Self::from_extension(path.as_ref().extension()?.to_str()?))

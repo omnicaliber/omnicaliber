@@ -45,8 +45,12 @@ pub struct RuleConfig {
     #[serde(default = "enabled")]
     pub enabled: bool,
     /// Rule-owned settings, validated by its registered typed factory.
-    #[serde(default = "empty_options")]
-    pub options: serde_json::Value,
+    #[serde(
+        default,
+        deserialize_with = "supplied_options",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub options: Option<serde_json::Value>,
     /// Whether source comments may hide this rule's findings.
     #[serde(default = "enabled")]
     pub allow_inline_suppression: bool,
@@ -80,11 +84,29 @@ fn empty_options() -> serde_json::Value {
     serde_json::json!({})
 }
 
+fn supplied_options<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<serde_json::Value>, D::Error> {
+    serde_json::Value::deserialize(d).map(Some)
+}
+
+impl RuleConfig {
+    pub(crate) fn effective_options(&self) -> &serde_json::Value {
+        static EMPTY: std::sync::LazyLock<serde_json::Value> =
+            std::sync::LazyLock::new(empty_options);
+        self.options.as_ref().unwrap_or(&EMPTY)
+    }
+
+    pub(crate) fn needs_option_validation(&self) -> bool {
+        self.enabled || self.options.is_some()
+    }
+}
+
 impl Default for RuleConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            options: empty_options(),
+            options: None,
             allow_inline_suppression: true,
             severity: None,
             confidence_threshold: None,
@@ -200,7 +222,7 @@ pub struct Config {
     #[serde(default)]
     pub overrides: Vec<OverrideConfig>,
     /// Settings keyed by stable rule ID.
-    #[serde(deserialize_with = "unique_map")]
+    #[serde(default, deserialize_with = "unique_map")]
     pub rules: BTreeMap<String, RuleConfig>,
     /// Shared decision-provider settings. Credentials come from the CLI environment.
     #[serde(default)]
@@ -350,7 +372,13 @@ impl Config {
                 self.source
                     .as_ref()
                     .and_then(|source| {
-                        source.diagnostic(override_index, id, &settings.options, path, &message)
+                        source.diagnostic(
+                            override_index,
+                            id,
+                            settings.effective_options(),
+                            path,
+                            &message,
+                        )
                     })
                     .unwrap_or(message)
             };
@@ -363,7 +391,13 @@ impl Config {
                 }
                 continue;
             };
-            registry.validate_with_location(id, settings.options.clone(), locate)?;
+            if settings.needs_option_validation() {
+                registry.validate_with_location(
+                    id,
+                    settings.effective_options().clone(),
+                    locate,
+                )?;
+            }
             if settings.projections.is_some() {
                 return Err(format!(
                     "{id}: projections are for worker rules; set this rule's selectors in options"
@@ -447,7 +481,7 @@ impl Config {
                 continue;
             }
             let rule = registry
-                .configure(id, settings.options.clone())?
+                .configure(id, settings.effective_options().clone())?
                 .with_inline_suppression(settings.allow_inline_suppression)
                 .with_known_rules(&known)
                 .with_unrequested(settings.unrequested && !selected.contains(id));
@@ -833,7 +867,7 @@ fn apply(rules: &mut BTreeMap<String, RuleConfig>, patches: &BTreeMap<String, Ru
             rule.enabled = enabled;
         }
         if let Some(options) = &patch.options {
-            rule.options.clone_from(options);
+            rule.options = Some(options.clone());
         }
         if let Some(allow) = patch.allow_inline_suppression {
             rule.allow_inline_suppression = allow;
@@ -1463,10 +1497,12 @@ impl ScopedConfig {
         }
         let settings = config.rules.get(id);
         let options = match (descriptor, settings) {
-            (Some(rule), Some(settings)) => {
-                rule.validate(settings.options.clone())?.options().clone()
-            }
-            (None, Some(settings)) => settings.options.clone(),
+            (_, Some(settings)) if !settings.needs_option_validation() => serde_json::Value::Null,
+            (Some(rule), Some(settings)) => rule
+                .validate(settings.effective_options().clone())?
+                .options()
+                .clone(),
+            (None, Some(settings)) => settings.effective_options().clone(),
             (_, None) => serde_json::Value::Null,
         };
         let pointer = sources
@@ -1475,7 +1511,7 @@ impl ScopedConfig {
         let mut option_sources = BTreeMap::new();
         if let (Some(values), Some(settings)) = (options.as_object(), settings) {
             for key in values.keys() {
-                let source = pointer.filter(|_| settings.options.get(key).is_some());
+                let source = pointer.filter(|_| settings.effective_options().get(key).is_some());
                 option_sources.insert(key, source.unwrap_or("default"));
             }
         }
@@ -1510,7 +1546,7 @@ impl ScopedConfig {
                 id.clone(),
                 RuleOrigin {
                     origin: if default { "default" } else { "rules" }.into(),
-                    options_pointer: (!rule.unrequested && rule.options != empty_options())
+                    options_pointer: (!rule.unrequested && rule.options.is_some())
                         .then(|| pointer("", id)),
                     configured_by: if rule.unrequested {
                         Vec::new()

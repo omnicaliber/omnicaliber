@@ -28,6 +28,13 @@ pub(crate) struct Options {
     #[serde(default = "default_limit")]
     #[schemars(range(min = 1, max = 128))]
     max_claims: usize,
+    /// Optional audience, project or company priorities for the selection model only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    salience_context: Option<String>,
+    /// Minimum importance score for retrieval. Zero keeps every suitable candidate.
+    #[serde(default)]
+    #[schemars(range(min = 0, max = 1))]
+    salience_floor: f64,
 }
 
 fn default_limit() -> usize {
@@ -53,6 +60,7 @@ impl RuleDefinition for Definition {
                 fix: "Compare the cited passages, check the scope and correct the promise or the approved policy.",
                 limitations: &[
                     "Select Markdown or plain text files and name each reference relative to the checkout root. Only selected sentences are checked. An unresolved comparison is not a contradiction.",
+                    "Use `salience_context` to describe what matters to readers. Only the selection model receives this context. The linter ranks passages in approved documents locally, without a model request.",
                     "Requires a budget for OpenRouter decisions and GPT-4.1 Mini. Use `--plan` to estimate selection before sending content. Executed JSON reports include approved text.",
                 ],
             },
@@ -66,7 +74,7 @@ impl RuleDefinition for Definition {
             available_in_browser: false,
             supports_comment_bodies: false,
             on_by_default: false,
-            semantics: "1".into(),
+            semantics: "2".into(),
         }
     }
 
@@ -78,6 +86,9 @@ impl RuleDefinition for Definition {
             || options.claim_contains.iter().any(|s| s.trim().is_empty())
         {
             return Err("scope and claim filters must contain text".into());
+        }
+        if !(0.0..=1.0).contains(&options.salience_floor) {
+            return Err("salience_floor must be finite and in [0, 1]".into());
         }
         let mut seen = std::collections::HashSet::new();
         for path in &options.references {
@@ -198,6 +209,8 @@ mod native {
         let policy = Policy {
             suppression_rule: Some(RuleId::from_static(ID)),
             max_claims: options.max_claims,
+            salience_context: options.salience_context,
+            salience_floor: options.salience_floor,
             claim_contains: options.claim_contains,
             ..Policy::default()
         };

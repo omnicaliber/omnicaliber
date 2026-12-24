@@ -24,9 +24,9 @@ omnicaliber check --config examples/name-sets/omnicaliber.json examples/name-set
 omnicaliber check --config examples/name-sets/omnicaliber.json examples/name-sets/quick.md
 ```
 
-The first check exits 0. The second exits 1 because only `quick.md` contains
-`--quiet`. Each check reads both files but reports names only where they occur
-in the checked file. Check both paths in CI, even if only one changed.
+Both commands exit 1 because only `quick.md` contains `--quiet`.
+Checking `reference.md` cites the option in `quick.md`. Checking both paths
+reports the missing option once.
 
 ## Try the fixes
 

@@ -150,6 +150,11 @@ pub struct SourceComment {
 
 /// Capability consumed by prose rules; each adapter owns eligibility and decoding.
 pub trait ProseArtifact: TextSource {
+    /// Optional heading provider for contextual prose checks.
+    fn prose_headings(&self) -> Option<&dyn super::headings::HeadingArtifact> {
+        None
+    }
+
     /// Complete structural regions for occurrence selection.
     ///
     /// # Errors

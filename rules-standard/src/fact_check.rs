@@ -26,7 +26,10 @@ impl RuleDefinition for Definition {
                 summary: "Extracts verifiable claims, withholds any that reference internal information, and reports a verdict (supported, contradicted, insufficient, or ambiguous) for each remaining claim, checked against the model's training data (Jev) or live web evidence with citations (Parallel).",
                 rationale: "A document can state confident facts that are wrong or unverifiable; checking them catches errors a style or schema rule never could, while the local egress gate keeps internal content off the external verifier.",
                 fix: "Correct or remove a contradicted claim, or cite a source. Raise salience_floor to check fewer, higher-value claims; a withheld claim was judged internal and never sent.",
-                limitations: &[omnicaliber_core::rules::catalog::MARKDOWN_PROSE_LIMITATION],
+                limitations: &[
+                    "Use `fact_check.salience_context` to tell the selection model which decisions readers make. For example, developers planning an upgrade need to know which defaults changed. The verifier receives only the claim.",
+                    omnicaliber_core::rules::catalog::MARKDOWN_PROSE_LIMITATION,
+                ],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Prose,
             services: omnicaliber_core::rule_services::RuleServices::of(&[
@@ -40,7 +43,7 @@ impl RuleDefinition for Definition {
             available_in_browser: true,
             supports_comment_bodies: false,
             on_by_default: false,
-            semantics: "1".into(),
+            semantics: "2".into(),
         }
     }
 

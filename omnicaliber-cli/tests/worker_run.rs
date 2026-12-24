@@ -1912,10 +1912,6 @@ async fn project_policy_distinguishes_levels_exemptions_and_silence() {
     let mut empty = cases.clone();
     empty[0]["expect"][0]["findings"] = json!([]);
     assert!(project.policy(empty, 2).await.contains(r#""lines": []"#));
-    let error = project
-        .policy_suite(json!({"cases":cases,"reuse_workers":true}), 2, &[])
-        .await;
-    assert!(error.contains(r#""reuse_workers": ["phrases"]"#), "{error}");
     let mut fewer = cases.clone();
     fewer[0]["expect"][0]["findings"]
         .as_array_mut()

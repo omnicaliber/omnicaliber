@@ -209,7 +209,7 @@ impl Manifest {
                         .entry(format!("{}/{name}", self.id))
                         .or_insert_with(|| {
                             let mut rule = RuleConfig::default();
-                            rule.options = options.clone();
+                            rule.options = Some(options.clone());
                             rule
                         });
                 }
