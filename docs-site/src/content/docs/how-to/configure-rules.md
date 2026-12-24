@@ -69,15 +69,9 @@ first entry in your `overrides` array.
 
 ## Enable a rule for some files
 
-<!-- TODO(release:0.18.0): Verify that the feature shipped. -->
-
-**Unreleased.** This notice applies before publication.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks this feature, [build the CLI from `main`](/how-to/build-cli/).
-
-You can omit the top-level `rules` key when you use only overrides.
+With CLI 0.18.0 or later, you can omit the top-level `rules` key when you use only overrides.
 The default rules still apply.
-To turn off a rule, you can now set `"enabled": false` alone.
+To turn off a rule, you can set `"enabled": false` alone.
 Supply the required options when you enable it again.
 
 If you supply options for a disabled rule, supply all required settings. For example,

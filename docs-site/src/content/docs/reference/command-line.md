@@ -22,6 +22,16 @@ Put options after the command. Use `omnicaliber check -- -draft.md` for a path t
 Use [`baseline-diff`](#check-a-baseline-after-an-upgrade) to compare accepted findings.
 Use [`run-diff`](#save-and-compare-runs) to compare the results of two checks.
 
+## Upgrade from 0.17.0 to 0.18.0
+
+Check your policy case names for line breaks and terminal control characters.
+The CLI rejects these names even when you select another case.
+
+A hook that checks one file can now report a name missing from the other file.
+Review [name comparisons](/how-to/sync-values/#compare-the-names-in-two-files) before you update a baseline.
+If you use `omnicaliber/version-pins`, check the [development dependencies](/how-to/pre-commit/#check-development-dependencies-and-a-script-lock) in every group.
+A malformed requirement gives exit code 2 even when the known pins agree.
+
 ## Upgrade from 0.16.0 to 0.17.0
 
 Replace these rule IDs in configuration files, `--rule` arguments and suppression comments.
@@ -386,13 +396,7 @@ Run `omnicaliber test suite.json --case 'check the title'` to select an exact na
 For multiline text, replace the case's `text` field with `"fixture": "title.md"`.
 Save that file beside the suite. Keep `path` as `post.md` so the same overrides apply.
 
-<!-- TODO(release:0.18.0): Verify that the feature shipped. -->
-
-**Unreleased.** This notice applies before publication.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks this feature, [build the CLI from `main`](/how-to/build-cli/).
-
-Run `omnicaliber test --list suite.json` to see the case names in order.
+With CLI 0.18.0 or later, run `omnicaliber test --list suite.json` to see the case names in order.
 The command checks the suite without loading the configuration or reading fixture files.
 Run a separate command to use `--case` or `--budget`. The CLI rejects either option with `--list`.
 
@@ -502,7 +506,7 @@ This command prints the inventory and leaves deferred resources for the batch co
 
 ## Find a case and inspect declarations
 
-Run these commands in `examples/file-sets` with CLI 0.17.0 and the matching Python worker.
+Run these commands in `examples/file-sets` with CLI 0.18.0 and the matching Python worker.
 
 ```sh
 omnicaliber plugin test-suite --list rules.cases.json

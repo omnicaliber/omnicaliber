@@ -351,7 +351,7 @@ shows how two commands can name the same file through different paths.
 
 ### Compare values in declarations
 
-Use CLI 0.17.0 and the matching worker package.
+Use CLI 0.18.0 and the matching worker package.
 Set `"requires": ["declarations"]` on each file set that needs declarations.
 Read `member.declarations` during `collect`.
 Use `member.declarationFact(part.evidence, value)` to attach the location of a literal to a fact.

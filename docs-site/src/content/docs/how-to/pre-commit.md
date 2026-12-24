@@ -27,7 +27,7 @@ Release candidates have no installer tag. Keep the previous verified hook for th
    ```yaml
    repos:
      - repo: https://github.com/omnicaliber/omnicaliber-pre-commit
-       rev: v0.17.0
+       rev: v0.18.0
        hooks:
          - id: omnicaliber
    ```
@@ -57,12 +57,12 @@ To change the version of the CLI, change `rev`.
 
 Compare your shell's CLI with the version installed by the tag in
 `rev`. For example, if the first command prints `omnicaliber 0.12.0` and
-the second prints `omnicaliber 0.17.0`, your standalone CLI is older.
+the second prints `omnicaliber 0.18.0`, your standalone CLI is older.
 Use the same tagged installer for maintenance commands such as `describe`.
 
 ```sh
 omnicaliber --version
-installer=git+https://github.com/omnicaliber/omnicaliber-pre-commit@v0.17.0
+installer=git+https://github.com/omnicaliber/omnicaliber-pre-commit@v0.18.0
 uvx --isolated --from "$installer" omnicaliber --version
 uvx --isolated --from "$installer" omnicaliber describe README.md
 ```
@@ -89,7 +89,7 @@ method.
 
 ## Check the hook and worker versions together
 
-Suppose the hook above uses `v0.17.0`. Your `pyproject.toml` still has this dependency.
+Suppose the hook above uses `v0.18.0`. Your `pyproject.toml` still has this dependency.
 
 ```toml
 [project]
@@ -105,19 +105,19 @@ Add this entry to `rules` in `omnicaliber.json5`.
 },
 ```
 
-Check the changed file with CLI 0.17.0.
+Check the changed file with CLI 0.18.0.
 
 ```sh
 omnicaliber check .pre-commit-config.yaml
 ```
 
 The finding shows both versions and the location in `pyproject.toml`.
-Change the dependency to `omnicaliber-worker==0.17.0` and update your lock file.
+Change the dependency to `omnicaliber-worker==0.18.0` and update your lock file.
 Run `omnicaliber check pyproject.toml` to check the pair again.
 
 For an inline Python dependency, replace `pyproject.toml` with the script path.
 
-An exact pin can include extras, as in `omnicaliber-worker[msgpack]==0.17.0`.
+An exact pin can include extras, as in `omnicaliber-worker[msgpack]==0.18.0`.
 The rule compares the version. It skips the `project.optional-dependencies` table.
 A version range or a condition on the requirement makes the check incomplete.
 
@@ -126,17 +126,12 @@ Use a separate group for each independent environment.
 
 If `rev` is a commit hash, keep the hash.
 Verify the release for that commit.
-In `options.revisions`, use the full lowercase hash as the key and `"0.17.0"` as the value for that release.
+In `options.revisions`, use the full lowercase hash as the key and `"0.18.0"` as the value for that release.
 Without this information, the check is incomplete.
 
 ### Check development dependencies and a script lock
 
-<!-- TODO(release:0.18.0): Verify that dependency groups and script locks shipped. -->
-
-**Unreleased.** This notice applies before publication.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks these checks, [build the CLI from `main`](/how-to/build-cli/).
-
+Use CLI 0.18.0 or later.
 Suppose your hook, development tools and script share a release.
 List the files in the rule's `options`.
 
@@ -174,12 +169,12 @@ If a rule imports
 ```yaml
 repos:
   - repo: https://github.com/omnicaliber/omnicaliber-pre-commit
-    rev: v0.17.0
+    rev: v0.18.0
     hooks:
       - id: omnicaliber
         args: ["--no-env-file", "--"]
         language_version: python3.14
-        additional_dependencies: ["omnicaliber-worker==0.17.0"]
+        additional_dependencies: ["omnicaliber-worker==0.18.0"]
 ```
 
 Omit `language_version` and `additional_dependencies` if the hook's Python environment does not need the worker.
@@ -188,7 +183,7 @@ Omit `language_version` and `additional_dependencies` if the hook's Python envir
 
 The hook installs the CLI. For a rule that uses the Python worker package,
 use the version that matches the CLI.
-For CLI 0.17.0, use Python 3.14 or later with `omnicaliber-worker==0.17.0`.
+For CLI 0.18.0, use Python 3.14 or later with `omnicaliber-worker==0.18.0`.
 [Add the dependency to the script](/how-to/python-rule/#run-a-single-file-with-uv)
 and set the worker command in the manifest. Make sure Git can find `uv` on `PATH`.
 The hook can then run the rule without an active virtual environment.
@@ -210,7 +205,7 @@ excluded file. To omit that file from a comparison, use the set's `exclude` arra
 
 ## Check a changed dependency
 
-Use either hook at version 0.17.0. If you change only `uv.lock`,
+Use either hook at version 0.18.0. If you change only `uv.lock`,
 a file-set rule can report a conflicting version in an unchanged Dockerfile.
 Keep `--` last in custom arguments, for example `args: ["--no-env-file", "--"]`.
 

@@ -140,14 +140,9 @@ Python set literals also work. Calls such as `frozenset(...)` and imported names
 Use `omnicaliber/name-sets` to compare a registry with its documentation.
 Try the [example with a quickstart and an option reference](https://github.com/omnicaliber/omnicaliber/blob/main/examples/name-sets/README.md).
 The quickstart uses `--quiet`, which the reference omits.
-With CLI 0.17.0, use plain strings in `allow_extra` and check both files.
 
-<!-- TODO(release:0.18.0): Verify that single-file checks, JSON registries, alias checks and exemption reasons shipped. -->
-
-**Unreleased.** Checking either file alone reports the missing option and cites its quickstart entry.
-You can also give a reason for each exemption.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks these features, [build the CLI from `main`](/how-to/build-cli/).
+With CLI 0.18.0 or later, check either file to find the missing option.
+The report cites the quickstart entry. You can also give a reason for each exemption.
 
 You can compare a JSON registry with a Markdown list.
 For example, use `"pattern": "(alpha|beta)"` on each side of an `equal` comparison.
