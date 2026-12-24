@@ -914,6 +914,19 @@ fn set_scope<'a>(run: &'a Run, paths: &Paths<'_>, rule: &str) -> Result<SetScope
     })
 }
 
+// A repair can move the evidence. Running fewer rules can change who collected it.
+fn collection_inputs(evidence: &Value) -> Value {
+    let mut inputs = evidence.clone();
+    if let Some(view) = inputs
+        .get_mut("semantic_view")
+        .and_then(Value::as_object_mut)
+    {
+        view.remove("spans");
+        view.remove("reused");
+    }
+    inputs
+}
+
 type VerifiedSets<'a> = Result<(SetScope<'a>, SetScope<'a>), String>;
 
 fn verify_sets<'a>(
@@ -936,7 +949,7 @@ fn verify_sets<'a>(
             .members
             .get(key)
             .ok_or_else(|| format!("member removed: {}", key.1))?;
-        if before != after {
+        if before != after && collection_inputs(before) != collection_inputs(after) {
             return Err(format!(
                 "collection inputs, policy or dependencies changed: {}",
                 key.1

@@ -135,7 +135,7 @@ fn reporting_applies_shared_policy_before_text_or_structured_output() -> Result<
                 result.exit_code(),
                 status,
                 "{severity}, {confidence}, structured={structured}: {:?}",
-                crate::escaped_errors(&result)
+                crate::escaped_errors(&result, false)
             );
             let reported = if structured {
                 visible_count(&command, &result)? > 0
@@ -143,7 +143,10 @@ fn reporting_applies_shared_policy_before_text_or_structured_output() -> Result<
                 !text(&command, &mut result).is_empty()
             };
             assert_eq!(reported, visible);
-            assert_eq!(crate::escaped_errors(&result).len(), usize::from(failed));
+            assert_eq!(
+                crate::escaped_errors(&result, false).len(),
+                usize::from(failed)
+            );
         }
     }
     Ok(())
@@ -159,7 +162,7 @@ fn failed_capture_preserves_valid_siblings_and_error_gate() -> Result<(), String
         captured(vec![invalid, finding(None)], false, false),
     )?;
     assert_eq!(result.exit_code(), 2);
-    assert_eq!(crate::escaped_errors(&result).len(), 1);
+    assert_eq!(crate::escaped_errors(&result, false).len(), 1);
     assert_eq!(visible_count(&command, &result)?, 1);
     Ok(())
 }
@@ -273,7 +276,10 @@ fn baseline_acceptance_hides_complete_findings_but_never_execution_failures() ->
         command.baseline = Some(Baseline::from_report(&accepted)?);
         let result = command.finish("input", captured(vec![finding(None)], failed, false))?;
         assert_eq!(result.exit_code(), if failed { 2 } else { 0 });
-        assert_eq!(crate::escaped_errors(&result).len(), usize::from(failed));
+        assert_eq!(
+            crate::escaped_errors(&result, false).len(),
+            usize::from(failed)
+        );
         assert_eq!(visible_count(&command, &result)?, usize::from(failed));
     }
     Ok(())
@@ -312,8 +318,8 @@ fn baseline_comparison_failure_preserves_valid_findings() -> Result<(), String> 
         captured(vec![finding(None)], false, false),
     )?;
     assert_eq!(result.exit_code(), 2);
-    assert_eq!(crate::escaped_errors(&result).len(), 1);
-    assert!(crate::escaped_errors(&result)[0].contains("baseline:"));
+    assert_eq!(crate::escaped_errors(&result, false).len(), 1);
+    assert!(crate::escaped_errors(&result, false)[0].contains("baseline:"));
     assert_eq!(visible_count(&command, &result)?, 1);
     Ok(())
 }

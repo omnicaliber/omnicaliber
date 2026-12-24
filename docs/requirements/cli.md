@@ -85,6 +85,7 @@ finalization on media or establishes that adapter output stays stable.
 - The CLI shall accept one or more literal file paths, or `-` for stdin once.
   Repeated stdin inputs shall fail. Text formats shall preserve original line
   endings and reject invalid UTF-8. Image inputs shall accept binary bytes.
+
 - Input detection and discovery shall use the shared core
   [format registry](../../src/formats.rs). Extension aliases shall be
   ASCII-case-insensitive, including `.jsonld` for JSON. A configuration's
@@ -93,7 +94,9 @@ finalization on media or establishes that adapter output stays stable.
   A named file with a missing or unknown extension shall fail
   ([unknown extensions](#unknown-extensions)). Recognition shall not grant capabilities that a runner
   or configured extractor cannot supply.
+
 - `--` shall allow filenames beginning with a hyphen.
+
 - Before checking, the CLI shall expand each input argument into concrete files,
   a discovery step kept separate from checking (the ripgrep lesson in
   [Comparison and rationale](#comparison-and-rationale); see the
@@ -104,6 +107,7 @@ finalization on media or establishes that adapter output stays stable.
   An existing path wins over glob interpretation, so a file whose name contains a
   metacharacter stays reachable by naming it. `-` stays stdin and is never
   expanded.
+
   - **Glob syntax** shall be the same `globset` matcher as path-scoped
     [overrides](rules.md#path-scoped-overrides): literal `/` separators, `**`
     required for descendant matching, case-sensitive, with a leading `/`,
@@ -204,18 +208,26 @@ finalization on media or establishes that adapter output stays stable.
   - A run on the whole project shall also report
     [overrides that match no file](rules.md#overrides-that-match-no-file).
     `--error-on unmatched-override` shall make that report fail the run.
+  - `--error-on missing-comparison-file` shall [audit configured name-sets paths](rules.md#audit-configured-paths)
+    even on a focused check. Report each failure as a `discovery_error`,
+    keep other findings and exit 2. Reject the flag with `--watch` because a
+    missing path outside the selected inputs can change without a watch event.
+
 - The CLI shall report individual files in argument order and skip repeated file keys.
   Each directory or glob expansion shall be ordered deterministically and
   deduplicated. An input read error shall still allow remaining files to be
   checked.
+
 - `--config PATH` shall select an explicit JSON or JSON5 configuration. Files
   whose extension is `.json5` use JSON5; other names use strict JSON. Otherwise
   the CLI shall search for `omnicaliber.json` or `omnicaliber.json5`, as
   specified in [configuration search](#configuration-search). Invalid or
   unreadable configuration, including a missing explicit file, shall fail.
+
 - Repeated `--rule ID` options and comma-separated IDs shall select rules as
   specified in [configuration](rules.md). `rule list` shall list the
   built-in IDs and exit successfully without requiring input files.
+
 - On `check`, explicit `--selection` requires `--rule`. The default, `strict`,
   rejects a disabled or unconfigured selection on any path. Use `configured` for
   [per-path selection](rules.md#path-scoped-overrides). For example,
@@ -225,6 +237,7 @@ finalization on media or establishes that adapter output stays stable.
   artifact `skipped` entries and SARIF as for format skips. Exit 0 on a clean
   check, 1 for blocking findings and 2 for a failed check or empty selection.
   Planning errors go to standard error before a report exists.
+
 - `rule explain <RULE>` shall print that rule's documentation (its identifier, the
   facts line of default severity, required analysis, and needed
   [services](rules.md#services-that-rules-need), the suite, maturity, default selection,
@@ -234,6 +247,7 @@ finalization on media or establishes that adapter output stays stable.
   exit status 2. Both catalog commands reject lint inputs and options.
   Adding [`--for FILE...`](#inspecting-a-disabled-rule) to `rule explain`
   selects configuration inspection. Only that form accepts `--config`.
+
 - Text-format diagnostics shall include path, resolved severity, rule ID,
   message, one-based line and byte column, and excerpt, as specified in
   [text layout](#original-evidence-reporting). A
@@ -242,15 +256,34 @@ finalization on media or establishes that adapter output stays stable.
   Aggregate findings shall include every supporting source fragment. Image
   diagnostics shall use the pixel evidence described in
   [Raster images and OCR](images.md).
+
+- For a failed decision request, `check` and [policy tests](#project-policy-tests)
+  shall retain the affected rule and the [provider diagnostic](decisions.md#http-failure-diagnostics).
+  Keep independent findings and mark the evaluation incomplete.
+  For HTTP 400, suggest checking `decisions.model` against the provider catalog
+  or local installation and checking request parameters. For Parallel, check
+  the request against its API. For 401 or 403, check credentials and permissions
+  or local endpoint access. For 429, wait or lower concurrency. For 5xx, check
+  service status and retry later. For other statuses, consult the provider docs.
+  These suggestions do not change automatic retries.
+
+  Barik et al.
+  found that difficulty reading compiler messages predicted task correctness
+  in an IDE study. Keep the setting and next action together so readers can
+  act without looking up a status code. The study did not test this wording
+  or measure whether it helps CLI users resolve provider errors.
+
 - Findings carry a severity resolved from configuration; see
   [Finding severity and confidence](rules.md#finding-severity-and-confidence).
   Only `error`-severity findings fail the run. Findings below their rule's
   confidence threshold shall be omitted unless `--show-low-confidence` is passed,
   and shall never affect the exit code.
+
 - Document, OCR, whole-image, and embedded-image reporting shall consume the
   [shared finding finalization](finding-management.md#finding-finalization).
   Renderers shall consume resolved decisions without computing policy gates.
   Output conversion failures shall exit 2 and retain valid sibling findings.
+
 - `--min-severity <info|warning|error>` shall hide any finding whose resolved
   severity is below the given level, defaulting to `info` so every reportable
   finding is shown. `--quiet` shall set the same threshold as `--min-severity error`; the two
@@ -327,10 +360,9 @@ interpret different labels for the root object.
 
 ### Quiet checks
 
-A hook can pass `readme.md` and `data.json` on every commit. With a heading
-rule, `omnicaliber check readme.md data.json` shall show a warning for a
-heading jump in Markdown without a notice about JSON. Repeating that notice
-can bury the warning. The same applies to stdin, discovery and watch mode.
+A heading rule can skip `data.json` while a schema rule checks it. The
+CLI shall omit the heading skip by default. If neither rule applies and
+the caller named `data.json`, the CLI shall warn that no content rule applies.
 
 - Checks shall omit routine [rule skip messages](rules.md#rules-that-cant-check-a-file)
   and counts by default at every severity. Both `--quiet` and
@@ -344,6 +376,39 @@ can bury the warning. The same applies to stdin, discovery and watch mode.
   errors, failures, unread text notices, discovery warnings and the error
   when an explicit `--rule` matches no input. Silence about routine skips
   gives no assurance that every rule checked every file.
+
+#### Named files without a content check
+
+For each complete artifact from a literal file argument, including a file
+list or hook, check the final rule selection. If it contains only suppression
+rules or is empty, emit one `no_applicable_rule` [command warning](#command-outcome)
+with the artifact path. Point the caller to override patterns and rules for
+the format. A PNG can complete `unused-suppression` without a visual review.
+A rule that examined an empty target set still counts, as does a file-set
+rule on a member. Failed checks keep their own diagnostics.
+
+Text shall show the warning on standard error even with `--quiet`. Watch
+shall repeat it only when the skip summary changes. Keep the gate, exit
+code, findings and per-rule skips unchanged. Omit the warning for plans,
+stdin, files found only by traversal and files removed by `--force-exclude`.
+A file named alongside a glob still qualifies. Check each file separately
+so a finding in Markdown cannot hide an unchecked image.
+
+[ESLint](https://eslint.org/docs/latest/use/configure/ignore#ignored-file-warnings)
+warns about a named ignored file and stays quiet during traversal. We use
+that distinction because the caller singled out a path. We keep exclusions
+separate because the CLI already reports how many named files it excluded.
+[Snyk Test](https://docs.snyk.io/developer-tools/snyk-cli/commands/test)
+exits 3 when it finds no supported project. We also distinguish missing
+coverage from a clean scan, but a mixed hook can legitimately include files
+outside every rule's scope. A warning preserves that workflow. Callers who
+require a particular rule can use `--rule`.
+
+[Johnson and colleagues](https://people.cs.gmu.edu/~johnsonb/docs/icse2013.pdf)
+found that false positives and warning presentation hindered adoption
+among developers they interviewed. That supports keeping coverage messages
+separate from defects. The interviews did not test image review or compare
+exit codes, and neither tool documents this exact mixed-file case.
 
 #### Evidence for quiet output
 
@@ -835,6 +900,7 @@ The JSON report from `check` shall carry a `command` object with two fields:
 | `kind`                   | Level                                                        | Other fields                               | SARIF array                      |
 | ------------------------ | ------------------------------------------------------------ | ------------------------------------------ | -------------------------------- |
 | `unmatched_override`     | `error` with `--error-on unmatched-override`, else `warning` | `override`, `applies`, `pattern`, `reason` | `toolConfigurationNotifications` |
+| `no_applicable_rule`     | `warning`                                                    | `path`                                     | `toolExecutionNotifications`     |
 | `redundant_path`         | `warning`                                                    | `path`, `alternate`                        | `toolExecutionNotifications`     |
 | `skipped_symlink`        | `error` with `--error-on skipped-symlink`, else `warning`    | `path`, `reason`                           | `toolExecutionNotifications`     |
 | `discovery_error`        | `error`                                                      | None                                       | `toolExecutionNotifications`     |
@@ -844,7 +910,7 @@ The JSON report from `check` shall carry a `command` object with two fields:
 For `redundant_path`, `path` is the first list entry for the path and
 `alternate` is the first different spelling.
 
-Each `discovery_error` message shall name the path and give the traversal error.
+Each `discovery_error` message shall name the path and give the traversal or comparison path error.
 If another argument matched no files, the report shall include a separate
 `discovery_error` for that argument so neither error hides the other.
 When a walk matches only skipped links, keep its empty-match error alongside
@@ -2237,6 +2303,31 @@ error for `--write-baseline`, because the run would overwrite that input.
 Optional assumptions, no-network planning, shared admission budgets, and usage
 reports follow the [accounting contract](accounting.md).
 
+For an ordinary check with `--budget`, keep the [cost summary](accounting.md#accounting-and-admission)
+on stderr even with `--quiet`, `--verbose` or `--accounting-report`. Quiet mode
+filters findings. A clean run can still cost money. Verbose mode adds cache
+details but never dumps requests. Use the report file for individual attempts,
+including on partial failure. This keeps JSON and SARIF findings on stdout
+intact. With `--plan`, the ledger itself is the result on stdout, with no
+execution summary. Watch sessions and policy tests keep one JSON ledger on
+stderr at session end because neither accepts a report path.
+
+The [Command Line Interface Guidelines](https://clig.dev/#output) recommend
+separating diagnostics from pipeline data and reducing output under `--quiet`.
+We follow the stream convention and keep the single cost line visible under
+the CLI's severity filter. [Claude Code's scripted mode](https://code.claude.com/docs/en/headless)
+includes estimated conversation and model totals in JSON and offers streamed
+events. We keep accounting in its own file so scripts can select it independently
+of the findings format. [Aider's options](https://aider.chat/docs/config/options)
+document single-message execution but give no quiet-mode cost guarantee.
+These product comparisons use published documentation, without testing specific
+installed versions.
+
+[Shneiderman (1996)](https://www.cs.umd.edu/~ben/papers/Shneiderman1996eyes.pdf)
+describes giving readers an overview and letting them request details.
+We adapt that visualization principle to the summary and report file.
+It supplies no evidence about which CLI stream or flag users prefer.
+
 ## Caching options
 
 Remote execution shall enable the [decision cache](decisions.md#persistent-decision-cache)
@@ -3064,6 +3155,36 @@ target and CPU compatibility across upgrades.
 
 ## Format views
 
+Choose the registration by what a consumer needs.
+
+- For mapped prose, register an adapter and select it by extension in
+  [custom formats](rules.md#custom-formats). For an unfamiliar text
+  manifest, a provider can instead require `source`, parse the original
+  bytes as UTF-8 and return located occurrences. The parser's structure
+  stays private. The [catalog example](../../examples/file-sets/README.md#share-a-dependency-collector)
+  uses this route without synthetic prose.
+- For a project interpretation, bind a
+  [semantic view](rules.md#semantic-views). It can interpret existing
+  structure such as parsed JSON. Only file-set workers can consume it.
+- For another artifact, select a registered derivation in `extractors`.
+  A semantic provider cannot register a new edge.
+
+### Someday
+
+- A shared syntax adapter would need a versioned structure, parse errors
+  and a mapping to original bytes before independent rules could use it.
+- A plugin derivation could declare source and target formats, an edge
+  name and a backend. Core would select the configured edge, validate
+  each child snapshot and map child ranges through the parent. A YAML
+  workflow could expose embedded Python this way. Report failed
+  extraction or mapping as incomplete. A hook declaration shows intent.
+  Proving execution needs a trace from the runner.
+- A built-in `name-sets` consumer would need a projection from roles and
+  fields to names, with an evidence handle per name. Missing fields or
+  incomplete coverage would block absence claims.
+
+### Registered routes
+
 A component may supply mapped prose for a new extension or provide
 `image-ocr` with a `recognition@1` view. Reject duplicate registrations,
 unknown view schemas, incomplete recognition and mismatched snapshots.
@@ -3559,6 +3680,35 @@ explicit `--output-format`, including `text`, shall override it. A failed
 reporter shall fall back to text and exit 2. A `--plan` run shall not start the
 reporter.
 
+#### Repeated worker launch failures
+
+When a program is missing, cannot start or exits without answering, the CLI
+shall group failures on standard error by worker ID and exact diagnostic.
+Include a file-set rule only when the same error prevented every member
+from returning a collection and no other failure needs reporting. Keep
+errors that a rule returns with its findings separate.
+
+Print the cause once. Count each failed document rule on each input and
+each affected set once. Count distinct paths separately. Name each rule
+and set. Show one path per rule or set and the number
+omitted. Offer `--verbose` to list every path. Keep each failure in the
+structured report. A later launch may succeed, so keep checking inputs,
+report completed findings regardless of earlier failures and exit 2.
+
+[Prometheus Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/#grouping)
+combines alerts while keeping affected instances visible. We follow that
+approach. Grouping by worker alone could hide a second cause.
+[Datadog Error Tracking](https://docs.datadoghq.com/real_user_monitoring/investigate_problems/triage_errors_and_crashes/error_grouping/)
+can ignore numbers and quoted text when matching messages. We keep both
+because a version or executable path can identify the repair.
+
+[He and colleagues](https://research.cuhk.edu.hk/en/publications/drain-an-online-log-parsing-approach-with-fixed-depth-tree-2/)
+evaluated Drain, a parser that learns patterns from log messages. We avoid
+inferring patterns here. A shared exit status and similar text cannot tell
+us whether two inputs triggered the same bug. Even identical diagnostics
+establish only what the host observed. These sources do not test which
+path sample helps CLI users diagnose a broken worker.
+
 ### Planning
 
 `--plan` shall start no worker and shall require `--budget`. It shall list the members of
@@ -3645,13 +3795,30 @@ array suggest `"lines": []`. If `reuse_workers` has the wrong type or contains
 a non-string entry, both suite commands shall exit 2, report the JSON
 parser's line and column once and show `"reuse_workers": ["phrases"]`.
 
+When a policy assertion fails, append each actual finding for that rule
+and fixture to the comparison. Include the line, column, severity and
+message. Escape line breaks and terminal controls so a message cannot
+start another result. Keep passing cases to the case name and path.
+
+For example, two names from `registry.py` can both point to line 1 in
+`names.md`. If the author expected one finding there, either name could
+be the extra one. Show both messages with their peer locations. Picking
+one would guess which name the author meant.
+
+Like the [Visual Studio Error List](https://learn.microsoft.com/en-us/visualstudio/ide/error-list-window?view=visualstudio),
+pair each description with its location and severity. Keep them together
+in one CLI message so authors can read it without a table.
+[ESLint RuleTester](https://eslint.org/docs/latest/integrate/nodejs-api#ruletester)
+lets authors assert a message or message ID. Keep messages out of the
+comparison so a wording change cannot break a line assertion.
+Becker and colleagues studied richer
+Java compiler messages for novices. Their study did not compare ways to
+display several policy findings at one location.
+
 [Serde](https://docs.rs/serde/latest/serde/de/trait.Visitor.html#tymethod.expecting)
 lets the reader describe the expected value. We put the example there
 and let the JSON parser supply the location. Wrapping a formatted error
 in a new parser error repeats the coordinates.
-[Visual Studio's Error List](https://learn.microsoft.com/en-us/visualstudio/ide/error-list-window?view=visualstudio)
-also separates the description from the line and column. We keep them
-together in one CLI message so authors can read it without a table.
 
 The Skills review read `[2 error]` as two errors.
 [Marceau, Fisler and Krishnamurthi](https://cs.brown.edu/people/sk/Publications/Papers/Published/mfk-mind-lang-novice-inter-error-msg/paper.pdf)

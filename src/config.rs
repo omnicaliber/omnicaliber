@@ -252,6 +252,12 @@ pub struct Config {
     pub(crate) plugins: Vec<Pin>,
     #[serde(skip)]
     pub(crate) component: Option<plugins::Manifest>,
+    #[serde(
+        default,
+        deserialize_with = "unique_map",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub(crate) semantic_views: BTreeMap<String, plugins::ViewBinding>,
     /// Adapter exports that read other file extensions, keyed by extension.
     #[serde(default, deserialize_with = "unique_map")]
     pub(crate) formats: BTreeMap<String, Selection>,
@@ -299,6 +305,7 @@ impl Default for Config {
             plugins: Vec::new(),
             component: None,
             formats: BTreeMap::new(),
+            semantic_views: BTreeMap::new(),
             adapters: BTreeMap::new(),
             sources: BTreeMap::new(),
             relationship_declarations: Vec::new(),
@@ -1011,7 +1018,7 @@ impl Config {
             let sets = sets
                 .iter()
                 .map(|(name, set)| {
-                    CompiledSet::new(set, root)
+                    CompiledSet::new(plugins.inventory(set)?, root)
                         .map(|set| (name.clone(), set))
                         .map_err(|error| format!("{id}: sets.{name}: {error}"))
                 })
@@ -1464,6 +1471,50 @@ impl ScopedConfig {
                 })
                 .clone()
         }
+    }
+
+    /// Explicit rule options and the index of the override that supplies them.
+    /// The base configuration has no index.
+    pub fn rule_option_sources<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> impl Iterator<Item = (Option<usize>, &'a serde_json::Value)> {
+        let base = self
+            .base
+            .rules
+            .get(id)
+            .and_then(|rule| rule.options.as_ref());
+        base.map(|options| (None, options)).into_iter().chain(
+            self.overrides
+                .iter()
+                .enumerate()
+                .filter_map(move |(index, entry)| {
+                    Some((Some(index), entry.rules.get(id)?.options.as_ref()?))
+                }),
+        )
+    }
+
+    /// Whether this source supplies the enabled rule's options for a path.
+    ///
+    /// # Errors
+    /// Rejects relative paths.
+    pub fn uses_rule_options(
+        &self,
+        path: &Path,
+        id: &str,
+        source: Option<usize>,
+    ) -> Result<bool, String> {
+        let mut enabled = self.base.rules.get(id).is_none_or(|rule| rule.enabled);
+        let mut effective = None;
+        for index in self.matching_overrides(Some(path))? {
+            if let Some(patch) = self.overrides[index].rules.get(id) {
+                enabled = patch.enabled.unwrap_or(enabled);
+                if patch.options.is_some() {
+                    effective = Some(index);
+                }
+            }
+        }
+        Ok(enabled && effective == source)
     }
 
     /// Explain one rule's configuration without selecting it for execution.

@@ -3600,3 +3600,446 @@ else:
         check.stderr
     );
 }
+
+#[test]
+fn worker_launch_errors_span_sets_and_documents_without_skipping_later_inputs() {
+    let project = Project::with_worker(
+        &["source"],
+        &["a.md", "b.md"],
+        r"
+if r['path'] in ['a.md', 'b.md']:
+    sys.exit('lock mismatch 17')
+if r['path'] == 'c.md':
+    sys.exit('lock mismatch 18')
+result = {'findings': [{'message': 'started later', 'location': {'kind': 'prose', 'span': {'start': 0, 'end': 3}}}]}
+",
+    );
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(project.0.path().join("project.json")).unwrap()).unwrap();
+    manifest["rules"]["document"] =
+        json!({"requires": ["prose"], "options_schema": {"type": "object"}});
+    project.write("project.json", manifest.to_string());
+    project.configure(&json!({
+        "project/check": {"sets": {"all": {"files": ["a.md", "b.md"]}}},
+        "project/document": {},
+        "omnicaliber/no-em-dash": {}
+    }));
+    for path in ["a.md", "b.md", "c.md", "d.md"] {
+        project.write(path, "One \u{2014} two.\n");
+    }
+    let check = |options: &[&str]| {
+        project.invoke_with_timeout(
+            &[
+                &["check", "--jobs", "1"][..],
+                options,
+                &["a.md", "b.md", "c.md", "d.md"],
+            ]
+            .concat(),
+        )
+    };
+    let text = check(&[]);
+    assert_eq!(text.code, Some(2), "{}", text.stderr);
+    for expected in [
+        "lock mismatch 17",
+        "lock mismatch 18",
+        "3 failures affecting 2 files",
+        "project/check set all: a.md",
+        "project/document: a.md",
+        "c.md: project/document",
+        "--verbose",
+    ] {
+        assert_eq!(text.stderr.matches(expected).count(), 1, "{}", text.stderr);
+    }
+    assert_eq!(text.stdout.matches("omnicaliber/no-em-dash").count(), 4);
+    assert!(text.stdout.contains("started later"), "{}", text.stdout);
+    let verbose = check(&["--verbose"]);
+    assert_eq!(verbose.stderr.matches("lock mismatch 17").count(), 1);
+    assert!(verbose.stderr.contains("b.md"), "{}", verbose.stderr);
+    let json = check(&["--output-format", "json"]);
+    assert_eq!(json.code, Some(2));
+    let report = json.report();
+    let artifacts = report["artifacts"].as_array().unwrap();
+    for artifact in &artifacts[..2] {
+        assert!(
+            artifact["failures"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("lock mismatch 17")
+        );
+    }
+    let members = report["file_sets"][0]["sets"]["all"]["members"]
+        .as_array()
+        .unwrap();
+    assert_eq!(members.len(), 2);
+    for member in members {
+        assert!(
+            member["error"]
+                .as_str()
+                .unwrap()
+                .contains("lock mismatch 17")
+        );
+    }
+}
+
+#[test]
+fn missing_programs_group_by_worker_and_leave_returned_errors_alone() {
+    let project = Project(tempfile::tempdir().unwrap());
+    let mut plugins = Vec::new();
+    for id in ["alpha", "beta", "gamma"] {
+        let manifest = format!("{id}.json");
+        let command = if id == "gamma" {
+            project.write(
+                "worker.py",
+                common::worker(
+                    id,
+                    r#"
+result = {'findings': [], 'errors': ['executable "missing-1228" not found on PATH']}
+"#,
+                ),
+            );
+            json!(["python3", "./worker.py"])
+        } else {
+            json!(["missing-1228"])
+        };
+        project.write(
+            &manifest,
+            json!({
+                "protocol": 2, "id": id, "version": "1.0.0", "command": command,
+                "rules": {"check": {"requires": ["source"], "options_schema": {"type": "object"}}}
+            })
+            .to_string(),
+        );
+        plugins.push(json!({"manifest": manifest, "version": "1.0.0"}));
+    }
+    project.write(
+        "omnicaliber.json",
+        common::only(json!({
+            "plugins": plugins,
+            "rules": {"alpha/check": {}, "beta/check": {}, "gamma/check": {}}
+        }))
+        .to_string(),
+    );
+    project.write("a.md", "One");
+    project.write("b.md", "Two");
+    let check = project.invoke_with_timeout(&["check", "a.md", "b.md"]);
+    assert_eq!(check.code, Some(2));
+    assert_eq!(
+        check.stderr.matches("2 failures affecting 2 files").count(),
+        2,
+        "{}",
+        check.stderr
+    );
+    for expected in [
+        "alpha/check",
+        "beta/check",
+        "a.md: gamma/check",
+        "b.md: gamma/check",
+    ] {
+        assert_eq!(
+            check.stderr.matches(expected).count(),
+            1,
+            "{}",
+            check.stderr
+        );
+    }
+}
+
+#[tokio::test]
+async fn watch_lists_all_failed_worker_paths_only_when_verbose() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let project = Project::with_worker(&["source"], &["*.md"], "sys.exit('broken launcher')");
+    project.write("a.md", "One");
+    project.write("b.md", "Two");
+    for verbose in [false, true] {
+        let mut command = tokio::process::Command::from(project.command(&["--watch", "a.md"]));
+        if verbose {
+            command.arg("--verbose");
+        }
+        let mut child = command
+            .kill_on_drop(true)
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+        let mut stderr = String::new();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while let Some(line) = lines.next_line().await.unwrap() {
+                if line == "omnicaliber: errors (see above)" {
+                    return;
+                }
+                stderr.push_str(&line);
+                stderr.push('\n');
+            }
+            panic!("watch stopped: {stderr}");
+        })
+        .await
+        .expect("watch cycle timed out");
+        assert_eq!(stderr.matches("broken launcher").count(), 1, "{stderr}");
+        assert!(stderr.contains("a.md"), "{stderr}");
+        assert_eq!(stderr.contains("b.md"), verbose, "{stderr}");
+        assert_eq!(stderr.contains("Use --verbose"), !verbose, "{stderr}");
+    }
+}
+
+fn operation_project() -> (Project, Value, String) {
+    let project = Project(tempfile::tempdir().unwrap());
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let contract = json!({"capability":"site/operation@1","schema":{
+        "type":"object","required":["method","path","role"],
+        "properties":{"method":{"enum":["GET","PUT"]},"path":{"type":"string"},
+                      "role":{"enum":["definition","reference"]}}
+    }});
+    let consumer = json!({"sets":{"definition":{"view":contract},"reference":{"view":contract}},
+        "options_schema":{"type":"object"}});
+    let provider = json!({"provides":contract,"sets":{
+        "definition":{"requires":["source"]},"reference":{"requires":["source"]}},
+        "options_schema":{"type":"object","required":["prefix"]}});
+    project.write(
+        "routes.json",
+        json!({
+            "id":"routes","protocol":2,"version":"1.0.0","command":["node","./routes.mts"],
+            "rules":{"read":provider,"check":consumer}
+        })
+        .to_string(),
+    );
+    project.write(
+        "docs.json",
+        json!({
+            "id":"docs","protocol":2,"version":"1.0.0","command":["python3","./docs.py"],
+            "rules":{"check":consumer}
+        })
+        .to_string(),
+    );
+    let script = r"import { appendFileSync } from 'node:fs';
+import { Worker, fileSetRule, Incomplete } from 'SDK';
+const options = value => value;
+await new Worker('routes','1.0.0',{
+ read: fileSetRule({options, *collect(member, options) {
+   appendFileSync(member.root+'/calls', member.set+' '+member.path+'\n');
+   for (const row of member.source.matchAll(/[^\n]+/g)) {
+     if (row[0] === 'fail') throw new Error('provider failed');
+     const [method, path] = row[0].split(' ');
+     if (!path?.startsWith('/')) { yield new Incomplete('dynamic route'); continue; }
+     yield member.sourceFact(row.index,row.index+row[0].length,
+        {method,path:options.prefix+path,role:member.set});
+   }
+ }}),
+ check: fileSetRule({options, *compare(sets) {
+   for (const fact of sets.definition.facts) {
+     if (fact.value.role === 'definition') yield fact.finding('known '+fact.value.path,{requiresComplete:[]});
+   }
+ }})
+}).serve();
+".replace("SDK",root.join("javascript/src/worker.ts").to_str().unwrap());
+    project.write("routes.mts", &script);
+    project.write(
+        "docs.py",
+        format!(
+            r#"import sys
+sys.path.insert(0, {})
+from omnicaliber_worker import Worker, FileSetRule
+def compare(sets, options):
+    for fact in sets["reference"].facts:
+        if not any(all(item.value[k] == fact.value[k] for k in ("method","path"))
+                   for item in sets["definition"].facts):
+            yield fact.finding("undefined " + fact.value["path"], requires_complete=["definition"])
+Worker("docs","1.0.0",{{"check":FileSetRule(compare=compare)}}).serve()
+"#,
+            json!(root.join("python"))
+        ),
+    );
+    let binding = |pattern: &str| json!({"provider":"routes/read","options":{"prefix":"/api"},"inventory":{"files":[pattern]}});
+    let sets = json!({"definition":{"view":"server"},"reference":{"view":"guides"}});
+    let config = common::only(json!({
+        "plugins":[{"manifest":"routes.json","version":"1.0.0"},{"manifest":"docs.json","version":"1.0.0"}],
+        "semantic_views":{"server":binding("app.txt"),"guides":binding("guide*.txt")},
+        "rules":{"routes/check":{"sets":sets},"docs/check":{"sets":sets}}
+    }));
+    project.write("app.txt", "GET /a\n");
+    project.write("guide.txt", "PUT /a\n");
+    (project, config, script)
+}
+
+#[test]
+fn semantic_view_crosses_processes_and_keeps_partial_evidence() {
+    let (project, mut config, script) = operation_project();
+    let run = |config: &Value| {
+        project.write("omnicaliber.json", config.to_string());
+        project.invoke_with_timeout(&["check", "--output-format", "json", "app.txt"])
+    };
+    let calls = project.0.path().join("calls");
+    for bad in [json!("missing"), json!("routes/check")] {
+        let mut invalid = config.clone();
+        invalid["semantic_views"]["server"]["provider"] = bad;
+        assert_eq!(run(&invalid).code, Some(2));
+    }
+    let mut invalid = config.clone();
+    invalid["semantic_views"]["server"]["options"] = json!({});
+    assert_eq!(run(&invalid).code, Some(2));
+    let server = config["semantic_views"]["server"].to_string();
+    let duplicate = config
+        .to_string()
+        .replace("\"server\":", &format!("\"server\":{server},\"server\":"));
+    project.write("omnicaliber.json", duplicate);
+    assert_eq!(
+        project.invoke_with_timeout(&["check", "app.txt"]).code,
+        Some(2)
+    );
+    assert!(!calls.exists());
+    let full = run(&config);
+    assert_eq!(full.code, Some(1), "{} {}", full.stderr, full.stdout);
+    assert_eq!(full.findings().len(), 2);
+    let count = || fs::read_to_string(&calls).unwrap().lines().count();
+    assert_eq!(count(), 2);
+    let report = full.report();
+    let view =
+        &report["file_sets"][1]["sets"]["definition"]["members"][0]["collection"]["semantic_view"];
+    assert_eq!(view["provider"], "routes/read");
+    assert_eq!(view["reused"], true);
+    assert_eq!(view["spans"][0][0]["end"], 6);
+    project.write("guide.txt", "GET /a");
+    project.write("guide2.txt", "GET /b");
+    let edited = run(&config);
+    assert!(
+        edited
+            .findings()
+            .contains(&"guide2.txt: undefined /api/b".into())
+    );
+    assert_eq!(count(), 5);
+    project.write("app.txt", "GET /a\nGET dynamic\nBAD /b\nfail");
+    let partial = run(&config);
+    assert_eq!(partial.code, Some(2));
+    assert_eq!(partial.findings(), ["app.txt: known /api/a"]);
+    for reason in ["dynamic route", "provider failed", "invalid occurrence"] {
+        assert!(
+            partial.stdout.contains(reason),
+            "{reason}: {}",
+            partial.stdout
+        );
+    }
+    assert_eq!(partial.report()["file_sets"][0]["withheld"], 1);
+    project.write("app.txt", "GET /a");
+    project.write(
+        "routes.mts",
+        script.replace("options.prefix+path", "'/new'+path"),
+    );
+    let changed = run(&config);
+    assert!(changed.findings().contains(&"app.txt: known /new/a".into()));
+    assert_ne!(
+        report["file_sets"][0]["identity"],
+        changed.report()["file_sets"][0]["identity"]
+    );
+    let binding = |pattern: &str| json!({"provider":"routes/read","options":{"prefix":"/api"},"inventory":{"files":[pattern]}});
+    config["semantic_views"]["alternate"] = binding("app.txt");
+    config["semantic_views"]["alternate"]["options"]["prefix"] = json!("/other");
+    config["rules"]["routes/check"]["sets"]["definition"]["view"] = json!("alternate");
+    let additional_calls = |config: &Value| {
+        let before = count();
+        assert_eq!(run(config).code, Some(1));
+        count() - before
+    };
+    assert_eq!(additional_calls(&config), 4);
+    config["semantic_views"]["alternate"] = binding("app.txt");
+    assert_eq!(additional_calls(&config), 3);
+    config["semantic_views"]["alternate"] = binding("app*.txt");
+    assert_eq!(additional_calls(&config), 4);
+    config["semantic_views"]["guides"] = binding("app.txt");
+    assert_eq!(additional_calls(&config), 3);
+}
+
+#[test]
+fn semantic_view_rejects_stale_and_out_of_bounds_occurrences_individually() {
+    let project = Project::example();
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(project.0.path().join("project.json")).unwrap()).unwrap();
+    let contract = manifest["rules"]["catalog"]["provides"].clone();
+    project.write("read.json",json!({
+        "id":"read","protocol":2,"version":"1.0.0","command":["python3","./read.py"],
+        "rules":{"catalog":{"sets":{"manifests":{"requires":["source"]}},"provides":contract,"options_schema":{}}}
+    }).to_string());
+    project.write("read.py",common::worker("read",r#"def fact(snapshot,end):
+    value = dict(ecosystem="npm",package="typescript",section="catalog",family="TS",constraint="*",version=None,pin_kind="other")
+    return dict(value=dict(snapshot=snapshot,occurrence=value),location=dict(kind="source",span=dict(start=0,end=end)))
+s = r['snapshot']
+result = dict(facts=[fact(dict(s,digest='stale'),1),fact(s,99),fact(s,1)],errors=[])"#));
+    let config = common::only(json!({
+        "plugins":[{"manifest":"project.json","version":"1.0.0"},{"manifest":"read.json","version":"1.0.0"}],
+        "semantic_views":{"tools":{"provider":"read/catalog","options":{},"inventory":{"files":["deps.txt"]}}},
+        "rules":{"project/pin-browser-tools":{"sets":{"manifests":{"view":"tools"}}}}
+    }));
+    project.write("omnicaliber.json", config.to_string());
+    project.write("deps.txt", "*");
+    let check = || project.invoke_with_timeout(&["check", "--output-format", "json", "deps.txt"]);
+    let run = check();
+    assert_eq!(run.code, Some(2));
+    assert_eq!(run.findings().len(), 1);
+    assert!(run.stdout.contains("stale occurrence snapshot"));
+    assert!(run.stdout.contains("source span"));
+    manifest["rules"]["pin-browser-tools"]["sets"]["manifests"]["view"]["schema"] = json!({});
+    project.write("project.json", manifest.to_string());
+    assert!(check().stderr.contains("incompatible provider"));
+}
+
+#[test]
+fn semantic_view_catalog_feeds_both_package_rules() {
+    let project = Project::example();
+    let binding = json!({"view":"tools"});
+    project.configure_all(&json!({
+        "semantic_views":{"tools":{"provider":"project/catalog","options":{"families":{
+            "typescript":"TypeScript","playwright":"Playwright","@playwright/test":"Playwright"
+        }},"inventory":{"files":["tools.pins"]}}},
+        "rules":{
+            "project/pin-browser-tools":{"sets":{"manifests":binding}},
+            "project/align-browser-tools":{"sets":{"manifests":binding}}
+        }
+    }));
+    project.write(
+        "tools.pins",
+        "typescript ^1\nplaywright 1.2.3\n@playwright/test 1.2.4\n",
+    );
+    let run = project.invoke_with_timeout(&["check", "--output-format", "json", "tools.pins"]);
+    assert_eq!(run.code, Some(2), "{} {}", run.stderr, run.stdout);
+    assert_eq!(run.findings().len(), 2, "{}", run.stdout);
+    assert!(run.stdout.contains("Playwright pins differ"));
+    assert!(run.stdout.contains("Pin typescript"));
+}
+
+#[test]
+fn semantic_view_verifies_a_longer_pin_on_a_focused_rerun() {
+    let project = Project::example();
+    let settings = json!({"sets":{"manifests":{"view":"tools"}}});
+    project.configure_all(&json!({
+        "semantic_views":{"tools":{"provider":"project/dependencies","options":{
+            "families":{"typescript":"TypeScript"}
+        },"inventory":{"files":["package.json"]}}},
+        "rules":{"project/align-browser-tools":settings,"project/pin-browser-tools":settings}
+    }));
+    project.write("package.json", r#"{"dependencies":{"typescript":"^7"}}"#);
+    let before =
+        project.invoke_with_timeout(&["check", "--save-run", "before.run", "package.json"]);
+    assert_eq!(before.code, Some(2), "{}", before.stderr);
+    project.write(
+        "package.json",
+        r#"{"dependencies":{"typescript":"7.0.10"}}"#,
+    );
+    let after = project.invoke_with_timeout(&[
+        "check",
+        "--rule",
+        "project/pin-browser-tools",
+        "--save-run",
+        "after.run",
+        "package.json",
+    ]);
+    assert_eq!(after.code, Some(0), "{}", after.stderr);
+    let diff = project
+        .invoke_with_timeout(&[
+            "run-diff",
+            "before.run",
+            "after.run",
+            "--output-format",
+            "json",
+        ])
+        .report();
+    assert_eq!(diff["counts"]["resolved"], 1, "{diff}");
+}

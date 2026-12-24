@@ -308,10 +308,12 @@ fn toggle_selection_preserves_identity_and_rejects_frequency_options() {
         "omnicaliber/svg-aspect-ratio",
         "omnicaliber/svg-unique-ids",
         "omnicaliber/svg-visual-decision-model",
+        "omnicaliber/svg-pie-chart-decision-model",
         "omnicaliber/repeated-sentence",
         "omnicaliber/prose-placeholder",
         "omnicaliber/unused-suppression",
         "omnicaliber/image-visual-decision-model",
+        "omnicaliber/image-pie-chart-decision-model",
         "omnicaliber/image-alt-decision-model",
     ] {
         let config: Config =

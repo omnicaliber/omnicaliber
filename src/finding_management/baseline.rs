@@ -554,9 +554,16 @@ fn report_revision(
         representation: format!("{snapshot}:{representation}"),
         evaluations,
         occurrences,
+        // Each selected rule has its own completion flag above. Only failures
+        // outside those scopes invalidate the entire source revision.
         failures: artifact
             .failures()
             .iter()
+            .filter(|failure| {
+                failure
+                    .rule_id()
+                    .is_none_or(|id| !artifact.selected().contains(id))
+            })
             .map(|f| f.message.clone())
             .collect(),
     })

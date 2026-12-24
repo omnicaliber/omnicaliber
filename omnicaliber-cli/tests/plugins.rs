@@ -831,6 +831,81 @@ fn published_baseline_without_source_evidence_is_invalid() {
     assert!(error.contains("evidence"), "{error}");
 }
 
+#[tokio::test]
+async fn worker_startup_failure_preserves_only_proven_source_matches() {
+    let fixture = Fixture::new();
+    fixture.edit("policy.json", |value| {
+        value["rules"]["omnicaliber/no-em-dash"] = json!({});
+    });
+    let check = |option: &'static str| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command.kill_on_drop(true).current_dir(&fixture.0).args([
+            "check",
+            "--no-env-file",
+            "--config",
+            "policy.json",
+            "--output-format",
+            "json",
+            option,
+            "accepted.json",
+            "a.md",
+        ]);
+        async move {
+            tokio::time::timeout(Duration::from_secs(30), command.output())
+                .await
+                .expect("CLI exceeded 30 seconds")
+                .unwrap()
+        }
+    };
+    let input = fixture.0.join("a.md");
+    let baseline = fixture.0.join("accepted.json");
+    fs::write(&input, "Old \u{2014} text.\n").unwrap();
+    let written = check("--write-baseline").await;
+    assert!(written.status.success(), "{written:?}");
+    let original = fs::read(&baseline).unwrap();
+
+    fs::write(
+        fixture.0.join("worker.py"),
+        "raise SystemExit('stale lock')\n",
+    )
+    .unwrap();
+    for (second, lines) in [("New", vec![2]), ("Old", vec![1, 2])] {
+        fs::write(
+            &input,
+            format!("Old \u{2014} text.\n{second} \u{2014} text.\n"),
+        )
+        .unwrap();
+        let output = check("--baseline").await;
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["gate"], "error");
+        let artifact = &report["artifacts"][0];
+        assert_eq!(
+            artifact["failures"][0]["extension"], "fixture/check",
+            "{report}"
+        );
+        assert!(
+            artifact["failures"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("stale lock")
+        );
+        let found: Vec<_> = artifact["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| finding["fragments"][0]["line"].as_u64().unwrap())
+            .collect();
+        assert_eq!(found, lines, "{report}");
+        assert_eq!(
+            artifact["comparison"]["matches"][0]["accepted"],
+            second == "New"
+        );
+    }
+    assert_eq!(check("--write-baseline").await.status.code(), Some(2));
+    assert_eq!(fs::read(baseline).unwrap(), original);
+}
+
 #[test]
 fn mixed_cli_baseline_matches_native_and_never_overwrites_on_incomplete_work() {
     let fixture = Fixture::new();

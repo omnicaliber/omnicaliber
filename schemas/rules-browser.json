@@ -1869,6 +1869,39 @@
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
     },
+    "fix": "Consider a bar chart for precise comparisons. A pie chart can suit a simple part-to-whole comparison.",
+    "fix_safety": null,
+    "id": "omnicaliber/image-pie-chart-decision-model",
+    "limitations": [],
+    "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
+    "on_by_default": false,
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Readers can compare values more precisely when bars share a baseline.",
+    "semantics": "1",
+    "services": [
+      "decision-model"
+    ],
+    "severity": "warning",
+    "suite": "standard",
+    "summary": "A decision model warns when the PNG primarily shows a pie or doughnut chart.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": true
+  },
+  {
+    "analysis": "image-pixels",
+    "asynchronous": true,
+    "attribution": "OmniCaliber",
+    "availability": {
+      "available": false,
+      "reason": "this analysis or host service is unavailable in the browser"
+    },
     "fix": "Regenerate or edit the image to remove the flagged defect. This is an experimental review threshold.",
     "fix_safety": null,
     "id": "omnicaliber/image-visual-decision-model",
@@ -1884,7 +1917,7 @@
       "type": "object"
     },
     "rationale": "These are visible defects in generated or captured images that OCR and markup checks cannot see.",
-    "semantics": "1",
+    "semantics": "2",
     "services": [
       "decision-model"
     ],
@@ -2856,6 +2889,39 @@
     "supports_confidence_threshold": false
   },
   {
+    "analysis": "svg-pixels",
+    "asynchronous": true,
+    "attribution": "OmniCaliber",
+    "availability": {
+      "available": false,
+      "reason": "this analysis or host service is unavailable in the browser"
+    },
+    "fix": "Consider a bar chart for precise comparisons. A pie chart can suit a simple part-to-whole comparison.",
+    "fix_safety": null,
+    "id": "omnicaliber/svg-pie-chart-decision-model",
+    "limitations": [],
+    "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
+    "on_by_default": false,
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Readers can compare values more precisely when bars share a baseline.",
+    "semantics": "1",
+    "services": [
+      "decision-model"
+    ],
+    "severity": "warning",
+    "suite": "standard",
+    "summary": "A decision model warns when the rendered SVG primarily shows a pie or doughnut chart.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": true
+  },
+  {
     "analysis": "svg",
     "asynchronous": false,
     "attribution": "OmniCaliber",
@@ -2940,7 +3006,7 @@
       "type": "object"
     },
     "rationale": "Overlapping or cut-off labels are legibility defects that markup-only checks cannot see.",
-    "semantics": "1",
+    "semantics": "2",
     "services": [
       "decision-model"
     ],
@@ -3215,6 +3281,7 @@
     "fix_safety": null,
     "id": "omnicaliber/ubiquitous-language-decision-model",
     "limitations": [
+      "The model scores the whole passage quoted in the finding. The highlight marks its first source fragment. The model does not identify the exact word.",
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
@@ -3258,7 +3325,7 @@
       "type": "object"
     },
     "rationale": "Inconsistent terminology confuses readers and erodes the shared vocabulary a project's docs depend on.",
-    "semantics": "1",
+    "semantics": "2",
     "services": [
       "decision-model"
     ],

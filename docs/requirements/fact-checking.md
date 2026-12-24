@@ -74,8 +74,8 @@ It shall not infer suitability, salience, or truth from sentence extraction.
 
 ## Extraction and the local egress gate
 
-Extraction shall identify claim candidates from decoded prose using the shared
-sentence splitter, including its abbreviation and decimal limitations. A
+Extraction shall identify claim candidates from decoded prose using the
+[sentence boundaries for vocabulary and claims](decisions.md#sentence-boundaries-for-vocabulary-and-claims). A
 candidate shall not span a block break or a blank line, so a heading and the
 paragraph after it are separate candidates;
 [suppressed](finding-management.md) candidates shall make no request. The claim

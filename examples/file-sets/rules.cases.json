@@ -103,6 +103,98 @@
           "substring": "[]"
         }
       ]
+    },
+    {
+      "rule": "project/pin-browser-tools",
+      "name": "stable pins ignore unrelated ranges",
+      "files": [
+        {
+          "path": "packages/0/package.json",
+          "text": "{\"devDependencies\":{\"@playwright/test\":\"1.2.3\",\"other\":\"^2\"}}"
+        }
+      ],
+      "expect": []
+    },
+    {
+      "rule": "project/pin-browser-tools",
+      "name": "a range is not a stable pin",
+      "files": [
+        {
+          "path": "packages/0/package.json",
+          "text": "{\"dependencies\":{\"@playwright/test\":\"^1.2.3\"}}"
+        }
+      ],
+      "expect": [
+        {
+          "finding": "project/pin-browser-tools",
+          "path": "packages/0/package.json",
+          "substring": "^1.2.3"
+        }
+      ]
+    },
+    {
+      "rule": "project/align-browser-tools",
+      "name": "the runner and library share a release",
+      "files": [
+        {
+          "path": "packages/0/package.json",
+          "text": "{\"devDependencies\":{\"playwright\":\"1.2.3\",\"typescript\":\"7.0.2\"}}"
+        },
+        {
+          "path": "packages/1/package.json",
+          "text": "{\"dependencies\":{\"@playwright/test\":\"1.2.3\"}}"
+        }
+      ],
+      "expect": []
+    },
+    {
+      "rule": "project/align-browser-tools",
+      "name": "different Playwright pins",
+      "files": [
+        {
+          "path": "packages/0/package.json",
+          "text": "{\"devDependencies\":{\"playwright\":\"1.2.3\"}}"
+        },
+        {
+          "path": "packages/1/package.json",
+          "text": "{\"dependencies\":{\"@playwright/test\":\"1.2.4\"}}"
+        }
+      ],
+      "expect": [
+        {
+          "finding": "project/align-browser-tools",
+          "path": "packages/1/package.json",
+          "substring": "1.2.4"
+        }
+      ]
+    },
+    {
+      "rule": "project/align-browser-tools",
+      "name": "keep a mismatch beside malformed data",
+      "files": [
+        {
+          "path": "packages/0/package.json",
+          "text": "{\"dependencies\":{\"typescript\":\"7.0.1\"}}"
+        },
+        {
+          "path": "packages/1/package.json",
+          "text": "{\"devDependencies\":{\"typescript\":\"7.0.2\"},\"dependencies\":[]}"
+        }
+      ],
+      "expect": [
+        {
+          "finding": "project/align-browser-tools",
+          "path": "packages/1/package.json",
+          "substring": "7.0.2"
+        }
+      ],
+      "stop": {
+        "rule": "project/align-browser-tools",
+        "status": "incomplete",
+        "set": "manifests",
+        "member": "packages/1/package.json",
+        "reason_contains": "expected an object at /dependencies"
+      }
     }
   ]
 }

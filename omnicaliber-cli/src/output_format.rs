@@ -280,7 +280,8 @@ fn command_notifications(
         });
         match notification.condition {
             Condition::UnmatchedOverride { .. } => configuration.push(value),
-            Condition::DiscoveryError
+            Condition::NoApplicableRule { .. }
+            | Condition::DiscoveryError
             | Condition::SkippedSymlink { .. }
             | Condition::RedundantPath { .. }
             | Condition::Interrupted
@@ -690,7 +691,7 @@ mod tests {
         let visual = VisualFinding {
             snapshot: Snapshot::new(b"normalized PNG"),
             rule_id: omnicaliber_core::rule_id::RuleId::from_static(
-                "omnicaliber/image-visual-decision-model",
+                "omnicaliber/image-pie-chart-decision-model",
             ),
             finding_code: "pie_chart",
             description: "Review the pie chart".into(),

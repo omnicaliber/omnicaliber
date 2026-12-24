@@ -49,6 +49,14 @@ const COPIED: &[(&str, &str)] = &[
         "examples/file-sets/rules.py",
         include_str!("../../examples/file-sets/rules.py"),
     ),
+    (
+        "playground/src/samples.ts",
+        "const syncExamples = {'sync-code': []};\nconst nameSamples = {'names-registry': []};\n",
+    ),
+    (
+        "playground/tests/sync.spec.js",
+        "selectOption('sync-code');\nconst names = ['names-registry'];\n",
+    ),
     ("pyproject.toml", include_str!("../../pyproject.toml")),
     ("uv.lock", include_str!("../../uv.lock")),
     (".python-version", include_str!("../../.python-version")),
@@ -187,8 +195,41 @@ exec "$SELF_LINT_TEST_BINARY" "$@"
         "package.json",
         r#"{"description":"Unselected—field."}"#,
     );
+    for dir in ["javascript", "obsidian", "playground"] {
+        let package = if dir == "playground" {
+            "@playwright/test"
+        } else {
+            "playwright"
+        };
+        write(
+            &root,
+            &format!("{dir}/package.json"),
+            &format!(r#"{{"devDependencies":{{"{package}":"1.2.3"}}}}"#),
+        );
+    }
     write(&root, "playground/sample.wav", "not audio");
     root
+}
+
+#[test]
+fn self_lint_detects_missing_comparison_files_when_neither_runs() {
+    let root = fixture("missing-comparison");
+    let paths = ["playground/src/samples.ts", "playground/tests/sync.spec.js"];
+    for path in paths {
+        fs::remove_file(root.join(path)).unwrap();
+    }
+    let output = run(&root);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let errors = String::from_utf8_lossy(&output.stderr);
+    for path in paths {
+        assert!(
+            errors
+                .lines()
+                .any(|line| line.contains("omnicaliber/name-sets") && line.contains(path)),
+            "{errors}"
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -345,6 +386,26 @@ fn self_lint_checks_authored_content_and_keeps_evaluation_examples() {
     ] {
         assert!(diagnostics.contains(expected), "{diagnostics}");
     }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn self_lint_checks_browser_tools_across_manifests() {
+    let root = fixture("tools");
+    write(
+        &root,
+        "obsidian/package.json",
+        r#"{"devDependencies":{"playwright":"1.2.4","typescript":"^7.0.0"}}"#,
+    );
+    let output = run(&root);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let findings = String::from_utf8_lossy(&output.stdout);
+    assert!(findings.contains("Playwright pins differ"), "{output:?}");
+    assert!(findings.contains("Pin typescript"), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Cannot compare typescript"),
+        "{output:?}"
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

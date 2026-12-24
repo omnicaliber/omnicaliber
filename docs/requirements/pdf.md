@@ -28,7 +28,7 @@ well as indirect objects. Indirect references shall not be followed again during
 that scan, preventing cycles. The scan shall reject more than 100,000 visited
 objects or 64 levels of direct-object nesting.
 
-PDF rules shall be opt-in and use ordinary per-file configuration. PDF publishing rules and `omnicaliber/image-visual-decision-model` over
+PDF rules shall be opt-in and use ordinary per-file configuration. PDF publishing rules and image pixel rules over
 [embedded images](images.md#embedded-images-in-pdf-and-docx) shall accept PDF input.
 The native PDF runner remains restricted to publishing rules; the CLI composes
 it with native prose extraction and image extraction or page rendering.

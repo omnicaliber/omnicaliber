@@ -574,6 +574,10 @@ struct Decisions {
 
 impl Decisions {
     fn start() -> Self {
+        Self::with_first_response(None)
+    }
+
+    fn with_first_response(mut first: Option<(u16, serde_json::Value)>) -> Self {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}/v1/systemone", listener.local_addr().unwrap());
@@ -609,7 +613,9 @@ impl Decisions {
                     .lock()
                     .unwrap()
                     .push(serde_json::from_slice(&data[header_end..header_end + length]).unwrap());
-                let (status, body) = answered.lock().unwrap().clone();
+                let (status, body) = first
+                    .take()
+                    .unwrap_or_else(|| answered.lock().unwrap().clone());
                 let body = body.to_string();
                 write!(
                     socket,
@@ -735,6 +741,126 @@ fn consistency_reports_disagreeing_regions_and_leaves_uncertainty_incomplete() {
 }
 
 #[test]
+fn budget_summary_includes_unreported_retries() {
+    use serde_json::json;
+    let decisions = Decisions::with_first_response(Some((500, json!({"error":"down"}))));
+    let fixture = consistency("retry-cost", &decisions);
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture.0.join("omnicaliber.json")).unwrap()).unwrap();
+    config["decisions"]["max_retries"] = json!(1);
+    fixture.write("omnicaliber.json", &config.to_string());
+    fixture.write(
+        "budget.json",
+        r#"{"source":"test","models":{"tev1:4b":{
+        "per_request":0.002,"input_per_million":0,"output_per_million":0,
+        "bytes_per_token":4,"output_tokens":0}}}"#,
+    );
+    decisions.answer(0.02, 0.97);
+    decisions.answer.lock().unwrap().1["usage"] = json!({"cost":0.01});
+    let args = ["--no-cache", "--budget", "budget.json", "--quiet"];
+    let (output, _) = judged(&fixture, &args);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(String::from_utf8_lossy(&output.stderr).contains(
+        "2 requests (1 retry), cost $0.012 ($0.01 reported + $0.002 estimated for 1 unknown charge)"
+    ), "{}", text(&output));
+
+    *decisions.answer.lock().unwrap() = (400, json!({"error":"rejected"}));
+    let (output, _) = judged(&fixture, &args);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("1 request, cost $0.002 estimated (1 unknown charge)"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn budget_summary_stays_short_and_preserves_partial_results() {
+    use serde_json::{Value, json};
+    let decisions = Decisions::start();
+    let fixture = consistency("costs", &decisions);
+    fixture.write(
+        "budget.json",
+        r#"{"source":"test","models":{"tev1:4b":{
+        "per_request":0.000001,"input_per_million":0,"output_per_million":0,
+        "bytes_per_token":4,"output_tokens":0}}}"#,
+    );
+    for n in 1..32 {
+        fixture.write(
+            &format!("server/events{n}.py"),
+            &EVENTS_ARCHIVED.replace("archived", &format!("archived{n}")),
+        );
+    }
+    let run = |flags: &[&str], status| {
+        let output = fixture.check(
+            &[
+                &["--budget", "budget.json", "--output-format", "json"],
+                flags,
+            ]
+            .concat(),
+            &["server"],
+        );
+        assert_eq!(output.status.code(), Some(status), "{}", text(&output));
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        (String::from_utf8(output.stderr).unwrap(), report)
+    };
+    decisions.answer(0.02, 0.97);
+    decisions.answer.lock().unwrap().1["usage"] = json!({"cost":1e-8});
+    let (stderr, report) = run(&[], 0);
+    assert_eq!(report["gate"], "clean");
+    assert_eq!(decisions.requests(), 32);
+    assert!(
+        stderr.contains("32 requests, cost $0.00000032 reported"),
+        "{stderr}"
+    );
+    assert!(stderr.len() < 256, "{stderr}");
+
+    let (stderr, _) = run(&["--quiet", "--verbose"], 0);
+    assert!(
+        stderr.contains("Cache utilization across all namespaces"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("accounted_usd"), "{stderr}");
+    assert_eq!(decisions.requests(), 32);
+    assert!(
+        stderr.contains("32 cache hits") && stderr.contains("0 requests, cost $0"),
+        "{stderr}"
+    );
+
+    decisions.answer(0.96, 0.95);
+    fixture.write(
+        "server/bad.py",
+        "# omnicaliber-sync-begin: /missing.md#absent\n",
+    );
+    let (stderr, report) = run(
+        &[
+            "--verbose",
+            "--no-cache",
+            "--accounting-report",
+            "ledger.json",
+        ],
+        2,
+    );
+    assert!(
+        stderr.contains("32 requests, cost $0.000032 estimated (32 unknown charges)"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("accounted_usd"));
+    assert!(
+        report["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|file| file["findings"][0]["finding_code"] == "inconsistent")
+    );
+    let ledger: Value =
+        serde_json::from_slice(&fs::read(fixture.0.join("ledger.json")).unwrap()).unwrap();
+    assert_eq!(ledger["entries"].as_array().unwrap().len(), 32);
+    assert!(ledger["entries"][0]["reported_usd"].is_null());
+}
+
+#[test]
 fn consistency_failures_and_budget_leave_the_check_incomplete() {
     let decisions = Decisions::start();
     let fixture = consistency("consistency-failure", &decisions);
@@ -760,6 +886,7 @@ fn consistency_failures_and_budget_leave_the_check_incomplete() {
         text(&output)
     );
     assert_eq!(decisions.requests(), before);
+    assert!(text(&output).contains("0 requests, 1 skipped by budget, cost $0"));
 
     // A region over the size limit isn't sent.
     let before = decisions.requests();
@@ -2008,6 +2135,96 @@ fn docs(path: &str) -> serde_json::Value {
 
 fn names_in(path: &str) -> serde_json::Value {
     serde_json::json!({"file":path,"select":{"pattern":"(alpha|beta)"}})
+}
+
+#[test]
+fn name_sets_audit_catches_a_rename_outside_selected_comparisons() {
+    let f = names_fixture("rename", registry(), names_in("docs/names.md"), "equal");
+    f.git(&["init", "-q"]);
+    f.write("rules.ts", "const RULES = {alpha: true};");
+    f.write("docs/names.md", "alpha");
+    let audit = ["--error-on", "missing-comparison-file"];
+    assert!(f.check(&audit, &["docs"]).status.success());
+    fs::rename(f.0.join("docs/names.md"), f.0.join("docs/renamed.md")).unwrap();
+    f.write("docs/renamed.md", "alpha beta");
+    let focused = ["docs/renamed.md"];
+    assert!(f.check(&[], &focused).status.success());
+    assert!(
+        f.check(&["--error-on", "unmatched-override"], &focused)
+            .status
+            .success()
+    );
+    assert_eq!(f.check(&[], &["rules.ts"]).status.code(), Some(2));
+    for inputs in [&["docs"][..], &focused] {
+        let out = f.check(&audit, inputs);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(2), "{log}");
+        assert!(
+            log.contains("omnicaliber/name-sets comparisons[0].right.file"),
+            "{log}"
+        );
+        assert!(log.contains("docs/names.md"), "{log}");
+    }
+    // A second pair still reports its findings.
+    let mut config: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(f.0.join("omnicaliber.json")).unwrap()).unwrap();
+    config["rules"]["omnicaliber/name-sets"]["options"]["comparisons"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "left":registry(),"right":names_in("docs/renamed.md"),"relation":"equal"
+        }));
+    f.write("omnicaliber.json", &config.to_string());
+    let report = f.json_with(&audit, &["docs"]);
+    assert_eq!(report["command"]["outcome"], "failed", "{report}");
+    assert!(
+        report["command"]["notifications"]
+            .to_string()
+            .contains("docs/names.md")
+    );
+    assert_eq!(report["artifacts"].as_array().unwrap().len(), 1);
+    let finding = &report["artifacts"][0]["findings"][0];
+    assert_eq!(finding["rule_id"], "omnicaliber/name-sets", "{report}");
+    assert!(finding["message"].as_str().unwrap().contains("beta"));
+}
+
+#[test]
+fn name_sets_audit_requires_exact_path_spelling() {
+    let f = names_fixture("audit-case", registry(), names_in("docs/names.md"), "equal");
+    f.write("rules.ts", "const RULES = {alpha: true};");
+    f.write("docs/names.md", "alpha");
+    fs::rename(f.0.join("docs/names.md"), f.0.join("docs/Names.md")).unwrap();
+    let out = f.check(&["--error-on=missing-comparison-file"], &["docs"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(2), "{log}");
+    assert!(log.contains("docs/names.md"), "{log}");
+}
+
+#[test]
+fn name_sets_audit_observes_options_on_either_member() {
+    let f = names_fixture("audit-override", registry(), names_in("old.md"), "equal");
+    f.write("other.md", "alpha");
+    f.write("rules.ts", "const RULES = {alpha: true};");
+    let mut config: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(f.0.join("omnicaliber.json")).unwrap()).unwrap();
+    config["overrides"] = serde_json::json!([
+        {"files":["old.md"],"rules":{"omnicaliber/name-sets":{"enabled":false}}},
+        {"files":["rules.ts"],"rules":{"omnicaliber/name-sets":{"options":{"comparisons":[
+            {"left":registry(),"right":names_in("new.md"),"relation":"equal"}
+        ]}}}}
+    ]);
+    f.write("omnicaliber.json", &config.to_string());
+    let audit = ["--error-on=missing-comparison-file"];
+    let out = f.check(&audit, &["other.md"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(2), "{log}");
+    assert!(
+        log.contains("overrides[1]") && log.contains("new.md"),
+        "{log}"
+    );
+    assert!(!log.contains("old.md"), "{log}");
+    f.write("new.md", "beta");
+    assert!(f.check(&audit, &["other.md"]).status.success());
 }
 
 #[test]

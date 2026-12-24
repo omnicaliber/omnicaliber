@@ -78,6 +78,19 @@
       "default": {},
       "description": "Adapter exports that read other file types, keyed by lowercase extension without a dot."
     },
+    "semantic_views": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["provider", "options", "inventory"],
+        "properties": {
+          "provider": { "type": "string" },
+          "options": { "type": "object" },
+          "inventory": { "$ref": "#/$defs/fileSet" }
+        }
+      }
+    },
     "adapters": {
       "type": "object",
       "additionalProperties": false,
@@ -719,7 +732,15 @@
         "sets": {
           "type": "object",
           "additionalProperties": {
-            "$ref": "#/$defs/fileSet"
+            "oneOf": [
+              { "$ref": "#/$defs/fileSet" },
+              {
+                "type": "object",
+                "required": ["view"],
+                "properties": { "view": { "type": "string" } },
+                "additionalProperties": false
+              }
+            ]
           },
           "description": "The files of each set that a rule compares. The rule's manifest names the sets."
         }

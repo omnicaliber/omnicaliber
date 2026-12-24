@@ -42,7 +42,7 @@ impl Fixture {
                 "--no-cache",
                 "--plan",
                 "--rule",
-                "omnicaliber/image-visual-decision-model",
+                "omnicaliber/image-pie-chart-decision-model",
                 "--config",
             ])
             .arg(config)
@@ -118,7 +118,10 @@ fn binary_stdin_uses_selected_backend_and_plans_classifier_and_visual_checks() {
             .collect();
         assert_eq!(
             rules,
-            ["conceptual-type", "omnicaliber/image-visual-decision-model"]
+            [
+                "conceptual-type",
+                "omnicaliber/image-pie-chart-decision-model"
+            ]
         );
     }
 }
@@ -183,7 +186,7 @@ fn one_rule_reviews_embedded_figures_and_rendered_pages() {
     let reviews = |derivations: &[&str]| {
         let output = fixture
             .command_with(&serde_json::json!({
-                "rules": {"omnicaliber/image-visual-decision-model": {"derivations": derivations}},
+                "rules": {"omnicaliber/image-pie-chart-decision-model": {"derivations": derivations}},
                 "extractors": {
                     "pdf-embedded-images": {"backend": "command", "command": adapter},
                     "pdf-rendered-pages": {"backend": "poppler", "command": renderer},
@@ -203,7 +206,7 @@ fn one_rule_reviews_embedded_figures_and_rendered_pages() {
             .unwrap()
             .iter()
             .filter(|entry| {
-                entry["context"]["rule_id"] == "omnicaliber/image-visual-decision-model"
+                entry["context"]["rule_id"] == "omnicaliber/image-pie-chart-decision-model"
             })
             .count()
     };
@@ -363,7 +366,7 @@ fn pixel_and_ocr_rules_share_one_rendering() {
     let output = fixture
         .command_with(&serde_json::json!({
             "rules": {
-                "omnicaliber/image-visual-decision-model": {"derivations": ["pdf-rendered-pages"]},
+                "omnicaliber/image-pie-chart-decision-model": {"derivations": ["pdf-rendered-pages"]},
                 "omnicaliber/no-em-dash": {"derivations": ["pdf-rendered-pages", "image-ocr"]},
             },
             "extractors": {
@@ -385,7 +388,7 @@ fn pixel_and_ocr_rules_share_one_rendering() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|entry| entry["context"]["rule_id"] == "omnicaliber/image-visual-decision-model")
+        .filter(|entry| entry["context"]["rule_id"] == "omnicaliber/image-pie-chart-decision-model")
         .count();
     assert_eq!(reviews, 2, "the pixel rule reviews both pages: {ledger}");
     let renders = std::fs::read_to_string(fixture.0.join("renders.log")).unwrap();
@@ -398,7 +401,7 @@ fn a_missing_ocr_extractor_fails_only_the_ocr_route() {
     let output = fixture
         .command_with(&serde_json::json!({
             "rules": {
-                "omnicaliber/image-visual-decision-model": {"derivations": ["pdf-rendered-pages"]},
+                "omnicaliber/image-pie-chart-decision-model": {"derivations": ["pdf-rendered-pages"]},
                 "omnicaliber/no-em-dash": {"derivations": ["pdf-rendered-pages", "image-ocr"]},
             },
             "extractors": {
@@ -423,7 +426,7 @@ fn a_missing_ocr_extractor_fails_only_the_ocr_route() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|entry| entry["context"]["rule_id"] == "omnicaliber/image-visual-decision-model")
+        .filter(|entry| entry["context"]["rule_id"] == "omnicaliber/image-pie-chart-decision-model")
         .count();
     assert_eq!(reviews, 2, "pixel review still plans both pages: {ledger}");
 }

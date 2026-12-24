@@ -58,12 +58,13 @@ constructors and the incremental Markdown runner remain Markdown-only.
 
 The following rules shall be opt-in and reject frequency or schema options:
 
-| Rule                                    | Behavior                                                                                                                                                                       |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `omnicaliber/svg-viewbox`               | Require a root `viewBox`; validate every SVG `viewBox` as exactly four finite numbers with positive width and height. Negative origins and exponent notation are allowed.      |
-| `omnicaliber/svg-aspect-ratio`          | Validate the entire `preserveAspectRatio` value; require a same-element `viewBox` except on `image`. Accept SVG 1.1 `defer`, valid alignments, and optional `meet` or `slice`. |
-| `omnicaliber/svg-unique-ids`            | Report each repeated unqualified `id` after its first occurrence, including foreign elements.                                                                                  |
-| `omnicaliber/svg-visual-decision-model` | Run the experimental rendered-image checks described below.                                                                                                                    |
+| Rule                                       | Behavior                                                                                                                                                                       |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `omnicaliber/svg-viewbox`                  | Require a root `viewBox`; validate every SVG `viewBox` as exactly four finite numbers with positive width and height. Negative origins and exponent notation are allowed.      |
+| `omnicaliber/svg-aspect-ratio`             | Validate the entire `preserveAspectRatio` value; require a same-element `viewBox` except on `image`. Accept SVG 1.1 `defer`, valid alignments, and optional `meet` or `slice`. |
+| `omnicaliber/svg-unique-ids`               | Report each repeated unqualified `id` after its first occurrence, including foreign elements.                                                                                  |
+| `omnicaliber/svg-visual-decision-model`    | Check for overlapping and clipped text.                                                                                                                                        |
+| `omnicaliber/svg-pie-chart-decision-model` | Warn about pie and doughnut charts.                                                                                                                                            |
 
 Missing `viewBox` and zero dimensions are policy findings, not XML parse errors.
 An omitted `preserveAspectRatio` is valid. The rules shall not require origins
@@ -88,16 +89,17 @@ except navigation links on `a`. Local markup and text findings shall survive
 rendering or provider failures. The renderer supports static SVG; it does not
 reproduce embedding-page styles, interaction, or animation.
 
-`omnicaliber/svg-visual-decision-model` shall send that PNG as an inline `image_url` part in the
-OpenRouter Decisions `state` array. It shall ask separate Noul questions for the
-`overlapping_text` and `clipped_text` defects and for the `pie_chart` chart-type
-judgment, which warns that a pie or doughnut chart encodes quantity as angle and
-area rather than the position or length a bar chart uses. It shall report each
-probability, gated centrally at 0.8. This is an experimental review threshold,
+Each selected rule sends the PNG as an inline `image_url` part in its own
+OpenRouter Decisions request. `omnicaliber/svg-visual-decision-model` asks
+only about `overlapping_text` and `clipped_text`.
+`omnicaliber/svg-pie-chart-decision-model` asks only `pie_chart` and suggests
+a bar chart for precise comparisons. It follows the
+[image rule's policy](images.md#why-chart-advice-has-its-own-rule).
+The host applies a default threshold of 0.8 to each reported probability. This is an experimental review threshold,
 not a calibrated accessibility test.
 Findings shall anchor to the root element; image coordinates shall not be
-represented as XML byte locations. Suppressing this rule at the root shall skip
-rendering and the remote request. CLI credential loading still follows selected
+represented as XML byte locations. Suppressing a rule at the root skips
+that rule's rendering and remote request. CLI credential loading still follows selected
 rules, before parsing suppressions.
 
 The `execution::lint_svg` runner validates the complete selection before

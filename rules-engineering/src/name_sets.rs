@@ -151,6 +151,21 @@ impl Side {
     }
 }
 
+/// Checkout paths in configuration order for the name-sets audit.
+///
+/// # Errors
+/// Rejects malformed comparisons and invalid checkout paths.
+pub fn comparison_paths(options: &serde_json::Value) -> Result<Vec<[String; 2]>, String> {
+    let mut options: Options =
+        serde_json::from_value(options.clone()).map_err(|e| e.to_string())?;
+    Definition::validate(&mut options)?;
+    Ok(options
+        .comparisons
+        .into_iter()
+        .map(|pair| [pair.left.file, pair.right.file])
+        .collect())
+}
+
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {

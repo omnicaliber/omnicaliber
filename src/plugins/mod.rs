@@ -68,6 +68,7 @@ pub(crate) use facts::{FactCache, FactDiagnostic};
 )]
 pub mod protocol;
 mod requests;
+mod semantic_views;
 use crate::config::{Config, ScopedConfig, plugins::Selection};
 use crate::extractors::ConfiguredPrograms;
 use crate::rule_services::{RuleService, RuleServices};

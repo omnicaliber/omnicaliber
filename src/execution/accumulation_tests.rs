@@ -221,6 +221,35 @@ fn incomplete_checks_neither_inherit_acceptance_nor_resolve_missing_findings() {
 }
 
 #[test]
+fn only_selected_rule_failures_allow_independent_matches() {
+    use crate::finding_management::baseline::Baseline;
+    let mut complete = capture(&["test/check", "test/other"]);
+    complete.record(&id("test/check"), [Ok(finding())]);
+    complete.record(&id("test/other"), []);
+    let baseline = Baseline::from_report(&run(complete)).unwrap();
+    for (failure, accepted) in [
+        (Failure::rule(id("test/other"), "worker exited"), true),
+        (Failure::rule(id("test/check"), "check failed"), false),
+        (Failure::rule(id("test/unknown"), "unknown rule"), false),
+        (Failure::stage(FailureSubject::Input, "input failed"), false),
+    ] {
+        for present in [true, false] {
+            let mut partial = capture(&["test/check", "test/other"]);
+            partial.record(&id("test/check"), present.then(|| Ok(finding())));
+            partial.record(&id("test/other"), []);
+            partial.fail(failure.clone());
+            let mut report = run(partial);
+            baseline.apply(&mut report).unwrap();
+            let comparison = report.artifacts()[0].comparison().as_ref().unwrap();
+            assert!(!comparison.previous[0].resolved);
+            if present {
+                assert_eq!(comparison.matches[0].accepted, accepted);
+            }
+        }
+    }
+}
+
+#[test]
 fn baseline_cannot_hide_uncertainty() {
     use crate::finding_management::baseline::Baseline;
     let mut complete = capture(&["test/check"]);

@@ -1887,6 +1887,61 @@ async fn saved_document_checks_follow_baseline_paths() {
 }
 
 #[tokio::test]
+async fn project_policy_reports_names_at_the_same_anchor() {
+    let rule = "omnicaliber/name-sets";
+    let project = Project::new(
+        &json!({"rules":{(rule):{"options":{"comparisons":[{
+            "left":{"file":"registry.py","select":{"keys":"RULES"}},
+            "relation":"equal",
+            "right":{"file":"names.md","select":{"pattern":"(home|local)"}}
+        }]}}}}),
+        FIND_NOTHING,
+    );
+    project.write(
+        "registry.py",
+        "RULES = {\n    'home': True,\n    'extra': True,\n    'other': True,\n}\n",
+    );
+    let mut cases = json!([{"name":"drift","path":"names.md","text":"home\n\nlocal",
+        "expect":[{"rule":rule,"lines":[3]}]}]);
+    let errors = project.policy(cases.clone(), 1).await;
+    for detail in [
+        "expected lines [3], actual [1, 1, 3]",
+        "\"extra\" is missing",
+        "registry.py:3:",
+        "\"other\" is missing",
+        "registry.py:4:",
+    ] {
+        assert!(errors.contains(detail), "{errors}");
+    }
+    cases[0]["expect"][0]["lines"] = json!([1, 1, 3]);
+    assert_eq!(project.policy(cases, 0).await, "");
+}
+
+#[tokio::test]
+async fn project_policy_escapes_messages_on_severity_mismatch() {
+    let project = Project::new(
+        &json!({"rules":{"team/check":{"severity":"warning"}}}),
+        &FLAG_BAD.replace("bad word", r"bad\n\x1b[31mword"),
+    );
+    let errors = project
+        .policy(
+            json!([{"name":"level","path":"a.md","text":"bad",
+        "expect":[{"rule":"team/check","findings":[{"line":1,"severity":"error"}]}]}]),
+            1,
+        )
+        .await;
+    assert!(
+        errors.contains("expected [line 1 error], actual [line 1 warning]"),
+        "{errors}"
+    );
+    assert!(
+        errors.contains(r"line 1:1 warning: bad\n\u{1b}[31mword"),
+        "{errors}"
+    );
+    assert_eq!(errors.lines().count(), 1);
+}
+
+#[tokio::test]
 async fn project_policy_distinguishes_levels_exemptions_and_silence() {
     let dash = "omnicaliber/no-em-dash";
     let project = Project::new(

@@ -149,18 +149,50 @@ For example, use `"pattern": "(alpha|beta)"` on each side of an `equal` comparis
 If the registry contains `["alpha", "beta"]` and the list contains only `alpha`,
 checking either file reports the missing `beta`. The pattern reads the raw text, including values.
 
-When you select keys from a Python, JavaScript, TypeScript or TSX registry,
-check for later writes. For example, after `const copy = RULES`,
-`copy.extra = true` can change `RULES`. The linter follows simple aliases at
-module scope and reports an incomplete comparison. Put the key in the
-original object if it always belongs there.
-
 The quickstart's `allow_extra` list gives a reason for `--demo`.
 Run this command from the repository root to see the reason.
 
 ```sh
 omnicaliber rule explain omnicaliber/name-sets --config examples/name-sets/omnicaliber.json --for examples/name-sets/quick.md
 ```
+
+After a rename, neither configured path may appear in a check of changed files.
+Use the [comparison audit](/reference/command-line/#fail-on-discovery-warnings) to catch missing files even when the check skips both paths.
+
+## Check for changes after initialization
+
+Put fixed keys in the original dictionary or object.
+If your program builds a registry in stages, test its keys after setup.
+A passing comparison can miss keys that the program adds later.
+
+For example, this Python registry can pass a comparison against a list containing only `home`.
+
+```python
+RULES = {"home": True}
+alias, other = RULES, {}
+alias["extra"] = True
+```
+
+Tuple unpacking hides the link between `alias` and `RULES` from the linter.
+Replace the second line with `alias = RULES`.
+The linter follows this simple alias at module scope and reports an incomplete comparison.
+In JavaScript, TypeScript and TSX, destructuring like `const [alias] = [RULES]` has the same limitation.
+
+A JavaScript or TypeScript `const` can also refer to an object whose properties change.
+For example, this TypeScript registry gains a key when `update()` runs.
+
+```ts
+const RULES: Record<string, boolean> = { home: true };
+function update() {
+  RULES.extra = true;
+}
+update();
+```
+
+The linter skips function bodies in all four languages, even when the same file calls the function directly.
+It cannot follow changes through a chain of calls.
+Here, `name-sets` can see only `home`.
+For a plain JavaScript file, the key comparison can be incomplete even for the original object literal.
 
 ## Check only the changed setting
 

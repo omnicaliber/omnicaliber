@@ -505,6 +505,30 @@ the full spelling, its UTF-8 byte range, the configured type and the result
 of resolving the target. The [installation path example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#check-installation-paths)
 shows how two commands can name the same file through different paths.
 
+### Share a semantic view
+
+<!-- TODO(release:0.19.0): Verify that semantic views shipped. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks semantic views, [build the CLI from `main`](/how-to/build-cli/).
+Use the worker package from the same checkout.
+
+The [browser tool example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#share-a-dependency-collector)
+checks exact pins and compares versions across manifests.
+The CLI reads each dependency once for both rules.
+
+Publish occurrences with `FileSetRule(collect=collect)`.
+Yield located facts such as `member.field_fact(pointer, value)`.
+Use `FileSetRule(compare=compare)` in each consumer.
+Declare external inputs with `member.declare_dependencies` and `sets.declare_dependencies`.
+Pass an empty dictionary when a step has no external inputs.
+
+In the manifest, copy the provider's `provides` object into each consumer's `sets.manifests.view`.
+Keep the capability version and occurrence schema identical.
+In the project configuration, bind `semantic_views.tools` to the provider, options and inventory.
+Select it with `"sets": {"manifests": {"view": "tools"}}` in each rule.
+The provider and consumer can use different languages.
+
 ### Declare inputs for each subject
 
 Suppose a rule checks menu links and the existence of a featured file.
@@ -550,6 +574,9 @@ A separate statement such as `MENU.append(link)` gives another declaration for `
 Its value is `not-evaluable` with reason `possible mutating call`.
 Extraction can finish successfully even when the final value is unknown.
 If your rule needs that value, report an incomplete check.
+
+A single declaration does not guarantee that a collection keeps its original contents.
+See [changes after initialization](/how-to/sync-values/#check-for-changes-after-initialization) for writes the linter can miss.
 
 ### Read an operand or a computed key
 

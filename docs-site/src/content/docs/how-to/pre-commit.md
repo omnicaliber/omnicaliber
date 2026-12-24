@@ -145,16 +145,51 @@ The rule reads every dependency group in `pyproject.toml`, including `dependency
 An included group contributes each pin once, where you wrote it.
 A missing group or an include cycle makes the check incomplete.
 
-Choose the intended release and align the exact pins.
-Refresh the lock with uv, then check the group offline.
+The pin rule reads the resolved worker version offline. It never writes the lock.
+If you do not lock the script, omit `rules.py.lock` from the group.
+
+### Keep the lock unchanged during a worker check
+
+When the same check starts a worker, `uv run --script` can update a stale lock before the rule reads it.
+Use `--locked` so uv stops if the lock needs an update.
+
+Use the [Python rule example](/how-to/python-rule/#run-a-single-file-with-uv) with the script name `rules.py`.
+Add its plugin and rule to the configuration above.
+Set this `command` in the worker manifest, `project.json`.
+
+```json
+["uv", "run", "--locked", "--script", "./rules.py"]
+```
+
+To test a stale lock, start with a script that requires `omnicaliber-worker==0.17.0`.
+Run `uv lock --script rules.py` once.
+Change the script to `omnicaliber-worker==0.18.0` to match the hook and development dependency.
+Leave the lock at 0.17.0.
+
+Use a clean Markdown file to start the worker and include the lock to check the pins.
+Run these commands in an interactive shell.
+
+```sh
+before=$(mktemp)
+cp rules.py.lock "$before"
+omnicaliber check README.md rules.py.lock
+echo "$?"
+cmp "$before" rules.py.lock
+rm "$before"
+```
+
+Expect a pin mismatch and a worker error because uv refused to update the lock.
+The CLI prints both versions and exits with code 2 because the worker check is incomplete.
+`cmp` prints nothing if every byte stayed the same.
+With only `omnicaliber check rules.py.lock`, the mismatch gives exit code 1.
+
+If you want 0.18.0, refresh the lock separately and repeat the combined check.
+Expect exit code 0.
 
 ```sh
 uv lock --script rules.py
-omnicaliber check rules.py.lock
+omnicaliber check README.md rules.py.lock
 ```
-
-The check reads the resolved worker version from the lock.
-If you do not lock the script, omit `rules.py.lock` from the group.
 
 ## Update a custom hook
 
@@ -239,7 +274,7 @@ find references to missing files.
 
 Use CLI 0.12.0 or later.
 
-From the source checkout, open `examples/file-sets`.
+Check out the tag that matches your CLI. Open `examples/file-sets`.
 Its Python worker checks workflow versions and feature flags.
 
 1. Run `omnicaliber check --save-run before.run .`. Expect two findings and exit code 1.
@@ -285,6 +320,13 @@ To ignore more files, add patterns to the `exclude` array.
 
 To limit the names that reach the CLI, set `files` in the hook configuration.
 If the pattern excludes a lockfile, a change to that file alone cannot start a comparison.
+
+## Check coverage in a staged hook
+
+Suppose your hook runs only a Markdown heading rule and receives `guide.md` and `data.json`.
+A clean guide can give exit code 0 even though the rule skips the JSON file.
+Check the [coverage warning](/reference/command-line/#command-status-in-reports) for named files.
+Use `--verbose` to see which rules skipped each file.
 
 ## Check overrides in the staged hook
 

@@ -216,7 +216,7 @@ impl Case {
         let path = self.path.to_string_lossy();
         for assertion in &self.expect {
             let rule = &assertion.rule;
-            let mut actual = Vec::new();
+            let mut findings = Vec::new();
             let mut checked = false;
             let mut reason = "disabled or not selected";
             for file in report
@@ -229,10 +229,7 @@ impl Case {
                     .iter()
                     .filter(|f| f.rule_id.as_str() == rule)
                 {
-                    actual.push(Level {
-                        line: finding.primary().line,
-                        severity: finding.severity(),
-                    });
+                    findings.push(finding);
                 }
                 if let Some(skip) = file.skipped().iter().find(|skip| &skip.rule == rule) {
                     reason = &skip.reason;
@@ -249,7 +246,29 @@ impl Case {
                     }
                 }
             }
+            let mut actual: Vec<_> = findings
+                .iter()
+                .map(|finding| Level {
+                    line: finding.primary().line,
+                    severity: finding.severity(),
+                })
+                .collect();
             actual.sort_unstable();
+            let mismatch = |mut summary: String| {
+                use std::fmt::Write;
+                for finding in &findings {
+                    let primary = finding.primary();
+                    let _ = write!(
+                        summary,
+                        "; line {}:{} {}: {}",
+                        primary.line,
+                        primary.column,
+                        finding.severity(),
+                        finding.message
+                    );
+                }
+                summary
+            };
             if let Some(scope) = scopes.get(rule) {
                 let (expected, label) = if assertion.disabled.is_some() {
                     (RuleScope::Disabled, "disabled by configuration")
@@ -259,7 +278,7 @@ impl Case {
                 match scope {
                     Err(error) => errors.push(error.clone()),
                     Ok(state) if *state != expected || !actual.is_empty() => {
-                        errors.push(format!("{rule}: expected {label} for {path}"));
+                        errors.push(mismatch(format!("{rule}: expected {label} for {path}")));
                     }
                     Ok(_) => {}
                 }
@@ -267,11 +286,11 @@ impl Case {
             }
             if let Some(expected) = &assertion.findings {
                 if &actual != expected {
-                    errors.push(format!(
+                    errors.push(mismatch(format!(
                         "{rule}: expected [{}], actual [{}]",
                         levels(expected),
                         levels(&actual)
-                    ));
+                    )));
                 }
                 continue;
             }
@@ -279,9 +298,9 @@ impl Case {
             if let Some(lines) = &assertion.lines
                 && &actual != lines
             {
-                errors.push(format!(
+                errors.push(mismatch(format!(
                     "{rule}: expected lines {lines:?}, actual {actual:?}"
-                ));
+                )));
             } else if actual.is_empty() && source.trim().is_empty() {
                 errors.push(format!("{rule}: expected clean, empty fixture"));
             } else if actual.is_empty() && !checked {
@@ -403,7 +422,7 @@ async fn execute(path: &Path, budget: Option<PathBuf>, suite: Suite) -> Result<u
                     .as_ref()
                     .is_some_and(|s| s.matches(&report, Some(&case.path)));
                 if report.completion() != Completion::Complete {
-                    let details = errors_with_worker_hint(&report).join("; ");
+                    let details = errors_with_worker_hint(&report, true).join("; ");
                     let outcome = if matched {
                         "EXPECTED STOP"
                     } else {
@@ -441,9 +460,7 @@ async fn execute(path: &Path, budget: Option<PathBuf>, suite: Suite) -> Result<u
         &args,
         account.as_ref(),
         &cache,
-        &std::collections::BTreeMap::new(),
-        &[],
-        None,
+        super::AccountingOutput::SessionLedger,
         None,
     )
     .await?;

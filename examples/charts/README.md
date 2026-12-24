@@ -46,44 +46,30 @@ cargo run --locked -p omnicaliber-cli -- check \
 | `chartjs-pie.json`           | `omnicaliber/json-schema` (no pie)        | `type: "pie"` (also catches `doughnut`)                |
 | `chartjs-truncated-bar.json` | `omnicaliber/json-schema` (zero baseline) | A bar chart with `options.scales.y.beginAtZero: false` |
 
-## Multimodal Jev on a rendered chart
+## Check a rendered SVG
 
-The visual rule renders the SVG chart offline and asks a vision model about
-visible defects, returning a calibrated probability per judgment. This is the
-same image-plus-text decision path the [image](../../README.md#lint-text-in-png-and-jpeg-images)
-and SVG visual rules use. It needs installed fonts to render the text and an
-`OPENROUTER_API_KEY` for the provider.
+Install the fonts the chart uses and set `OPENROUTER_API_KEY`. The example
+config enables two model rules. Select one to send only that question set.
 
 ```sh
 cargo run --locked -p omnicaliber-cli -- check \
   --config examples/charts/chart-visual.json \
-  examples/charts/bar-chart.svg
+  --rule omnicaliber/svg-visual-decision-model examples/charts/bar-chart.svg
 ```
 
 `bar-chart.svg` places long district names under narrow bars so the x-axis
 labels overlap, and positions the title above the top edge so it is clipped.
-`omnicaliber/svg-visual-decision-model` reports `overlapping_text` and `clipped_text` judgments with
-their probabilities; the central confidence threshold decides which reach the
-gate. Overlapping and clipped labels are among the most common real chart
-defects.
-
-The same rule also asks whether the rendered chart is a pie or doughnut chart
-(`pie_chart`) and warns if so, because a pie encodes quantity as angle and area,
-which are judged less accurately than the position and length a bar chart uses.
-Classifying a whole image as a pie is a single, reliable question, unlike the
-general chart detection and axis extraction left as future work.
+The defect rule asks about `overlapping_text` and `clipped_text`.
 
 ```sh
 cargo run --locked -p omnicaliber-cli -- check \
   --config examples/charts/chart-visual.json \
-  examples/charts/pie-chart.svg
+  --rule omnicaliber/svg-pie-chart-decision-model examples/charts/pie-chart.svg
 ```
 
-`pie-chart.svg` is four wedges, so `omnicaliber/svg-visual-decision-model` returns a high `pie_chart`
-probability with the message recommending a bar chart. The remaining
-chart-specific visual questions (3D distortion, an apparent truncated baseline,
-color-only series encoding, chartjunk density) are the natural next step and are
-discussed as future work in the survey.
+The chart rule asks whether the image primarily shows a pie or doughnut
+chart. A `pie_chart` warning suggests a bar chart for precise comparisons.
+Both rules default to a confidence threshold of 0.8.
 
 ## Policy provenance
 

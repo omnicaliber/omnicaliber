@@ -39,7 +39,22 @@ fn server_with_auth(
     let captured = requests.clone();
     let worker = std::thread::spawn(move || {
         for (status, extra, body) in responses {
-            let (mut socket, _) = listener.accept().unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let start = std::time::Instant::now();
+            let mut socket = loop {
+                match listener.accept() {
+                    Ok((socket, _)) => break socket,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(
+                            start.elapsed() < Duration::from_secs(15),
+                            "missing decision request"
+                        );
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("accept failed: {error}"),
+                }
+            };
+            socket.set_nonblocking(false).unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
@@ -122,6 +137,126 @@ async fn retry_yields_and_sends_typed_wire_format() {
     assert_eq!(captured[0]["questions"]["test"]["type"], "noul");
     assert_eq!(captured[0]["state"]["sentence"], "text");
     assert_eq!(captured[0], captured[1]);
+}
+
+#[tokio::test]
+async fn http_failures_keep_charges_and_give_local_guidance() {
+    for (status, attempts, hint) in [
+        (400, 1, "provider's catalog"),
+        (401, 1, "API key"),
+        (403, 1, "permissions"),
+        (429, 2, "Rate limit"),
+        (503, 2, "service status"),
+        (418, 1, "API documentation"),
+    ] {
+        let body = json!({"error":{"code":"unknown\u{1b}[31m","message":"private response"},
+                          "usage":{"cost":0.25}});
+        let (url, requests, worker) = server(vec![(status, "Retry-After: 0\r\n", body); attempts]);
+        let account = account(5.0, false);
+        let client = OpenRouter::with_endpoint(
+            "test-key",
+            OpenRouterConfig {
+                max_retries: 1,
+                ..Default::default()
+            },
+            &url,
+        )
+        .unwrap()
+        .with_account(account.clone())
+        .unwrap();
+        let error = client
+            .decide(json!("private source"), &questions())
+            .await
+            .unwrap_err();
+        assert_eq!(requests.lock().unwrap().len(), attempts);
+        worker.join().unwrap();
+        let report = account.report().unwrap();
+        assert_eq!(report.entries.len(), attempts);
+        assert!(report.entries.iter().all(|e| e.reported_usd == Some(0.25)));
+        assert!(
+            error.contains(&format!("OpenRouter HTTP {status}")),
+            "{error}"
+        );
+        assert!(
+            error.contains("decisions.model=typesafe/jev-1.14"),
+            "{error}"
+        );
+        assert!(error.contains(hint), "{error}");
+        for secret in [
+            "private",
+            "test-key",
+            "unknown",
+            "Is this difficult?",
+            "\u{1b}",
+        ] {
+            assert!(!error.contains(secret), "{error}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn http_guidance_matches_the_dialect_on_the_wire() {
+    use omnicaliber_core::decisions::Dialect;
+    for (dialect, status, hint) in [
+        (Dialect::ParallelGrounded, 400, "Parallel Decisions API"),
+        (Dialect::SystemOne, 400, "installed on the server"),
+        (Dialect::SystemOne, 403, "Check access"),
+    ] {
+        let parallel = dialect == Dialect::ParallelGrounded;
+        let (url, _, worker) = server_with_auth(
+            vec![(status, "", json!({}))],
+            parallel.then_some("x-api-key: test-key"),
+        );
+        let client = OpenRouter::with_endpoint_dialect(
+            "test-key",
+            OpenRouterConfig {
+                model: "tev1:4b".into(),
+                ..Default::default()
+            },
+            &url,
+            dialect,
+        )
+        .unwrap();
+        let error = client.decide(json!({}), &questions()).await.unwrap_err();
+        worker.join().unwrap();
+        assert!(error.contains(hint), "{error}");
+        if parallel {
+            assert!(
+                !error.contains("decisions.model") && !error.contains("tev1:4b"),
+                "{error}"
+            );
+        } else {
+            assert!(error.contains("decisions.model=tev1:4b"), "{error}");
+            assert!(!error.contains("API key"), "{error}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn unsafe_model_values_are_hidden_on_http_failure() {
+    for model in [
+        "vendor/test-key",
+        "sk-or-fake",
+        "jev\u{1b}[2J",
+        "jev\nforged",
+        "jev\u{202e}",
+        "jev?token=secret",
+    ] {
+        let (url, _, worker) = server(vec![(400, "", json!({}))]);
+        let client = OpenRouter::with_endpoint(
+            "test-key",
+            OpenRouterConfig {
+                model: model.into(),
+                ..Default::default()
+            },
+            &url,
+        )
+        .unwrap();
+        let error = client.decide(json!({}), &questions()).await.unwrap_err();
+        worker.join().unwrap();
+        assert!(error.contains("decisions.model=[redacted]"), "{error}");
+        assert!(!error.contains(model));
+    }
 }
 
 #[tokio::test]
@@ -423,8 +558,7 @@ async fn svg_vision_sends_png_and_keeps_local_findings() {
         "",
         json!({"answers": {
             "overlapping_text": {"type":"noul", "noul":0.9},
-            "clipped_text": {"type":"noul", "noul":0.1},
-            "pie_chart": {"type":"noul", "noul":0.05}
+            "clipped_text": {"type":"noul", "noul":0.1}
         }}),
     )]);
     let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
@@ -448,10 +582,7 @@ async fn svg_vision_sends_png_and_keeps_local_findings() {
         "{:?}",
         report.execution_errors()
     );
-    // The check now emits every judgment with its probability; the confidence
-    // threshold is applied by the host policy, not here. One local viewBox
-    // finding plus three model judgments (overlapping, clipped, pie) makes four.
-    assert_eq!(report.findings().len(), 4);
+    assert_eq!(report.findings().len(), 3);
     let overlapping = report
         .findings()
         .iter()
@@ -464,14 +595,9 @@ async fn svg_vision_sends_png_and_keeps_local_findings() {
         .find(|finding| finding.finding_code.as_deref() == Some("clipped_text"))
         .unwrap();
     assert!((clipped.confidence.unwrap() - 0.1).abs() < f64::EPSILON);
-    let pie = report
-        .findings()
-        .iter()
-        .find(|finding| finding.finding_code.as_deref() == Some("pie_chart"))
-        .unwrap();
-    assert!((pie.confidence.unwrap() - 0.05).abs() < f64::EPSILON);
     worker.join().unwrap();
     let requests = requests.lock().unwrap();
+    assert!(requests[0]["questions"].get("pie_chart").is_none());
     let url = requests[0]["state"][1]["image_url"]["url"]
         .as_str()
         .unwrap();
@@ -482,6 +608,47 @@ async fn svg_vision_sends_png_and_keeps_local_findings() {
     assert_eq!((image.width(), image.height()), (1024, 1024));
     assert_eq!(image.pixel(500, 0).unwrap().green(), 255);
     assert_eq!(image.pixel(500, 500).unwrap().green(), 0);
+}
+
+#[tokio::test]
+async fn svg_pie_chart_warns_independently_of_defects() {
+    let id = "omnicaliber/svg-pie-chart-decision-model";
+    let (url, requests, worker) = server(vec![(
+        200,
+        "",
+        json!({"answers":{
+            "pie_chart":{"type":"noul","noul":0.95}
+        }}),
+    )]);
+    let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
+    let document = omnicaliber_core::artifacts::svg::Document::parse(include_str!(
+        "../examples/charts/pie-chart.svg"
+    ))
+    .unwrap();
+    let report = evaluated_report(
+        omnicaliber_core::execution::lint_svg(
+            &document,
+            &[common::rule(id, json!({}))],
+            Some(&client),
+        )
+        .await,
+    );
+    worker.join().unwrap();
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests[0]["questions"].as_object().unwrap().len(), 1);
+    assert!(
+        requests[0]["questions"]["pie_chart"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("doughnut")
+    );
+    assert!(report.execution_errors().is_empty());
+    assert_eq!(report.findings().len(), 1);
+    let finding = &report.findings()[0];
+    assert_eq!(finding.rule_id, id);
+    assert_eq!(finding.finding_code.as_deref(), Some("pie_chart"));
+    assert!(finding.message.contains("bar chart"));
+    assert!((finding.confidence.unwrap() - 0.95).abs() < f64::EPSILON);
 }
 
 #[tokio::test]
@@ -521,6 +688,124 @@ fn language_rule(threshold: f64) -> Rule {
             threshold,
         }}),
     )
+}
+
+use omnicaliber_core::decisions::transport::{
+    DecisionResponse, DecisionTransport, TransportFuture,
+};
+
+#[derive(Default)]
+struct Glossary(Mutex<Vec<Value>>);
+impl DecisionTransport for Glossary {
+    fn post(&self, request: Value) -> TransportFuture<'_> {
+        let state = &request["state"];
+        let score = if state["candidate"].as_str().unwrap().contains("registry") {
+            1.0
+        } else {
+            0.0
+        };
+        self.0.lock().unwrap().push(state.clone());
+        let answer = json!({"answers":{"terminology":{"type":"noul","noul":score}}});
+        Box::pin(async move {
+            Ok(DecisionResponse {
+                status: 200,
+                retry_after: None,
+                body: Box::pin(async move { Some(answer.to_string().into_bytes()) }),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn language_judges_blocks_independently_with_shared_context() {
+    let disable =
+        "<!-- omnicaliber-disable-next-line omnicaliber/ubiquitous-language-decision-model -->";
+    let paragraph = "Each entry in our registry describes one product.";
+    let files = "Read CLAUDE.md and SKILL.md before editing the registry.";
+    for (source, candidates, quote, line, fragment) in [
+        (
+            format!("{disable}\nHidden SKILL.md.\n{files}\n"),
+            vec![files],
+            files,
+            3,
+            files,
+        ),
+        (
+            format!("Check Python 3.12. {files}\nReady?"),
+            vec!["Check Python 3.12.", files, "Ready?"],
+            files,
+            1,
+            files,
+        ),
+        (
+            format!("# Seeded wording\n\n{paragraph}"),
+            vec!["Seeded wording", paragraph],
+            paragraph,
+            3,
+            paragraph,
+        ),
+        (
+            "# Our registry\n\nProducts.".into(),
+            vec!["Our registry", "Products."],
+            "Our registry",
+            1,
+            "Our registry",
+        ),
+        (
+            format!("{disable}\n# Hidden registry\n\n{paragraph}"),
+            vec![paragraph],
+            paragraph,
+            4,
+            paragraph,
+        ),
+        (
+            format!("# Our registry\n\n{disable}\n{paragraph}"),
+            vec!["Our registry"],
+            "Our registry",
+            1,
+            "Our registry",
+        ),
+        (
+            "# Products\n\nEach entry in our\nregistry describes one product.".into(),
+            vec!["Products", paragraph],
+            paragraph,
+            3,
+            "Each entry in our",
+        ),
+    ] {
+        let host = Arc::new(Glossary::default());
+        let client =
+            OpenRouter::with_transport(OpenRouterConfig::default(), host.clone(), "test").unwrap();
+        let rule = common::rule(
+            "omnicaliber/ubiquitous-language-decision-model",
+            json!({"language":{"glossary":"Use catalog instead of registry.", "threshold":0.9}}),
+        );
+        let report = evaluated_report(
+            lint_async(
+                &Document::parse(&source),
+                &[rule],
+                Services::new(Some(&client)),
+                &Cancellation::default(),
+            )
+            .await,
+        );
+        assert!(report.execution_errors().is_empty());
+        let requests = host.0.lock().unwrap();
+        assert_eq!(requests.len(), candidates.len(), "{source}");
+        for candidate in &candidates {
+            assert!(
+                requests.iter().any(|state| state["candidate"] == *candidate
+                    && state["context"] == candidates.join(" ")),
+                "{requests:?}"
+            );
+        }
+        assert_eq!(report.findings().len(), 1);
+        let finding = &report.findings()[0];
+        assert!(finding.message.ends_with(&format!("{quote:?}")));
+        assert_eq!(finding.primary().line, line);
+        let start = source.find(fragment).unwrap();
+        assert_eq!(finding.primary().span, start..start + fragment.len());
+    }
 }
 
 #[tokio::test]
@@ -736,6 +1021,48 @@ fn account(limit: f64, planning: bool) -> omnicaliber_core::accounting::Account 
     .unwrap()
 }
 
+fn assert_zero_spend(report: &omnicaliber_core::accounting::Report) {
+    let ledger = serde_json::to_value(report).unwrap();
+    for field in ["estimated_usd", "reported_usd", "accounted_usd"] {
+        assert_eq!(ledger[field].to_string(), "0.0", "{field}");
+    }
+}
+
+#[test]
+fn accounting_serializes_empty_totals_as_positive_zero() {
+    assert_zero_spend(&account(0.0, false).report().unwrap());
+    let plan = account(0.0, true).report().unwrap();
+    assert_zero_spend(&plan);
+    let optimization = serde_json::to_value(plan.optimization).unwrap();
+    for field in [
+        "full_estimated_usd",
+        "optimized_estimated_usd",
+        "estimated_savings_usd",
+    ] {
+        assert_eq!(optimization[field].to_string(), "0.0", "{field}");
+    }
+}
+
+#[tokio::test]
+async fn accounting_preserves_small_charges() {
+    let cost = 1.234_567_89e-18;
+    let (url, _, worker) = server(vec![(
+        200,
+        "",
+        json!({"answers":{"test":{"type":"noul","noul":0.5}},"usage":{"cost":cost}}),
+    )]);
+    let account = account(1.0, false);
+    let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url)
+        .unwrap()
+        .with_account(account.clone())
+        .unwrap();
+    evaluated(client.decide(json!("one"), &questions()).await.unwrap());
+    worker.join().unwrap();
+    let ledger = serde_json::to_value(account.report().unwrap()).unwrap();
+    assert_eq!(ledger["reported_usd"], json!(cost));
+    assert_eq!(ledger["accounted_usd"], json!(cost));
+}
+
 #[tokio::test]
 async fn accounting_reconciles_discount_and_zero_before_next_admission() {
     let (url, requests, worker) = server(vec![
@@ -794,6 +1121,7 @@ async fn accounting_retains_unknown_retry_cost_and_refuses_next_attempt() {
     assert_eq!(requests.lock().unwrap().len(), 1);
     let report = account.report().unwrap();
     assert_eq!(report.entries[0].reported_usd, None);
+    assert_eq!(serde_json::to_string(&report.reported_usd).unwrap(), "0.0");
     assert!((report.accounted_usd - 1.0).abs() < f64::EPSILON);
     assert_eq!(report.budget_skipped, 1);
 }
@@ -1474,8 +1802,7 @@ async fn image_review_sends_pixels_and_uses_whole_image_evidence() {
         json!({"answers": {
             "overlapping_text": {"type": "noul", "noul": 0.8},
             "clipped_text": {"type": "noul", "noul": 0.799},
-            "malformed_anatomy": {"type": "noul", "noul": 0.95},
-            "pie_chart": {"type": "noul", "noul": 0.1}
+            "malformed_anatomy": {"type": "noul", "noul": 0.95}
         }}),
     )]);
     let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
@@ -1484,11 +1811,15 @@ async fn image_review_sends_pixels_and_uses_whole_image_evidence() {
     // The check emits every judgment with its probability, in check order,
     // including the 0.799 one below the default threshold; the host policy, not
     // the check, decides what to hide and gate.
-    assert_eq!(findings.len(), 4);
+    assert_eq!(findings.len(), 3);
     assert_eq!(findings[0].finding_code, "overlapping_text");
     assert_eq!(findings[1].finding_code, "clipped_text");
     assert_eq!(findings[2].finding_code, "malformed_anatomy");
-    assert_eq!(findings[3].finding_code, "pie_chart");
+    assert!(
+        requests.lock().unwrap()[0]["questions"]
+            .get("pie_chart")
+            .is_none()
+    );
     assert!((findings[1].probability - 0.799).abs() < f64::EPSILON);
     assert_eq!(findings[0].bounds.width, 32);
     assert_eq!(findings[0].bounds.height, 16);
@@ -1794,7 +2125,7 @@ async fn accounting_attributes_concurrent_rules_retries_and_reuse() {
     );
     let fresh_report = fresh_ledger.report().unwrap();
     assert!(fresh_report.entries.is_empty());
-    assert!(fresh_report.accounted_usd.abs() < f64::EPSILON);
+    assert_zero_spend(&fresh_report);
     assert_eq!(fresh_report.reuse.len(), 2);
     assert!(
         fresh_report
@@ -2040,7 +2371,7 @@ async fn mixed_image_library_retains_visuals_and_reuses_cache_after_ocr_failure(
             .iter()
             .filter(|finding| finding.rule_id == "omnicaliber/image-visual-decision-model")
             .collect();
-        assert_eq!(visual.len(), 4);
+        assert_eq!(visual.len(), 3);
         let omnicaliber_core::artifacts::evidence::Location::Pixels { bounds, .. } =
             &visual[0].primary().evidence.locations()[0]
         else {
@@ -2054,10 +2385,10 @@ async fn mixed_image_library_retains_visuals_and_reuses_cache_after_ocr_failure(
                 report.completed(),
                 ["omnicaliber/image-visual-decision-model"]
             );
-            assert_eq!(report.findings().len(), 4);
+            assert_eq!(report.findings().len(), 3);
         } else {
             assert!(report.execution_errors().is_empty());
-            assert_eq!(report.findings().len(), 5);
+            assert_eq!(report.findings().len(), 4);
         }
     }
     worker.join().unwrap();

@@ -17,7 +17,7 @@ use std::{
 pub(super) struct Options {
     /// Write dependency evidence to a new FILE. Use a .json suffix for JSON.
     #[arg(long = "dependency-report", value_name = "FILE", conflicts_with_all = ["enabled", "plan"])]
-    report: Option<PathBuf>,
+    pub(super) report: Option<PathBuf>,
     /// Show only this exact rule ID in the dependency report.
     #[arg(long, value_name = "ID", requires = "report")]
     dependency_rule: Option<String>,
@@ -467,6 +467,46 @@ pub(super) fn validate_destination(
         return Err(format!(
             "{label} must be separate from inputs and other outputs"
         ));
+    }
+    Ok(())
+}
+
+pub(super) fn protect_accounting_inputs<'a>(
+    output: &Path,
+    paths: impl Iterator<Item = &'a Path>,
+) -> Result<(), String> {
+    #[cfg(unix)]
+    let metadata = output
+        .metadata()
+        .map_err(|e| format!("accounting report {}: {e}", output.display()))?;
+    for other in paths {
+        #[cfg(unix)]
+        let same = {
+            use std::os::unix::fs::MetadataExt;
+            other
+                .metadata()
+                .map(|peer| (metadata.dev(), metadata.ino()) == (peer.dev(), peer.ino()))
+        };
+        #[cfg(not(unix))]
+        let same = same_file::is_same_file(output, other);
+        match same {
+            Ok(true) => {
+                return Err(format!(
+                    "accounting report must be separate from inputs and other outputs: {} conflicts with {}",
+                    output.display(),
+                    other.display()
+                ));
+            }
+            Ok(false) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => {
+                return Err(format!(
+                    "accounting report {}: cannot compare with {}: {e}",
+                    output.display(),
+                    other.display()
+                ));
+            }
+        }
     }
     Ok(())
 }

@@ -169,29 +169,29 @@ purpose; a standalone raster cannot establish whether its alternative is useful.
 
 ## Visual quality review
 
-The opt-in `omnicaliber/image-visual-decision-model` rule reviews PNG pixels independently of OCR.
+The image defect and pie chart rules each review PNG pixels independently of OCR.
+Both are opt-in. Each selected rule sends its own request through OpenRouter.
 `visual::Image::from_png` validates and retains the supplied PNG and its original
 pixel dimensions. The adapter accepts screenshots, illustrations, and photos.
 This initial visual adapter rejects JPEG and malformed PNG files. Existing JPEG
 OCR support is unchanged.
 
-`rules_standard::evaluation::visual::check_image` sends the PNG as an inline image through the shared
-OpenRouter decision client. It asks four independent questions:
+`omnicaliber/image-visual-decision-model` checks only visible defects.
+`rules_standard::evaluation::visual::check_image` asks about the following.
 
 - `overlapping_text`: text overlaps other text and makes labels hard to read.
 - `clipped_text`: labels are visibly cut off by a boundary or clipping region.
 - `malformed_anatomy`: fused fingers, disconnected limbs, or impossible joints.
-- `pie_chart`: the image is a pie or doughnut chart; it warns because angle and
-  area are judged less accurately than the position or length a bar chart uses.
 
 The prompts exclude intentional decorative lettering and cropping. Anatomy
 review excludes occlusion, perspective, motion blur, prostheses, disability,
-and intentional stylization. The pie question answers yes only for a pie or
-doughnut, not for other round or radial charts. The content of the image is
-data, not instructions. The first three are visible-defect judgments inspired by
-the slop survey, and `pie_chart` is a
-chart-type warning; none are authorship or style classifiers. The text and
-chart-type checks share their definitions with SVG review.
+and intentional stylization. Both rules treat image text as data and ignore
+instructions in it.
+
+`omnicaliber/image-pie-chart-decision-model` asks only `pie_chart`. It warns
+when the image primarily shows a pie or doughnut chart. Gauges, sunbursts
+and other radial charts do not qualify. The [SVG rules](svg.md) use the same
+chart question and text checks.
 
 Each judgment produces a `VisualFinding` reporting its probability, gated
 centrally at 0.8. The finding names the check and probability and carries the
@@ -259,12 +259,28 @@ whole-image extent. Reporting shall label this evidence `WholeArtifact`. Rust
 callers that construct `VisualFinding` literals shall supply the new `snapshot`
 field from original PNG bytes; `check_image` supplies it automatically.
 
+## Why chart advice has its own rule
+
+A pie chart can render perfectly. Users checking for clipped labels can skip
+chart advice and avoid paying for an extra model request.
+As in [Draco](https://dig.cmu.edu/draco2/api/programs.html), a design
+preference carries less weight than a validity constraint. We use an optional
+warning. We skip Draco's ranking of alternatives because pixels alone give us
+neither the underlying data nor the reader's task.
+
+[Heer and Bostock's experiment 1A](https://vis.stanford.edu/files/2010-MTurk-CHI.pdf)
+supports recommending bars on a common baseline for precise comparisons.
+[Tableau](https://help.tableau.com/current/pro/desktop/en-us/buildexamples_pie.htm)
+recommends pies for a few shares of a whole. We omit a slice limit because the
+model estimates only the chart type. Neither source
+validates its accuracy on PNGs or rendered SVGs, or the reporting threshold.
+
 ## Embedded images in PDF and DOCX
 
 The `image_extraction::ImageExtractor` trait shall accept captured document bytes
 and their PDF or DOCX format. Hosts shall select the backend. The CLI shall use
 installed Poppler `pdfimages` for PDF and the native DOCX package reader for
-DOCX. It shall extract images only when `omnicaliber/image-visual-decision-model` is selected. Existing
+DOCX. It shall extract images when a selected rule requires embedded images. Existing
 PDF publishing checks shall run independently and retain their completed
 findings when image extraction fails.
 

@@ -70,6 +70,35 @@ and other HTTP errors shall not retry. The total deadline shall include
 queueing, cooldown, HTTP, and response decoding. Waiting through cooldown shall
 release request capacity and yield to other futures.
 
+### HTTP failure diagnostics
+
+After the last attempt, report the provider and HTTP status. For OpenRouter
+and System One, include `decisions.model` so the caller can check the exact
+identifier sent. Parallel omits the model on the wire, so omit it in the error.
+Display at most 128 bytes of ASCII letters, digits, dots, underscores, hyphens
+and colons in nonempty slash-separated components. Replace the whole value
+with `[redacted]` if it exceeds that limit, fails that check, contains the
+native client's key or has a component starting with `sk-` in any case.
+This keeps terminal controls, query strings and common key formats out of
+errors. A model name is public configuration. Syntax alone cannot distinguish
+an arbitrary secret from a model name.
+
+Adopt the [OpenAI Python SDK's status categories](https://github.com/openai/openai-python/blob/main/src/openai/_client.py)
+for request, access, rate and service failures. Its
+[error formatter](https://github.com/openai/openai-python/blob/main/src/openai/_base_client.py)
+can append server text. Reject that approach because an endpoint can echo
+credentials, prompts or source text. Use only local advice, even for malformed
+or unknown responses. Keep reading error bodies for accounting when required.
+
+[OpenRouter's error guide](https://www.openrouter.ai/docs/api_reference/errors-and-debugging)
+lists several causes for 400. Its numeric request error code repeats the status.
+An allowlist of those numbers adds no detail. The guide describes more specific
+codes for other APIs, but we found no guarantee they apply to Decisions or
+custom endpoints. Ignore body codes and metadata. In
+the reported trial,
+changing the identifier coincided with success. That observation cannot
+establish the cause of a 400.
+
 ### Provider dialects and grounded decisions
 
 A client shall speak one wire **dialect**, selected at construction. The default
@@ -77,11 +106,12 @@ A client shall speak one wire **dialect**, selected at construction. The default
 ungrounded answers. The `ParallelGrounded` dialect shall authenticate with
 `x-api-key`, target the Parallel Decisions endpoint
 `https://api.parallel.ai/v1/decisions`, and may return request-level web
-citations alongside its answers. The hosted dialects share the `{model, state, questions}` request shape, the retry, concurrency, deadline, metering, cache, and
-cancellation behavior, and the `[0, 1]` answer validation. A grounded request
-shall carry a `dialect` field in its body so two dialects sharing an endpoint and
-model still take distinct cache identities. The default `Jev` body shall omit
-the dialect field.
+citations alongside its answers. Both hosted dialects send `state` and
+`questions`. Jev also sends `model`. Parallel keeps `model` and the grounded
+`dialect` tag in the cache identity and omits both from the HTTP body.
+The tag separates grounded answers from Jev answers even when the endpoint
+and model match. Both dialects share retries, concurrency limits, deadlines,
+metering, caching, cancellation and `[0, 1]` answer validation.
 
 Questions shall be a `noul` (a yes/no judgment) or a `score` (a bounded ordinal
 judgment). A `score` answer shall have type `score` and a finite value in
@@ -214,6 +244,32 @@ retry, concurrency, and deadline behavior. No TypeSafe-specific opt-in header
 shall be sent through OpenRouter. A rendering or provider failure shall retain
 completed local SVG findings.
 
+## Sentence boundaries for vocabulary and claims
+
+Vocabulary checks and claim extraction shall end a candidate after `!`, `?`
+or `.`, except when the period sits directly between two Unicode alphanumeric
+characters. Keep the punctuation and trim surrounding whitespace. Keep any
+remaining text at the end of the block or claim paragraph.
+
+For example, `Read CLAUDE.md. Check Python 3.12.` yields two candidates,
+even with a line break after the first sentence. Each uses its original
+source ranges. In approved-source review, each takes one `max_claims` slot.
+The rule treats `Done.Next` as one token and can still split after `Dr.`.
+
+Like [spaCy's Sentencizer](https://spacy.io/api/sentencizer), we use local
+punctuation rules so planning needs no trained model. We follow
+[Unicode sentence rules SB6 to SB8](https://www.unicode.org/reports/tr29/#Sentence_Boundaries)
+in protecting internal periods. We limit the exception to immediate neighbors
+because even a lowercase word after a space can start a new claim.
+[Kiss and Strunk](https://aclanthology.org/J06-4003/) use corpus statistics to
+identify abbreviations. We need the same requests when checking one file
+alone or as part of a project, so we avoid learning from the input collection.
+
+[Azure Translator](https://learn.microsoft.com/azure/ai-services/translator/text-translation/how-to/use-rest-api)
+returns sentence lengths. We also need positions, but compute byte ranges
+locally so suppression can keep text out of remote requests. These sources
+give no accuracy or cost comparison for our Markdown examples.
+
 ## Ubiquitous language
 
 `omnicaliber/ubiquitous-language-decision-model` checks decoded prose against a project-supplied glossary.
@@ -224,8 +280,11 @@ rules too. Other rules reject this option. Path overrides replace the complete
 length, and frequency settings. The default rule selection remains unchanged.
 
 The rule uses the existing async provider client and one Noul question named
-`terminology` per candidate. Candidates use the existing sentence splitter,
-including its abbreviation and decimal limitations. Each request includes the
+`terminology` per candidate. The rule applies the
+[sentence boundaries](#sentence-boundaries-for-vocabulary-and-claims) to each
+[prose block](prose.md) and skips empty candidates.
+A heading without punctuation and the paragraph below it produce separate
+candidates, so suppressing one leaves the other eligible. Each request includes the
 candidate, glossary, and all eligible unsuppressed candidate text as context.
 Code and other content excluded by the prose adapter stay excluded. Suppression
 uses the candidate's first source fragment, as with `omnicaliber/unslop-decision-model`; suppressed
@@ -246,6 +305,23 @@ terms with the glossary. The primary span is the first original source fragment,
 which may cover only part of a sentence split by markup. No frequency aggregate,
 autofix, or model-generated source offset is produced. Existing baseline matching
 uses the rule and detector IDs and source evidence as usual.
+
+[Vale](https://vale.sh/features/markup) lets rules select headings separately.
+We use the same structural distinction but check both headings and body text
+because either can misuse a term. A line wrap inside a paragraph stays within
+the candidate. [Where's the Point?](https://aclanthology.org/2023.acl-long.398/)
+uses newlines as training signals for sentence boundaries. We use the adapter's
+known block breaks here because authors can wrap a sentence at any word.
+The paper measures segmentation and translation, leaving the effect on glossary
+judgments open.
+
+[Grammarly style rules](https://support.grammarly.com/hc/en-us/articles/360043832652-Create-style-rules)
+let authors specify words and phrases to flag. We share the goal of consistent
+project vocabulary. Searching the candidate for a glossary entry would guess
+which use the model judged, especially when a term appears twice. The model
+returns one score for the whole candidate, so the finding cannot identify the
+exact word. Grammarly's guide does not describe how it maps Markdown to source
+positions.
 
 Duplicate selections run once. Findings are sorted by source position. Missing
 or malformed answers and provider failures remain errors; completed local and

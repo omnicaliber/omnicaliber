@@ -1010,13 +1010,22 @@ findings being recorded. Baseline generation shall require a complete run.
 A baseline comparison failure shall report an error and leave current findings
 unaccepted.
 
-When a worker reports an incomplete file set, the CLI shall report the failure
-and exit 2. On the same file, a completed source rule shall keep its exact
-baseline matches and report new findings. The incomplete rule shall neither
-inherit acceptance for findings it returns nor resolve earlier findings it
-omits. A failure on another artifact shall not revoke acceptance. Failures
-recorded on the artifact itself, unresolved targets and input errors shall
-still block acceptance for that artifact.
+When a worker fails to start for a document or reports an incomplete file
+set, the CLI shall report the failure and exit 2. A partial run shall never
+create or replace a baseline. A failure on another artifact shall not revoke
+acceptance.
+
+For source findings, a failure that names a selected rule shall leave that
+rule incomplete. It shall neither inherit acceptance nor resolve earlier
+findings. A completed rule on the same file shall keep its exact matches.
+For example, suppose a file has one accepted dash and one new dash. If a
+link worker fails to start, report its error and the new dash.
+Show both dashes if the matcher can't tell them apart.
+
+A failure on the artifact shall still prevent claims of resolution there.
+A host stage failure, a failure outside the selection, an unresolved target
+or an input error shall block acceptance across the artifact. Explicit
+revisions shall still require complete selected scopes and no failures.
 
 Partial execution shall produce an error gate while preserving valid findings.
 Planning shall produce a not-evaluated gate and hide findings; execution failures
@@ -1037,20 +1046,34 @@ status, then computes the gate. CLI renderers consume those decisions and own
 format-specific evidence conversion and output. This prevents a policy change
 from requiring coordinated edits to rendering loops.
 
-[detekt](https://detekt.dev/docs/introduction/baseline/) includes the rule
-in each baseline ID. We follow that distinction because two rules can flag
-the same text. The ID alone can't establish which rule finished. We use the
-[worker's set coverage](../../src/execution/file_sets.rs) to keep a failed
-link check from reopening accepted punctuation findings.
+[RuboCop](https://github.com/rubocop/rubocop/blob/d27a9d9c561ff6935ea25aac99632f86b2e4b030/lib/rubocop/runner.rb#L586)
+keeps other checks' findings when one check fails. We follow that approach
+and use each source rule's completion record for acceptance. Revoking every
+match on the file would bury the worker error under findings the reader
+already reviewed. Reporting success would hide the gap in link coverage.
+A host failure can affect several rules, so we require
+evidence that the failure belongs to a selected rule.
 
-[Qodana](https://www.jetbrains.com/help/qodana/baseline.html) distinguishes
-new, unchanged and resolved problems. We also distinguish a missing finding
-whose rule couldn't finish. Treating it as resolved could hide a broken link
-when the worker couldn't read a page. [Li's study](https://arxiv.org/abs/2103.13548)
-found tracking errors even with improved matching across revisions. We reject
-approximate matches for acceptance because a false match hides a new finding.
-Even an exact match can't prove that a worker checked every member, so a
-partial run can't replace the baseline.
+We include the rule in the match, as
+[detekt](https://detekt.dev/docs/introduction/baseline/) does, because two
+rules can flag the same text. We check [file set coverage](../../src/execution/file_sets.rs)
+separately because the rule ID alone can't establish completion.
+
+[ESLint bulk suppressions](https://eslint.org/docs/latest/use/suppressions)
+track counts by file and rule. We follow that separation but reject counts
+for acceptance. Replacing one dash with another leaves the count unchanged.
+[Li's study](https://arxiv.org/abs/2103.13548) found tracking errors even
+with improved matching across revisions. We reject approximate matches
+because a false match hides a new finding.
+
+We follow [Qodana](https://www.jetbrains.com/help/qodana/baseline.html)
+in distinguishing new, unchanged and resolved problems. We also leave
+missing findings unassessed after a failure on the file. An exact match
+proves that one finding persists. It can't establish what the worker would
+have reported, so replacing the baseline could erase earlier findings.
+These sources don't establish how a worker startup failure affects
+acceptance on the same file. Our [CLI tests](../../omnicaliber-cli/tests/plugins.rs)
+cover that case.
 
 The pinned Ruff, ESLint, and RuboCop comparison
 supports separating failure decisions from formatters. It does not require the
@@ -1545,6 +1568,9 @@ evaluation per run. Require the same tool, format, nonempty rule identity,
 sets, membership, collection policy, views and known external revisions.
 Verify each snapshot against its own run. A repair can change member bytes.
 A full run and a focused check can supply the same evidence.
+For a [semantic view](rules.md#semantic-views), compare provider identity,
+binding and dependencies. Ignore occurrence positions and the reuse flag.
+A repair can move a span and a focused run can omit the first consumer.
 
 A missed collection, changed implementation, suppression, conflicting
 snapshot or missing declaration leaves the result uncertain. Explain why

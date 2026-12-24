@@ -275,6 +275,9 @@ export type Output<Item> =
 export type Step<Input, Options, Item> = (
   input: Input,
   options: Options,
+  declareDependencies: (
+    values: Readonly<Record<string, string | null>>,
+  ) => void,
 ) => Output<Item> | Promise<Output<Item>>;
 
 /**
@@ -286,12 +289,16 @@ export type CollectedSets = Readonly<Record<string, CollectedSet>>;
 Collects facts from the files in sets, then compares them.
 */
 export class FileSetRule {
-  readonly #collect: Step<Member, Record<string, unknown>, Fact>;
-  readonly #compare: Step<CollectedSets, Record<string, unknown>, SetFinding>;
+  readonly #collect: Step<Member, Record<string, unknown>, Fact> | undefined;
+  readonly #compare:
+    | Step<CollectedSets, Record<string, unknown>, SetFinding>
+    | undefined;
 
   constructor(
-    collect: Step<Member, Record<string, unknown>, Fact>,
-    compare: Step<CollectedSets, Record<string, unknown>, SetFinding>,
+    collect: Step<Member, Record<string, unknown>, Fact> | undefined,
+    compare:
+      | Step<CollectedSets, Record<string, unknown>, SetFinding>
+      | undefined,
   ) {
     this.#collect = collect;
     this.#compare = compare;
@@ -300,11 +307,49 @@ export class FileSetRule {
   async evaluate(
     request: CollectRequest | CompareRequest,
   ): Promise<Collected | Compared> {
+    const evidence: Pick<Collected, 'dependencies'> = {};
+    function declareDependencies(
+      values: Readonly<Record<string, string | null>>,
+    ) {
+      if (evidence.dependencies) {
+        throw new TypeError('Declare dependencies only once per step');
+      }
+      if (
+        !values ||
+        typeof values !== 'object' ||
+        Array.isArray(values) ||
+        Object.entries(values).some(
+          ([name, value]) =>
+            !name.trim() || (value !== null && typeof value !== 'string'),
+        )
+      ) {
+        throw new TypeError(
+          'Expected dependency names and string or null values',
+        );
+      }
+      evidence.dependencies = { values: { ...values } };
+    }
     if (request.operation === 'collect') {
+      const collect = this.#collect;
+      if (!collect) {
+        throw new TypeError('A view consumer cannot collect');
+      }
       const { results, errors } = await gather(Fact, () =>
-        this.#collect(new Member(request), request.options),
+        collect(new Member(request), request.options, declareDependencies),
       );
-      return { facts: results.map(({ wire }) => wire), errors };
+      const facts = results.map(({ wire }) =>
+        this.#compare
+          ? wire
+          : {
+              ...wire,
+              value: { snapshot: request.snapshot, occurrence: wire.value },
+            },
+      );
+      return { facts, errors, ...evidence };
+    }
+    const compare = this.#compare;
+    if (!compare) {
+      throw new TypeError('A view provider cannot compare');
     }
     const sets: CollectedSets = Object.fromEntries(
       Object.entries(request.sets).map(([name, set]) => [
@@ -313,9 +358,9 @@ export class FileSetRule {
       ]),
     );
     const { results, errors } = await gather(SetFinding, () =>
-      this.#compare(sets, request.options),
+      compare(sets, request.options, declareDependencies),
     );
-    return { findings: results.map(({ wire }) => wire), errors };
+    return { findings: results.map(({ wire }) => wire), errors, ...evidence };
   }
 }
 
@@ -346,19 +391,33 @@ async function gather<Item>(
 }
 
 /**
-Define a rule over the sets of files that its manifest entry names. The host calls
+Supply only collect to publish a semantic view, or only compare to consume one.
+For an ordinary rule over the sets named in the manifest, the host calls
 `collect` once for each file and set, in no particular order and maybe in several
 processes. It then calls `compare` once with every fact. Don't pass anything between
 the two except facts.
 */
-export function fileSetRule<Options>(definition: {
-  options: (value: Record<string, unknown>) => Options;
-  collect: Step<Member, Options, Fact>;
-  compare: Step<CollectedSets, Options, SetFinding>;
-}): FileSetRule {
+export function fileSetRule<Options>(
+  definition: {
+    options: (value: Record<string, unknown>) => Options;
+  } & (
+    | {
+        collect: Step<Member, Options, Fact>;
+        compare?: Step<CollectedSets, Options, SetFinding>;
+      }
+    | {
+        collect?: Step<Member, Options, Fact>;
+        compare: Step<CollectedSets, Options, SetFinding>;
+      }
+  ),
+): FileSetRule {
+  const { collect, compare } = definition;
   return new FileSetRule(
-    (member, options) =>
-      definition.collect(member, definition.options(options)),
-    (sets, options) => definition.compare(sets, definition.options(options)),
+    collect &&
+      ((member, options, declare) =>
+        collect(member, definition.options(options), declare)),
+    compare &&
+      ((sets, options, declare) =>
+        compare(sets, definition.options(options), declare)),
   );
 }

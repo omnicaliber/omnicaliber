@@ -313,12 +313,14 @@ pub fn file_references(
 }
 
 /// The facts of one file, and why they may not be all of them.
+#[derive(Clone)]
 struct Collected {
     evidence: serde_json::Value,
     facts: Vec<Fact>,
     errors: Vec<String>,
 }
 
+#[derive(Clone)]
 struct Fact {
     value: serde_json::Value,
     /// Where the fact is. Without it, the fact is about the whole file.
@@ -685,17 +687,47 @@ impl Host {
             references: None,
         };
         let mut results = Vec::with_capacity(jobs.len());
+        // All jobs here see the same captured bytes and input projections.
+        let mut shared = HashMap::new();
+        let policy = self.file_settings(Some(path));
         for job in jobs {
-            results.push(
-                self.collect_job(
-                    ids[job.rule],
-                    job,
-                    (path, &bytes, &snapshot),
-                    &mut cache,
-                    cancel,
-                )
-                .await,
-            );
+            let id = ids[job.rule];
+            let key = self
+                .view_key(id.as_str(), job.set)
+                .map(|view| (view, job.set, job.path));
+            let existing = key.and_then(|k| shared.get(&k));
+            let reused = existing.is_some();
+            let result = if let Some(result) = existing {
+                Clone::clone(result)
+            } else {
+                let result = self
+                    .collect_job(id, job, (path, &bytes, &snapshot), &mut cache, cancel)
+                    .await;
+                if let Some(key) = key {
+                    shared.insert(key, result.clone());
+                }
+                result
+            };
+            results.push(result.and_then(|mut collected| {
+                let settings = policy
+                    .as_ref()
+                    .map_err(Clone::clone)?
+                    .rules
+                    .get(id.as_str())
+                    .ok_or("missing member policy")?;
+                collected.evidence["policy"] = serde_json::json!({
+                    "enabled":settings.enabled,"severity":settings.severity,
+                    "allow_inline_suppression":settings.allow_inline_suppression,
+                    "confidence_threshold":settings.confidence_threshold
+                });
+                if let Some(mut info) = self.view_info(id.as_str(), job.set) {
+                    info["reused"] = reused.into();
+                    let spans: Vec<_> = collected.facts.iter().map(|fact| &fact.spans).collect();
+                    info["spans"] = serde_json::json!(spans);
+                    collected.evidence["semantic_view"] = info;
+                }
+                Ok(collected)
+            }));
         }
         ReadFile {
             snapshot: Some(snapshot),
@@ -779,11 +811,6 @@ impl Host {
                 )
             })
             .await?;
-        let policy = self.file_settings(Some(path))?;
-        let settings = policy
-            .rules
-            .get(id.as_str())
-            .ok_or("missing member policy")?;
         // Declaration adapters cannot attest to external dependencies. A prose
         // adapter's declaration alone cannot establish a verified repair.
         let adapter = (inputs.prose || inputs.declarations)
@@ -796,9 +823,6 @@ impl Host {
                 "references": references.map(|r| crate::execution::identity::digest("reference-lookups", &serde_json::json!(r))),
                 "adapter": adapter,
                 "adapter_dependencies": if adapter && !inputs.declarations { facts.adapter_dependencies.as_ref() } else { None },
-                "policy": {"enabled":settings.enabled,"severity":settings.severity,
-                    "allow_inline_suppression":settings.allow_inline_suppression,
-                    "confidence_threshold":settings.confidence_threshold},
                 "directives": source.contains("omnicaliber-disable"),
             }),
             facts: Vec::new(),
@@ -1292,6 +1316,7 @@ impl Host {
                         files: set.patterns(),
                         exclude: configured
                             .and_then(|sets| sets.0.get(name))
+                            .and_then(|set| self.configuration().plugins().inventory(set).ok())
                             .map_or_else(Vec::new, |set| set.exclude.clone()),
                         complete: rule.problem.is_none()
                             && read

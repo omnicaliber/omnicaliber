@@ -136,6 +136,11 @@ pub(crate) fn response_cost(response: &Value) -> Option<f64> {
         .filter(|v| valid_cost(*v))
 }
 
+// Floating-point sums start at negative zero, which would appear in empty ledgers.
+fn sum_usd(amounts: impl Iterator<Item = f64>) -> f64 {
+    amounts.fold(0.0, std::ops::Add::add)
+}
+
 fn valid_cost(value: f64) -> bool {
     value.is_finite() && value >= 0.0
 }
@@ -397,43 +402,46 @@ impl Account {
         for hit in &ledger.reuse {
             cache_savings.record(hit.estimated_savings_usd);
         }
-        let accounted_usd = ledger
-            .entries
-            .iter()
-            .map(|e| e.reported_usd.unwrap_or(e.estimated_usd))
-            .sum();
+        let estimated_usd = sum_usd(ledger.entries.iter().map(|e| e.estimated_usd));
+        let accounted_usd = sum_usd(
+            ledger
+                .entries
+                .iter()
+                .map(|e| e.reported_usd.unwrap_or(e.estimated_usd)),
+        );
         Ok(Report {
             cache_savings: cache_savings.summary(Some(accounted_usd)),
             assumptions: self.assumptions.clone(),
             planning: self.planning,
-            reported_usd: ledger.entries.iter().filter_map(|e| e.reported_usd).sum(),
+            reported_usd: sum_usd(ledger.entries.iter().filter_map(|e| e.reported_usd)),
             accounted_usd,
-            estimated_usd: ledger.entries.iter().map(|e| e.estimated_usd).sum(),
+            estimated_usd,
             entries: ledger.entries.clone(),
             budget_skipped: ledger.skipped,
             cached_decisions: ledger.reuse.len(),
             reuse: ledger.reuse.clone(),
             optimization: self.planning.then(|| {
-                let full: f64 = ledger.entries.iter().map(|e| e.estimated_usd).sum();
-                let saved: f64 = ledger
-                    .entries
-                    .iter()
-                    .filter(|e| e.reuse_candidate)
-                    .map(|e| e.estimated_usd)
-                    .sum();
-                let remaining: f64 = ledger
-                    .entries
-                    .iter()
-                    .filter(|e| !e.reuse_candidate)
-                    .map(|e| e.estimated_usd)
-                    .sum();
+                let saved = sum_usd(
+                    ledger
+                        .entries
+                        .iter()
+                        .filter(|e| e.reuse_candidate)
+                        .map(|e| e.estimated_usd),
+                );
+                let remaining = sum_usd(
+                    ledger
+                        .entries
+                        .iter()
+                        .filter(|e| !e.reuse_candidate)
+                        .map(|e| e.estimated_usd),
+                );
                 let avoided = ledger.entries.iter().filter(|e| e.reuse_candidate).count();
                 Optimization {
-                    full_estimated_usd: full,
+                    full_estimated_usd: estimated_usd,
                     optimized_estimated_usd: remaining,
                     estimated_savings_usd: saved,
-                    savings_percent: if full > 0.0 {
-                        saved / full * 100.0
+                    savings_percent: if estimated_usd > 0.0 {
+                        saved / estimated_usd * 100.0
                     } else {
                         0.0
                     },

@@ -1,4 +1,4 @@
-"""Local rules that compare files. Each one collects facts, then compares them."""
+"""Local rules that compare files. Providers can share facts among rules."""
 
 import re
 import sys
@@ -21,6 +21,97 @@ from omnicaliber_worker import (
 )
 
 FLAG = re.compile(r"""\bisEnabled\(\s*["']([^"']+)["']""")
+
+
+STABLE_PIN = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
+
+
+def dependency(package: str, family: str, section: str, constraint: str) -> dict:
+    stable = STABLE_PIN.fullmatch(constraint)
+    return {
+        "ecosystem": "npm",
+        "package": package,
+        "family": family,
+        "section": section,
+        "constraint": constraint,
+        "version": constraint if stable else None,
+        "pin_kind": "stable" if stable else "other",
+    }
+
+
+def collect_catalog(member: Member, options: dict) -> Iterator[Fact | Incomplete]:
+    """Read one package and constraint per line in a project catalog."""
+    member.declare_dependencies({})
+    offset = 0
+    for line in member.source.splitlines(keepends=True):
+        match = re.fullmatch(r"(\S+)[ \t]+(\S+)\r?\n?", line)
+        if not match:
+            yield Incomplete(f"Invalid catalog entry at character {offset}")
+        elif family := options["families"].get(match[1]):
+            yield member.source_fact(
+                offset + match.start(2),
+                offset + match.end(2),
+                dependency(match[1], family, "catalog", match[2]),
+            )
+        offset += len(line)
+
+
+def collect_tools(member: Member, options: dict) -> Iterator[Fact | Incomplete]:
+    """Map direct package declarations to the releases we upgrade together."""
+    member.declare_dependencies({})
+    manifest = member.data
+    if not isinstance(manifest, dict):
+        yield Incomplete("expected a package manifest object")
+        return
+    for section in ("dependencies", "devDependencies"):
+        entries = manifest.get(section, {})
+        if not isinstance(entries, dict):
+            yield Incomplete(f"expected an object at /{section}")
+            continue
+        for package, family in options["families"].items():
+            if package not in entries:
+                continue
+            version = entries[package]
+            if not isinstance(version, str):
+                yield Incomplete(f"expected a string for {package} in {section}")
+                continue
+            pointer = package.replace("~", "~0").replace("/", "~1")
+            yield member.field_fact(
+                f"/{section}/{pointer}",
+                dependency(package, family, section, version),
+            )
+
+
+def check_pins(sets: CollectedSets, _options: dict) -> Iterator[SetFinding]:
+    sets.declare_dependencies({})
+    for fact in sets["manifests"].facts:
+        if fact.value["pin_kind"] != "stable":
+            yield fact.finding(
+                f"Pin {fact.value['package']} to a stable x.y.z release",
+                requires_complete=[],
+            )
+
+
+def compare_pins(
+    sets: CollectedSets, _options: dict
+) -> Iterator[SetFinding | Incomplete]:
+    sets.declare_dependencies({})
+    first = {}
+    for fact in sets["manifests"].facts:
+        tool = fact.value
+        if tool["pin_kind"] != "stable":
+            yield Incomplete(
+                f"Cannot compare {tool['package']} in {fact.path} without a stable pin"
+            )
+            continue
+        other = first.setdefault(tool["family"], fact)
+        if tool["version"] != other.value["version"]:
+            yield fact.finding(
+                f"{tool['family']} pins differ: {tool['version']} here and "
+                f"{other.value['version']} in {other.path}",
+                related=[other],
+                requires_complete=[],
+            )
 
 
 def action_refs(data: object) -> Iterator[tuple[str, str]]:
@@ -166,6 +257,10 @@ if __name__ == "__main__":
         "project",
         "1.0.0",
         {
+            "dependencies": FileSetRule(collect=collect_tools),
+            "catalog": FileSetRule(collect=collect_catalog),
+            "pin-browser-tools": FileSetRule(compare=check_pins),
+            "align-browser-tools": FileSetRule(compare=compare_pins),
             "action-parity": FileSetRule(collect_labels, compare_labels),
             "one-action-version": FileSetRule(collect_actions, compare_actions),
             "flag-has-entry": FileSetRule(collect_flags, compare_flags),

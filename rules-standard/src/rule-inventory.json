@@ -151,6 +151,11 @@
   },
   {
     "definition": "Definition",
+    "module": "image_pie_chart_decision_model",
+    "source": "rules-standard/src/image_pie_chart_decision_model.rs"
+  },
+  {
+    "definition": "Definition",
     "module": "image_visual_decision_model",
     "source": "rules-standard/src/image_visual_decision_model.rs"
   },
@@ -218,6 +223,11 @@
     "definition": "Definition",
     "module": "svg_aspect_ratio",
     "source": "rules-standard/src/svg_aspect_ratio.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "svg_pie_chart_decision_model",
+    "source": "rules-standard/src/svg_pie_chart_decision_model.rs"
   },
   {
     "definition": "Definition",

@@ -448,6 +448,18 @@ Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: Omn
 
 Default severity: `error`. Required analysis: `image-alt`. Locality: `project`.
 
+## `omnicaliber/image-pie-chart-decision-model`
+
+A decision model warns when the PNG primarily shows a pie or doughnut chart.
+
+Readers can compare values more precisely when bars share a baseline.
+
+Consider a bar chart for precise comparisons. A pie chart can suit a simple part-to-whole comparison.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
+Default severity: `warning`. Required analysis: `image-pixels`. Locality: `document`.
+
 ## `omnicaliber/image-visual-decision-model`
 
 A decision model reviews PNG pixels for overlapping text, clipped text, or malformed anatomy.
@@ -741,6 +753,18 @@ Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: Omn
 
 Default severity: `error`. Required analysis: `svg`. Locality: `document`.
 
+## `omnicaliber/svg-pie-chart-decision-model`
+
+A decision model warns when the rendered SVG primarily shows a pie or doughnut chart.
+
+Readers can compare values more precisely when bars share a baseline.
+
+Consider a bar chart for precise comparisons. A pie chart can suit a simple part-to-whole comparison.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
+Default severity: `warning`. Required analysis: `svg-pixels`. Locality: `document`.
+
 ## `omnicaliber/svg-unique-ids`
 
 An id attribute repeats a value used earlier in the document.
@@ -885,6 +909,7 @@ Use the glossary's preferred term, or update the glossary if the usage is intend
 
 Limitations:
 
+- The model scores the whole passage quoted in the finding. The highlight marks its first source fragment. The model does not identify the exact word.
 - In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
 Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.

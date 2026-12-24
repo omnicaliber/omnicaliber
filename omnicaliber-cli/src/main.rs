@@ -1,6 +1,6 @@
 //! Command-line runner for text documents and raster images.
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, BTreeSet, HashSet},
     io::{self, Write},
     path::PathBuf,
     process::ExitCode,
@@ -10,7 +10,7 @@ use std::{
 use clap::Parser;
 #[cfg(test)]
 use omnicaliber_core::Severity;
-use omnicaliber_core::reporting::escape_lines;
+use omnicaliber_core::reporting::{escape_line, escape_lines};
 
 mod composition;
 mod config_file;
@@ -67,7 +67,8 @@ use omnicaliber_core::{
         fix,
         run_input::RunInput,
         run_results::{
-            ArtifactReport, Condition, Failure, Notification, NotificationLevel, RunReport,
+            ArtifactReport, Condition, Failure, FileSetRecord, Notification, NotificationLevel,
+            OutcomeStatus, RunReport,
         },
         views::skips_media,
     },
@@ -88,6 +89,9 @@ enum DiscoveryWarning {
     /// the requested files. --verbose shows the path count. The walk adds no lint or fix
     /// targets. Conflicts with --watch.
     UnmatchedOverride,
+    /// A name-sets comparison names a missing file. Check paths even outside
+    /// the selected inputs. Conflicts with --watch.
+    MissingComparisonFile,
 }
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -132,7 +136,7 @@ struct Arguments {
     /// Read rule configuration from a JSON or JSON5 file.
     #[arg(long, value_name = "FILE.json")]
     config: Option<PathBuf>,
-    /// Read commented JSON5 budgeting assumptions.
+    /// Read JSON5 prices. Checks summarize requests and cost on stderr even with --quiet.
     #[arg(long, value_name = "FILE.json5")]
     budget: Option<PathBuf>,
     /// Estimate selected remote work without API calls or credentials. Requires --budget.
@@ -145,7 +149,8 @@ struct Arguments {
     /// HEAD and this Git revision while their targets didn't (co-change).
     #[arg(long, value_name = "REF", value_parser = clap::builder::NonEmptyStringValueParser::new())]
     base: Option<String>,
-    /// Write the run ledger as JSON, including partial failures.
+    /// Also save the full JSON ledger on partial or complete runs. Requires --budget.
+    /// Use a separate path from inputs and other outputs. The parent directory must exist.
     #[arg(long, requires = "budget", value_name = "FILE.json")]
     accounting_report: Option<PathBuf>,
     #[command(flatten)]
@@ -212,7 +217,7 @@ struct Arguments {
     /// Expand a staged root configuration to the hook's project inputs.
     #[arg(long, hide = true)]
     pre_commit: bool,
-    /// Exit 2 for this discovery warning. Repeat to select both.
+    /// Exit 2 for this discovery warning. Repeat to select several.
     ///
     /// Discovery can skip a link before checks run, so the gate can stay clean.
     /// In JSON, check command.outcome for "failed" and keep findings from checked files. See
@@ -519,6 +524,13 @@ async fn check(mut args: Arguments, test: Option<PathBuf>) -> Result<u8, String>
     if args.watch.enabled && args.error_on.contains(&DiscoveryWarning::UnmatchedOverride) {
         return Err("--error-on unmatched-override cannot be combined with --watch".into());
     }
+    if args.watch.enabled
+        && args
+            .error_on
+            .contains(&DiscoveryWarning::MissingComparisonFile)
+    {
+        return Err("--error-on missing-comparison-file cannot be combined with --watch".into());
+    }
     args.sandbox_only |=
         sandbox::external_only()? || args.local_test || args.plugin_override.is_some();
     args.installation = sandbox::resolve(test.as_deref(), args.plugin_override.as_deref())
@@ -530,6 +542,11 @@ async fn check(mut args: Arguments, test: Option<PathBuf>) -> Result<u8, String>
 }
 
 async fn lint(mut args: Arguments) -> Result<u8, String> {
+    if let Some(path) = &args.accounting_report {
+        // Drop the probe before input discovery so it cannot join a file set.
+        stage_accounting(path)
+            .map_err(|e| format!("cannot prepare accounting report {}: {e}", path.display()))?;
+    }
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let selected = prepare_check(&mut args, &cwd)?;
     Box::pin(lint_prepared(args, selected, cwd)).await
@@ -603,6 +620,7 @@ async fn lint_once(
 ) -> Result<u8, String> {
     let PreparedInputs {
         inputs,
+        named_keys,
         loaded,
         override_inventory,
         mut discovery_notes,
@@ -613,6 +631,9 @@ async fn lint_once(
     let cache = model_services::SharedCache::default();
     let prepared = prepare_run(&args, &inputs, loaded, account.as_ref(), &cache, None).await?;
     let plan = &prepared.plan;
+    if let Some(path) = &args.accounting_report {
+        validate_accounting_path(path, &args, plan, &cwd)?;
+    }
     let dependencies = args.dependencies.prepare(plan, &cwd);
     let expected =
         (args.rule_coverage || args.save_run.is_some()).then(|| rule_coverage::Expected::new(plan));
@@ -622,6 +643,7 @@ async fn lint_once(
         &inputs,
         &mut discovery_notes,
     );
+    audit_comparison_files(&args.error_on, plan, &cwd, &mut discovery_notes);
     if args.uses_baseline() {
         file_sets::require_baseline_paths(plan.file_sets(), &cwd)?;
     }
@@ -656,6 +678,7 @@ async fn lint_once(
     )
     .await?;
     report_skips(&args, &skips, &mut report);
+    discovery_notes.record_coverage(&named_keys, &report);
     // Checks without a cancellation point can finish after Ctrl-C.
     let interrupted = cancel.cancelled();
     let finalized = finalize(&args, report, unmatched, interrupted, discovery_notes)?;
@@ -679,9 +702,7 @@ async fn lint_once(
         &args,
         account.as_ref(),
         &cache,
-        &unpriced,
-        finalized.report.file_sets(),
-        git_baseline.as_ref(),
+        AccountingOutput::check(&unpriced, &finalized.report, git_baseline.as_ref()),
         host.view_cache(),
     )
     .await?;
@@ -790,6 +811,102 @@ fn finalize(
     Ok(finalized)
 }
 
+fn audit_comparison_files(
+    warnings: &[DiscoveryWarning],
+    plan: &RunPlan,
+    cwd: &std::path::Path,
+    notes: &mut DiscoveryNotes,
+) {
+    const ID: &str = "omnicaliber/name-sets";
+    if !warnings.contains(&DiscoveryWarning::MissingComparisonFile) {
+        return;
+    }
+    let config = plan.host().configuration();
+    let checkout = omnicaliber_core::execution::run::linked_files::Checkout::new(cwd.to_owned());
+    let mut directories = std::collections::HashMap::new();
+    for (source, options) in config.rule_option_sources(ID) {
+        let prefix = source.map_or_else(String::new, |index| format!("overrides[{index}]."));
+        let pairs = match rules_engineering::comparison_paths(options) {
+            Ok(pairs) => pairs,
+            Err(error) => {
+                notes.error(format!("{prefix}{ID}: {error}"));
+                continue;
+            }
+        };
+        let root = match checkout.root() {
+            Ok(root) => root,
+            Err(error) => {
+                notes.error(error);
+                return;
+            }
+        };
+        for (index, pair) in pairs.iter().enumerate() {
+            let mut active = false;
+            for path in pair {
+                match config.uses_rule_options(&root.join(path), ID, source) {
+                    Ok(applies) => active |= applies,
+                    Err(error) => notes.error(error),
+                }
+            }
+            if active {
+                for (side, path) in ["left", "right"].into_iter().zip(pair) {
+                    if let Err(error) = check_comparison_file(root, path, &mut directories) {
+                        notes.error(format!(
+                            "{prefix}{ID} comparisons[{index}].{side}.file {path:?}: {error}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn check_comparison_file(
+    root: &std::path::Path,
+    path: &str,
+    directories: &mut std::collections::HashMap<PathBuf, HashSet<std::ffi::OsString>>,
+) -> Result<(), String> {
+    let resolved = root
+        .join(path)
+        .canonicalize()
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => "file does not exist".to_owned(),
+            _ => error.to_string(),
+        })?;
+    if !resolved.starts_with(root) {
+        return Err("file resolves outside the checkout".into());
+    }
+    if !resolved
+        .metadata()
+        .map_err(|error| error.to_string())?
+        .is_file()
+    {
+        return Err("not a regular file".into());
+    }
+    // Discovery uses the spelling on disk even when lookup accepts another case.
+    let mut parent = root.to_owned();
+    for part in path.split('/') {
+        let names = match directories.entry(parent.clone()) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let directory = parent.canonicalize().map_err(|error| error.to_string())?;
+                if !directory.starts_with(root) {
+                    return Err("directory resolves outside the checkout".into());
+                }
+                let names = std::fs::read_dir(directory)
+                    .and_then(|entries| entries.map(|e| e.map(|file| file.file_name())).collect())
+                    .map_err(|error| error.to_string())?;
+                entry.insert(names)
+            }
+        };
+        if !names.contains(std::ffi::OsStr::new(part)) {
+            return Err(format!("no entry spelled {part:?}"));
+        }
+        parent.push(part);
+    }
+    Ok(())
+}
+
 /// Report stale patterns only after both discovery passes succeeded.
 fn warn_unmatched_overrides(
     inventory: Option<&[PathBuf]>,
@@ -894,11 +1011,11 @@ fn check_run(
     let planning = settings.planning;
     let run = Run::new(plan, models.into_services(network), settings)?;
     Ok(Box::pin(async move {
-        let mut citations = CitationErrors::default();
+        let mut groups = GroupedErrors::default();
         let result = run
-            .check(print_file(presentation, streams, planning, &mut citations))
+            .check(print_file(presentation, streams, planning, &mut groups))
             .await;
-        citations.print();
+        groups.print(presentation.verbose);
         result
     }))
 }
@@ -916,10 +1033,10 @@ fn fix_run(
     let (tier, dry_run) = (args.fix_tier(), args.fix_dry_run);
     Ok(Box::pin(async move {
         let mut writer = fix_writeback::Writer::new(dry_run);
-        let mut citations = CitationErrors::default();
-        let print = print_file(presentation, streams, false, &mut citations);
+        let mut groups = GroupedErrors::default();
+        let print = print_file(presentation, streams, false, &mut groups);
         let result = run.fix(tier, &mut writer, print).await;
-        citations.print();
+        groups.print(presentation.verbose);
         result
     }))
 }
@@ -929,14 +1046,14 @@ fn print_file(
     presentation: &Presentation,
     streams: bool,
     planning: bool,
-    citations: &mut CitationErrors,
+    groups: &mut GroupedErrors,
 ) -> impl FnMut(Option<&RunInput>, &mut RunReport) -> Result<(), String> {
     move |input, report| {
         let output = match input {
             Some(input) if streams => presentation.render(input, report),
             _ => Vec::new(),
         };
-        print_result(report, &output, planning, citations)
+        print_result(report, &output, planning, groups)
     }
 }
 
@@ -954,6 +1071,39 @@ fn report_skips(
         eprintln!("{}", escape_lines(&line));
     }
     skips.record(report);
+}
+
+fn named_input_keys(args: &Arguments, inputs: &[RunInput]) -> HashSet<String> {
+    if args.plan {
+        return HashSet::new();
+    }
+    let names: HashSet<_> = args.files.iter().map(PathBuf::as_path).collect();
+    inputs
+        .iter()
+        .filter(|input| {
+            input.path().is_some() && names.contains(std::path::Path::new(input.display()))
+        })
+        .map(|input| input.key().to_owned())
+        .collect()
+}
+
+fn coverage_warnings(named_keys: &HashSet<String>, report: &RunReport) -> Vec<Notification> {
+    report.artifacts().iter()
+        .filter(|artifact| named_keys.contains(artifact.path()) && artifact.is_complete())
+        .filter(|artifact| artifact.selected().iter().all(|id| matches!(id.as_str(),
+            "omnicaliber/unused-suppression" | "omnicaliber/suppression-reason")))
+        .map(|artifact| {
+            let path = artifact.path().clone();
+            Notification {
+                level: NotificationLevel::Warning,
+                message: format!(
+                    "{}: no content rule applies. Check override patterns or enable a rule for this file format.",
+                    omnicaliber_core::reporting::escape_line(&path)
+                ),
+                condition: Condition::NoApplicableRule { path },
+            }
+        })
+        .collect()
 }
 
 fn skip_summary(
@@ -1118,7 +1268,7 @@ fn mark_unpriced(
 async fn report_cache(
     cache: &model_services::SharedCache,
     accounting: Option<&omnicaliber_core::accounting::Report>,
-    report_to_file: bool,
+    show_summary: bool,
     verbose: bool,
 ) -> Result<Option<omnicaliber_core::decision_cache::CacheUtilization>, String> {
     let cache = cache.lock().await;
@@ -1126,7 +1276,7 @@ async fn report_cache(
         return Ok(None);
     };
     let utilization = cache.utilization()?;
-    if accounting.is_none() || report_to_file {
+    if show_summary {
         let stats = match accounting {
             Some(report) => report.cache_savings,
             None => cache.savings()?,
@@ -1159,12 +1309,7 @@ fn cache_summary(stats: omnicaliber_core::accounting::CacheSavings) -> String {
         None if stats.hits == 0 => format!("{hits}, estimated savings $0{reduction}"),
         None => format!("{hits}, estimated savings unknown"),
         Some(cost) => {
-            let amount = format!("{cost:.8}");
-            let amount = if cost > 0.0 && cost < 1e-8 {
-                "<$0.00000001".to_owned()
-            } else {
-                format!("${}", amount.trim_end_matches('0').trim_end_matches('.'))
-            };
+            let amount = dollars(cost);
             let summary = format!("{hits}, estimated savings {amount}{reduction}");
             if stats.unpriced_hits == 0 {
                 summary
@@ -1175,27 +1320,202 @@ fn cache_summary(stats: omnicaliber_core::accounting::CacheSavings) -> String {
     }
 }
 
+fn dollars(cost: f64) -> String {
+    if cost == 0.0 {
+        return "$0".to_owned();
+    }
+    if cost < 1e-8 {
+        return "<$0.00000001".to_owned();
+    }
+    let amount = format!("{cost:.8}");
+    format!("${}", amount.trim_end_matches('0').trim_end_matches('.'))
+}
+
+fn cost_summary(report: &omnicaliber_core::accounting::Report) -> String {
+    let requests = report.entries.len();
+    let retries = report
+        .entries
+        .iter()
+        .filter(|entry| entry.attempt > 0)
+        .count();
+    let mut summary = format!("{requests} request{}", if requests == 1 { "" } else { "s" });
+    if retries > 0 {
+        let noun = if retries == 1 { "retry" } else { "retries" };
+        summary = format!("{summary} ({retries} {noun})");
+    }
+    if report.budget_skipped > 0 {
+        summary = format!("{summary}, {} skipped by budget", report.budget_skipped);
+    }
+    let total = dollars(report.accounted_usd);
+    if requests == 0 {
+        return format!("{summary}, cost {total}");
+    }
+    let mut unknown = 0;
+    let mut estimate = 0.0;
+    for entry in &report.entries {
+        if entry.reported_usd.is_none() {
+            unknown += 1;
+            estimate += entry.estimated_usd;
+        }
+    }
+    if unknown == 0 {
+        return format!("{summary}, cost {total} reported");
+    }
+    let charges = if unknown == 1 { "charge" } else { "charges" };
+    let missing = format!("{unknown} unknown {charges}");
+    if unknown == requests {
+        return format!("{summary}, cost {total} estimated ({missing})");
+    }
+    format!(
+        "{summary}, cost {total} ({} reported + {} estimated for {missing})",
+        dollars(report.reported_usd),
+        dollars(estimate)
+    )
+}
+
+enum AccountingOutput<'a> {
+    SessionLedger,
+    Check {
+        unpriced: &'a std::collections::BTreeMap<String, usize>,
+        file_sets: &'a [omnicaliber_core::execution::run_results::FileSetRecord],
+        git_baseline: Option<&'a git_plan::GitBaseline>,
+    },
+}
+
+impl<'a> AccountingOutput<'a> {
+    fn check(
+        unpriced: &'a std::collections::BTreeMap<String, usize>,
+        report: &'a RunReport,
+        git_baseline: Option<&'a git_plan::GitBaseline>,
+    ) -> Self {
+        Self::Check {
+            unpriced,
+            file_sets: report.file_sets(),
+            git_baseline,
+        }
+    }
+}
+
+fn validate_accounting_path(
+    path: &std::path::Path,
+    args: &Arguments,
+    plan: &RunPlan,
+    cwd: &std::path::Path,
+) -> Result<(), String> {
+    let policy = config_file::find(args.config.as_deref(), cwd)?.path;
+    let project = project_inputs(args, plan.host().configuration());
+    let env = (!args.host.no_env_file).then(|| {
+        args.host
+            .env_file
+            .as_deref()
+            .unwrap_or(std::path::Path::new(".env"))
+    });
+    let paths = [
+        policy.as_deref(),
+        project.as_deref(),
+        env,
+        args.budget.as_deref(),
+        args.files_from
+            .as_deref()
+            .filter(|p| *p != std::path::Path::new("-")),
+        args.trace_salt.as_deref(),
+        args.baseline.as_deref(),
+        args.write_baseline.as_deref(),
+        args.save_run.as_deref(),
+        args.dependencies.report.as_deref(),
+        args.decision_trace.as_deref(),
+        args.cache_diagnostics.as_deref(),
+    ];
+    let inputs = plan
+        .inputs()
+        .iter()
+        .filter_map(|selected| selected.input.path());
+    let members = plan
+        .file_sets()
+        .rules
+        .iter()
+        .flat_map(omnicaliber_core::plugins::FileSetRule::members);
+    // Probe the exact name after discovery so the filesystem resolves case and dangling aliases.
+    let probe = if path.try_exists().map_err(|e| e.to_string())? {
+        None
+    } else {
+        Some(
+            tempfile::Builder::new()
+                .prefix(
+                    path.file_name()
+                        .ok_or("expected an accounting report filename")?,
+                )
+                .rand_bytes(0)
+                .tempfile_in(path.parent().unwrap_or(cwd))
+                .map_err(|e| format!("cannot prepare accounting report {}: {e}", path.display()))?,
+        )
+    };
+    let result = dependencies::protect_accounting_inputs(
+        path,
+        paths.into_iter().flatten().chain(inputs).chain(members),
+    );
+    if let Some(probe) = probe {
+        probe
+            .close()
+            .map_err(|e| format!("cannot remove accounting probe {}: {e}", path.display()))?;
+    }
+    result
+}
+
+fn stage_accounting(path: &std::path::Path) -> io::Result<tempfile::NamedTempFile> {
+    if !path.file_name().is_some_and(|name| {
+        path.as_os_str()
+            .as_encoded_bytes()
+            .ends_with(name.as_encoded_bytes())
+    }) {
+        return Err(io::Error::other("expected a file name"));
+    }
+    match path.symlink_metadata() {
+        Ok(metadata) if !metadata.is_file() => {
+            return Err(io::Error::other("expected a regular file"));
+        }
+        Ok(_) => {
+            std::fs::OpenOptions::new().write(true).open(path)?;
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let parent = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    tempfile::NamedTempFile::new_in(parent)
+}
+
+fn save_accounting(path: &std::path::Path, report: &str) -> io::Result<()> {
+    let mut file = stage_accounting(path)?;
+    file.write_all(report.as_bytes())?;
+    file.persist(path)?;
+    Ok(())
+}
+
 async fn write_accounting(
     args: &Arguments,
     account: Option<&omnicaliber_core::accounting::Account>,
     cache: &model_services::SharedCache,
-    unpriced: &std::collections::BTreeMap<String, usize>,
-    file_sets: &[omnicaliber_core::execution::run_results::FileSetRecord],
-    git_baseline: Option<&git_plan::GitBaseline>,
+    output: AccountingOutput<'_>,
     views: Option<&omnicaliber_core::view_cache::ViewCache>,
 ) -> Result<(), String> {
-    let planning = args.plan;
+    let summarize = !args.plan && matches!(output, AccountingOutput::Check { .. });
     let path = args.accounting_report.as_deref();
     let accounting = account
         .map(omnicaliber_core::accounting::Account::report)
         .transpose()?;
-    if args.verbose && (accounting.is_none() || path.is_some()) {
+    let show_summary = accounting.is_none() || summarize;
+    if args.verbose && show_summary {
         report_views(views);
     }
-    let utilization =
-        report_cache(cache, accounting.as_ref(), path.is_some(), args.verbose).await?;
+    let utilization = report_cache(cache, accounting.as_ref(), show_summary, args.verbose).await?;
     if let Some(accounting) = accounting {
-        let mut report = serde_json::to_value(accounting).map_err(|e| e.to_string())?;
+        if summarize {
+            eprintln!("{}", cost_summary(&accounting));
+            if path.is_none() {
+                return Ok(());
+            }
+        }
+        let mut report = serde_json::to_value(&accounting).map_err(|e| e.to_string())?;
         if let Some(usage) = utilization {
             report["decision_cache_utilization"] = serde_json::json!(usage);
         }
@@ -1204,20 +1524,33 @@ async fn write_accounting(
             report["view_cache"] =
                 serde_json::json!({"hits":hits,"misses":misses,"skipped":skipped});
         }
-        mark_unpriced(&mut report, unpriced);
-        if planning && !file_sets.is_empty() {
-            report["file_sets"] = serde_json::json!(file_sets);
-        }
-        if let Some(baseline) = git_baseline {
-            report["git_baseline"] = serde_json::json!({"commit": baseline.commit,
+        if args.plan
+            && let AccountingOutput::Check {
+                unpriced,
+                file_sets,
+                git_baseline,
+            } = output
+        {
+            mark_unpriced(&mut report, unpriced);
+            if !file_sets.is_empty() {
+                report["file_sets"] = serde_json::json!(file_sets);
+            }
+            if let Some(baseline) = git_baseline {
+                report["git_baseline"] = serde_json::json!({"commit": baseline.commit,
                 "strategy": "reuse_unchanged_files",
                 "assumption": "Prior checks succeeded with identical rules, model, extraction settings, and external dependencies. Savings are hypothetical; no stored results are reused."});
+            }
         }
         let report = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
-        if planning {
+        if args.plan {
             println!("{report}");
         } else if let Some(path) = path {
-            std::fs::write(path, report).map_err(|e| e.to_string())?;
+            save_accounting(path, &report).map_err(|e| {
+                format!(
+                    "cannot write accounting report {}: {e}. estimated_usd={}, reported_usd={}, accounted_usd={}",
+                    path.display(), accounting.estimated_usd, accounting.reported_usd, accounting.accounted_usd
+                )
+            })?;
         } else {
             eprintln!("{report}");
         }
@@ -1234,7 +1567,74 @@ fn project_inputs(
 }
 
 #[derive(Default)]
-struct CitationErrors(std::collections::BTreeMap<String, CitationGroup>);
+struct GroupedErrors {
+    citations: BTreeMap<String, CitationGroup>,
+    workers: BTreeMap<(String, String), WorkerGroup>,
+}
+
+#[derive(Default)]
+struct WorkerGroup {
+    failures: usize,
+    paths: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl WorkerGroup {
+    fn render(self, cause: &str, verbose: bool) -> String {
+        use std::fmt::Write as _;
+        let files = self.paths.values().flatten().collect::<BTreeSet<_>>().len();
+        let mut message = cause.to_owned();
+        if self.failures == 1
+            && files == 1
+            && let Some((rule, paths)) = self.paths.first_key_value()
+            && let Some(path) = paths.first()
+        {
+            return format!("{}: {rule}: {cause}", escape_line(path));
+        }
+        let failures = if self.failures == 1 {
+            "failure"
+        } else {
+            "failures"
+        };
+        let unit = if files == 1 { "file" } else { "files" };
+        let _ = write!(
+            message,
+            "\n{} {failures} affecting {files} {unit}",
+            self.failures
+        );
+        let mut shortened = false;
+        for (label, paths) in self.paths {
+            let mut paths = paths.iter().map(|path| escape_line(path));
+            if let Some(first) = paths.next() {
+                let _ = write!(message, "\n{label}: {first}");
+            }
+            let others = paths.len();
+            if verbose {
+                for path in paths {
+                    let _ = write!(message, "\n  {path}");
+                }
+            } else if others > 0 {
+                shortened = true;
+                let unit = if others == 1 { "file" } else { "files" };
+                let _ = write!(message, " ({others} other {unit} failed)");
+            }
+        }
+        if shortened {
+            message.push_str("\nUse --verbose to list all affected paths.");
+        }
+        message
+    }
+}
+
+fn launch_error(worker: &str, error: &str) -> bool {
+    (error.starts_with("executable ") && error.ends_with(" not found on PATH"))
+        || error
+            .strip_prefix("cannot start ")
+            .and_then(|s| s.strip_prefix(worker))
+            .is_some_and(|s| s.starts_with(" ("))
+        || error.strip_prefix(worker).is_some_and(|s| {
+            s.starts_with(" failed (") || s.starts_with(" ended without answering;")
+        })
+}
 
 #[derive(Default)]
 struct CitationGroup {
@@ -1257,10 +1657,10 @@ fn unjudged(failure: &Failure) -> bool {
         && failure.message == omnicaliber_core::execution::rule_executor::INCOMPLETE_FINALIZATION
 }
 
-impl CitationErrors {
-    fn group(&mut self, cause: &str) -> &mut CitationGroup {
-        let first_seen = self.0.len();
-        self.0
+impl GroupedErrors {
+    fn citation_group(&mut self, cause: &str) -> &mut CitationGroup {
+        let first_seen = self.citations.len();
+        self.citations
             .entry(cause.to_owned())
             .or_insert_with(|| CitationGroup {
                 first_seen,
@@ -1268,11 +1668,57 @@ impl CitationErrors {
             })
     }
 
+    fn worker(&mut self, rule: &str, cause: &str) -> Option<&mut WorkerGroup> {
+        let (owner, _) = rule.split_once('/')?;
+        if owner == "omnicaliber" || !launch_error(owner, cause) {
+            return None;
+        }
+        Some(
+            self.workers
+                .entry((owner.to_owned(), cause.to_owned()))
+                .or_default(),
+        )
+    }
+
+    fn collect_sets(&mut self, record: &FileSetRecord, cause: &str) -> bool {
+        let Some(group) = self.worker(record.rule.as_str(), cause) else {
+            return false;
+        };
+        for (name, set) in &record.sets {
+            if set.members.is_empty() {
+                continue;
+            }
+            group.failures += 1;
+            group
+                .paths
+                .entry(format!("{} set {name}", record.rule))
+                .or_default()
+                .extend(set.members.iter().map(|member| member.path.clone()));
+        }
+        true
+    }
+
     fn collect(&mut self, file: &ArtifactReport, failure: &Failure) -> bool {
         if citation(failure) {
-            self.group(&failure.message)
+            self.citation_group(&failure.message)
                 .references
                 .push(failure.anchor(file.path()));
+            return true;
+        }
+        if failure.status == OutcomeStatus::Failed
+            && !failure.returned_by_check()
+            && failure.location.is_none()
+            && failure.detail.is_none()
+            && failure.related.is_empty()
+            && let Some(rule) = failure.rule_id()
+            && let Some(group) = self.worker(rule.as_str(), &failure.message)
+        {
+            group.failures += 1;
+            group
+                .paths
+                .entry(rule.to_string())
+                .or_default()
+                .insert(file.path().clone());
             return true;
         }
         if !unjudged(failure) {
@@ -1288,7 +1734,7 @@ impl CitationErrors {
             .all(|f| unjudged(f) || (citation(f) && f.message == first.message))
             && file.unresolved().is_empty()
         {
-            self.group(&first.message)
+            self.citation_group(&first.message)
                 .unjudged
                 .push(file.path().clone());
             return true;
@@ -1296,29 +1742,36 @@ impl CitationErrors {
         false
     }
 
-    fn lines(self) -> impl Iterator<Item = String> {
+    fn lines(self, verbose: bool) -> impl Iterator<Item = String> {
         use std::fmt::Write as _;
-        let mut groups: Vec<_> = self.0.into_iter().collect();
+        let mut groups: Vec<_> = self.citations.into_iter().collect();
         groups.sort_unstable_by_key(|(_, group)| group.first_seen);
-        groups.into_iter().map(|(cause, group)| {
-            let mut message = format!("omnicaliber/stale-adr-reference: {cause}");
-            for reference in group.references {
-                let _ = write!(message, "\ncited at {reference}");
-            }
-            if !group.unjudged.is_empty() {
-                let _ = write!(
-                    message,
-                    "\nomnicaliber/unused-suppression: {}: {}",
-                    omnicaliber_core::execution::rule_executor::INCOMPLETE_FINALIZATION,
-                    group.unjudged.join(", ")
-                );
-            }
-            message
-        })
+        groups
+            .into_iter()
+            .map(|(cause, group)| {
+                let mut message = format!("omnicaliber/stale-adr-reference: {cause}");
+                for reference in group.references {
+                    let _ = write!(message, "\ncited at {reference}");
+                }
+                if !group.unjudged.is_empty() {
+                    let _ = write!(
+                        message,
+                        "\nomnicaliber/unused-suppression: {}: {}",
+                        omnicaliber_core::execution::rule_executor::INCOMPLETE_FINALIZATION,
+                        group.unjudged.join(", ")
+                    );
+                }
+                message
+            })
+            .chain(
+                self.workers
+                    .into_iter()
+                    .map(move |((_, cause), group)| group.render(&cause, verbose)),
+            )
     }
 
-    fn print(self) {
-        for line in self.lines() {
+    fn print(self, verbose: bool) {
+        for line in self.lines(verbose) {
             eprintln!("{}", escape_lines(&line));
         }
     }
@@ -1329,9 +1782,9 @@ fn print_result(
     report: &RunReport,
     output: &[u8],
     planning: bool,
-    citations: &mut CitationErrors,
+    groups: &mut GroupedErrors,
 ) -> Result<(), String> {
-    for error in streaming_errors(report, citations) {
+    for error in streaming_errors(report, groups) {
         eprintln!("{}", escape_lines(&error));
     }
     if planning {
@@ -1344,26 +1797,25 @@ fn print_result(
 }
 
 /// What kept `report` from completing, for standard error.
-fn escaped_errors(report: &RunReport) -> Vec<String> {
-    errors_with_worker_hint(report)
+fn escaped_errors(report: &RunReport, verbose: bool) -> Vec<String> {
+    errors_with_worker_hint(report, verbose)
         .iter()
         .map(|error| escape_lines(error))
         .collect()
 }
 
-fn errors_with_worker_hint(report: &RunReport) -> Vec<String> {
-    let mut citations = CitationErrors::default();
-    let mut errors = streaming_errors(report, &mut citations);
-    errors.extend(citations.lines());
+fn errors_with_worker_hint(report: &RunReport, verbose: bool) -> Vec<String> {
+    let mut groups = GroupedErrors::default();
+    let mut errors = streaming_errors(report, &mut groups);
+    errors.extend(groups.lines(verbose));
     errors
 }
 
-fn streaming_errors(report: &RunReport, citations: &mut CitationErrors) -> Vec<String> {
-    let mut errors: Vec<_> =
-        located_errors(report, |file, failure| citations.collect(file, failure))
-            .into_iter()
-            .map(|error| error.message)
-            .collect();
+fn streaming_errors(report: &RunReport, groups: &mut GroupedErrors) -> Vec<String> {
+    let mut errors: Vec<_> = located_errors(report, &BTreeSet::new(), Some(groups))
+        .into_iter()
+        .map(|error| error.message)
+        .collect();
     let mut missing = std::collections::BTreeSet::new();
     for record in report.file_sets() {
         if record.failures.is_empty() {
@@ -1500,69 +1952,71 @@ fn report_errors_except(
     report: &RunReport,
     rules: &std::collections::BTreeSet<String>,
 ) -> Vec<server_context::LocatedError> {
-    located_errors(report, |_, failure| {
-        failure
-            .rule_id()
-            .is_some_and(|id| rules.contains(id.as_str()))
-    })
+    located_errors(report, rules, None)
 }
 
 // A worker can use the same words in an incomplete result. Only group
 // failures before collection, with no comparison or withheld findings.
-fn launch_failure(
-    record: &omnicaliber_core::execution::run_results::FileSetRecord,
-) -> Option<(&str, Vec<String>)> {
+fn uniform_collection_error(record: &FileSetRecord) -> Option<&str> {
     if record.failures.len() != 1 || record.comparison.is_some() || record.withheld != 0 {
         return None;
     }
     let mut cause = None;
-    let mut sets = Vec::new();
-    for (name, set) in &record.sets {
+    for set in record.sets.values() {
         if !set.unlisted.is_empty() {
             return None;
         }
-        let Some(first) = set.members.first() else {
-            continue;
-        };
-        let error = first.error.as_deref()?;
-        if !(error.starts_with("cannot start ")
-            || (error.starts_with("executable ") && error.ends_with(" not found on PATH")))
-            || cause.is_some_and(|prior| prior != error)
-            || set
-                .members
-                .iter()
-                .any(|m| m.collection.is_some() || m.error.as_deref() != Some(error))
-        {
-            return None;
+        for member in &set.members {
+            let error = member.error.as_deref()?;
+            if member.collection.is_some() || cause.is_some_and(|prior| prior != error) {
+                return None;
+            }
+            cause = Some(error);
         }
-        cause = Some(error);
+    }
+    cause
+}
+
+fn set_labels(record: &FileSetRecord) -> impl Iterator<Item = String> {
+    record.sets.iter().filter_map(|(name, set)| {
+        let first = set.members.first()?;
         let mut label = format!("{} set {name}: {}", record.rule, first.path);
         let others = set.members.len() - 1;
         if others > 0 {
             let files = if others == 1 { "file" } else { "files" };
             label = format!("{label} ({others} other {files} failed)");
         }
-        sets.push(label);
-    }
-    Some((cause?, sets))
+        Some(label)
+    })
 }
 
 fn located_errors(
     report: &RunReport,
-    mut omit: impl FnMut(&ArtifactReport, &Failure) -> bool,
+    rules: &BTreeSet<String>,
+    mut groups: Option<&mut GroupedErrors>,
 ) -> Vec<server_context::LocatedError> {
     use server_context::LocatedError;
     let mut file_sets = Vec::new();
     let mut startup = std::collections::BTreeMap::<&str, Vec<String>>::new();
     for record in report.file_sets() {
-        if let Some((cause, sets)) = launch_failure(record) {
-            startup.entry(cause).or_default().extend(sets);
-        } else {
-            file_sets.extend(record.failures.iter().map(|failure| LocatedError {
-                message: format!("{}: {failure}", record.rule),
-                span: None,
-            }));
+        if let Some(cause) = uniform_collection_error(record) {
+            if groups
+                .as_deref_mut()
+                .is_some_and(|g| g.collect_sets(record, cause))
+            {
+                continue;
+            }
+            if cause.starts_with("cannot start ")
+                || (cause.starts_with("executable ") && cause.ends_with(" not found on PATH"))
+            {
+                startup.entry(cause).or_default().extend(set_labels(record));
+                continue;
+            }
         }
+        file_sets.extend(record.failures.iter().map(|failure| LocatedError {
+            message: format!("{}: {failure}", record.rule),
+            span: None,
+        }));
     }
     file_sets.extend(startup.into_iter().map(|(cause, sets)| LocatedError {
         message: format!("{cause}. Affected sets: {}", sets.join(", ")),
@@ -1572,10 +2026,14 @@ fn located_errors(
         .artifacts()
         .iter()
         .flat_map(|artifact| {
-            let failures = artifact
-                .failures()
-                .iter()
-                .filter(|failure| !omit(artifact, failure));
+            let failures = artifact.failures().iter().filter(|failure| {
+                !failure
+                    .rule_id()
+                    .is_some_and(|id| rules.contains(id.as_str()))
+                    && !groups
+                        .as_deref_mut()
+                        .is_some_and(|g| g.collect(artifact, failure))
+            });
             let failures = failures.map(|failure| LocatedError {
                 message: format!(
                     "{}: {}: {failure}",
@@ -1832,6 +2290,11 @@ struct DiscoveryNotes {
 }
 
 impl DiscoveryNotes {
+    fn record_coverage(&mut self, named_keys: &HashSet<String>, report: &RunReport) {
+        self.notifications
+            .extend(coverage_warnings(named_keys, report));
+    }
+
     fn error(&mut self, message: String) {
         eprintln!("{message}");
         self.notifications.push(Notification {
@@ -1884,7 +2347,10 @@ impl DiscoveryNotes {
             return;
         }
         for note in &self.notifications {
-            if matches!(note.condition, Condition::RedundantPath { .. }) {
+            if matches!(
+                note.condition,
+                Condition::RedundantPath { .. } | Condition::NoApplicableRule { .. }
+            ) {
                 eprintln!("{}", note.message);
             }
         }
@@ -1925,6 +2391,7 @@ impl DiscoveryNotes {
 
 /// What the command's arguments select.
 struct PreparedInputs {
+    named_keys: HashSet<String>,
     discovery_notes: DiscoveryNotes,
     inputs: Vec<RunInput>,
     /// The configuration, when discovery read it.
@@ -2092,12 +2559,15 @@ fn prepare_inputs(
             }
         }
     }
+    // A glob can supply the first spelling of a named file's baseline key.
+    let named_keys = named_input_keys(args, &inputs);
     let mut seen = HashSet::new();
     inputs.retain(|input| seen.insert(input.key().to_owned()));
     if !discovery_notes.failed() {
         validate_baseline_output(args, &inputs, cwd)?;
     }
     Ok(PreparedInputs {
+        named_keys,
         discovery_notes,
         inputs,
         loaded,
@@ -2445,7 +2915,7 @@ mod tests {
             rows.join("\n"),
             r"omnicaliber
 omnicaliber baseline-diff <old> <new> output-format=text|json
-omnicaliber check <files> accounting-report base baseline budget cache-diagnostics cache-dir cache-namespace cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet rule rule-coverage sandbox-only save-run selection=strict|configured show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds worker-cache worker-cache-scope worktree-cache write-baseline
+omnicaliber check <files> accounting-report base baseline budget cache-diagnostics cache-dir cache-namespace cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override|missing-comparison-file estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet rule rule-coverage sandbox-only save-run selection=strict|configured show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds worker-cache worker-cache-scope worktree-cache write-baseline
 omnicaliber component-host
 omnicaliber describe <files> check-guidance config format no-ignore output-format=json|text|markdown|guidance rule
 omnicaliber mcp allow-config-commands budget cache-dir cache-namespace cache-ttl-seconds env-file no-cache no-env-file root
@@ -2641,7 +3111,7 @@ omnicaliber test <suite> budget case list"
         let (report, _) = check_image(root, &ocr, blocked, rules.clone()).await?;
         assert!(!started.exists());
         assert_eq!(report.exit_code(), 2);
-        let errors = format!("{:?}", escaped_errors(&report));
+        let errors = format!("{:?}", escaped_errors(&report, false));
         assert!(
             errors.contains("extractors.image-ocr names a program, which isn't run here; ask"),
             "{errors}"
@@ -2668,7 +3138,7 @@ omnicaliber test <suite> budget case list"
         )
         .await?;
         assert_eq!(report.exit_code(), 2);
-        assert_eq!(escaped_errors(&report).len(), 1);
+        assert_eq!(escaped_errors(&report, false).len(), 1);
         assert!(output.contains("omnicaliber/no-em-dash"), "{output}");
         assert!(
             output.contains("pixels x=0 y=0 width=20 height=10"),

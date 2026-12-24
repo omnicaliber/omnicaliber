@@ -1152,6 +1152,37 @@ async fn malformed_selection_keeps_later_findings_and_failed_candidate() {
 }
 
 #[tokio::test]
+async fn dotted_tokens_leave_claim_slots_for_the_next_sentence() {
+    let version = "The CLI supports Windows with Python 3.12.";
+    let file = "Read SKILL.md.";
+    for separator in [" ", "\n"] {
+        let target = source(&format!("{version}{separator}{file} Another claim."));
+        let account = account(1.0, false);
+        let (decisions, calls) = decisions(vec![selection_scores(0.1, 0.8); 2], &account);
+        let report = review(
+            &target,
+            &Corpus::new(vec![source("Reference.")]).unwrap(),
+            &Policy {
+                max_claims: 2,
+                ..Policy::default()
+            },
+            &generator("http://127.0.0.1:1", &account),
+            &decisions,
+            &Cancellation::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.omitted, 1);
+        assert_eq!(calls.selection_calls.lock().unwrap().len(), 2);
+        assert_eq!(report.evaluations.len(), 2);
+        for (evaluation, expected) in report.evaluations.iter().zip([version, file]) {
+            assert_eq!(evaluation.claim, expected);
+            assert_eq!(&target.text[evaluation.spans[0].clone()], expected);
+        }
+    }
+}
+
+#[tokio::test]
 async fn selection_limits_and_suppressions_prevent_model_calls() {
     let account = account(1.0, false);
     let (decisions, calls) = decisions(vec![selection_scores(0.1, 0.8)], &account);

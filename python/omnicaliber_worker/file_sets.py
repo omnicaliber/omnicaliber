@@ -291,20 +291,39 @@ def _gather(returned: Callable[[], Iterable | None], kind: type) -> tuple[list, 
 class FileSetRule:
     """A rule over the sets of files that its manifest names.
 
-    The host calls `collect` once for each file and set, in no particular order and
-    maybe in several processes. It then calls `compare` once with every fact. Don't
+    Supply only collect to publish a semantic view, or only compare to consume one.
+    For ordinary rules the host calls `collect` once per file and set, possibly
+    across processes. It then calls `compare` once with every fact. Don't
     pass anything between the two except facts.
     """
 
-    collect: Callable[[Member, dict], Iterable[Fact | Incomplete] | None]
-    compare: Callable[[CollectedSets, dict], Iterable[SetFinding | Incomplete] | None]
+    collect: Callable[[Member, dict], Iterable[Fact | Incomplete] | None] | None = None
+    compare: (
+        Callable[[CollectedSets, dict], Iterable[SetFinding | Incomplete] | None] | None
+    ) = None
+
+    def __post_init__(self) -> None:
+        if self.collect is None and self.compare is None:
+            raise ValueError("Provide collect, compare or both")
 
     def collected(self, member: Member, options: dict) -> dict:
-        facts, errors = _gather(lambda: self.collect(member, options), Fact)
+        collect = self.collect
+        if collect is None:
+            raise ValueError("A view consumer cannot collect")
+        facts, errors = _gather(lambda: collect(member, options), Fact)
+        if self.compare is None:
+            for fact in facts:
+                fact["value"] = {
+                    "snapshot": member._request["snapshot"],
+                    "occurrence": fact["value"],
+                }
         return {"facts": facts, "errors": errors, **member._declaration()}
 
     def compared(self, sets: CollectedSets, options: dict) -> dict:
-        findings, errors = _gather(lambda: self.compare(sets, options), SetFinding)
+        compare = self.compare
+        if compare is None:
+            raise ValueError("A view provider cannot compare")
+        findings, errors = _gather(lambda: compare(sets, options), SetFinding)
         result = {
             "findings": findings,
             "errors": errors,

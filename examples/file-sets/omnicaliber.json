@@ -1,6 +1,25 @@
 {
   "plugins": [{ "manifest": "project.json", "version": "1.0.0" }],
+  "semantic_views": {
+    "tools": {
+      "provider": "project/dependencies",
+      "options": {
+        "families": {
+          "typescript": "TypeScript",
+          "playwright": "Playwright",
+          "@playwright/test": "Playwright"
+        }
+      },
+      "inventory": {
+        "optional_files": [
+          "packages/*/package.json"
+        ]
+      }
+    }
+  },
   "rules": {
+    "project/pin-browser-tools": { "sets": { "manifests": { "view": "tools" } } },
+    "project/align-browser-tools": { "sets": { "manifests": { "view": "tools" } } },
     "project/one-action-version": {
       "sets": { "workflows": { "files": ["workflows/*.yml"] } }
     },

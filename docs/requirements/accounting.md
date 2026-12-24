@@ -150,11 +150,75 @@ shall preserve model, retry index, raw usage, and whether a response body was
 received. They shall omit request content and credentials. Each entry shall
 include the logical request context defined below.
 
-`--accounting-report FILE.json` shall write the JSON ledger after ordinary file
-processing, including runs with rule or input failures. Without that option,
-`--budget` shall print the ledger to stderr. Fatal setup or output errors can
-prevent report writing. Existing report files are replaced. The full ledger requires
-`--budget`. The [cache summary](#cache-accounting) also works without it.
+When a total is exactly zero, the JSON ledger shall write `0.0` for
+`estimated_usd`, `reported_usd`, `accounted_usd` and the USD totals in
+`optimization`. This includes empty runs and runs served entirely from cache.
+Keep the full precision of nonzero amounts and leave unknown charges unset.
+
+For an ordinary `check --budget`, print one cost line on stderr after processing
+files, including runs with rule or input failures. Each ledger entry counts as
+one request attempt, including retries and attempts without a response. Count
+cache hits and budget refusals separately. Neither adds a request. For Pangram
+count the submission once, regardless of polling.
+
+Show the accounted USD total. When all attempts have reported charges, label
+the total as reported. Otherwise show how many charges are unknown, the sum
+of their estimates and any reported subtotal. Even a zero estimate leaves
+the charge unknown. With no attempts show zero requests and zero cost. Use
+the cache summary's eight decimal places at most, with a positive upper bound
+for smaller nonzero amounts. For example, one retry without a charge could give
+
+```text
+2 requests (1 retry), cost $0.012 ($0.01 reported + $0.002 estimated for 1 unknown charge)
+```
+
+`--accounting-report FILE.json` shall also write the full JSON ledger, replacing
+an existing file. Fatal setup or output errors can prevent report writing.
+The ledger requires `--budget`. The [cache summary](#cache-accounting) also
+works without it. See [CLI output](cli.md#cost-accounting) for other modes.
+
+The ledger path shall be separate from selected files (including other
+members of a selected file set), the rule and project
+configurations, budget, input list, baseline, dotenv file, trace salt and
+other CLI outputs. Reject a collision before dispatch with exit 2 and name
+the conflicting paths. For example, using the same path for `--save-run`
+and `--accounting-report` would erase the saved run. When checking a
+directory, put the ledger outside the selected files so a later run can
+replace it. Check aliases without opening input streams again. After discovery,
+the CLI may briefly reserve a new ledger name to detect aliases. Remove the
+probe before evaluation.
+
+Before dispatch, the CLI shall check that it can create a temporary file in
+the report directory. Users must create the directory first, even when the report goes
+under `.omnicaliber-cache`. An existing destination must be a writable regular
+file. The CLI shall reject directories and symbolic links. On setup failure
+it shall name the failing path, exit 2 and leave the previous ledger intact.
+
+The CLI shall write the ledger to a temporary file in the same directory and
+replace the destination only after the write succeeds. If the write or
+replacement fails, it shall exit 2 and print the path, the error and the
+`estimated_usd`, `reported_usd` and `accounted_usd` totals to stderr.
+The diagnostic shall omit request content, credentials and raw provider data.
+
+### Why separate charges and estimates?
+
+[Aider v0.86.1](https://github.com/Aider-AI/aider/blob/v0.86.1/aider/coders/base_coder.py)
+shows message and session costs with extra precision below a cent. It can
+calculate cost from token prices and omit dollars when pricing is missing.
+We keep sub-cent precision but aggregate once per run. Omitting an unknown
+charge would make a failed request look free.
+
+[Claude Code](https://code.claude.com/docs/en/costs) labels its locally priced
+session total as an estimate. We use that label only for attempts without
+a reported charge. Like [Langfuse](https://langfuse.com/docs/observability/features/token-and-cost-tracking),
+we prefer supplied costs to inferred costs. A provider response can report
+zero, and even a reported amount can differ from a final invoice.
+
+[Kapoor et al., AI Agents That Matter](https://arxiv.org/pdf/2407.01502)
+recommend publishing token counts alongside dollar costs so readers can
+recalculate costs when prices change. We keep assumptions and available usage
+in the ledger. The paper studies benchmarks and gives no guidance on terminal
+layout. Some providers supply no token counts.
 
 ## Comparison and rationale
 
@@ -175,6 +239,41 @@ it and the dependency is present. A separate file lets teams revise prices and
 explain their sources without changing rule semantics. It avoids embedding a
 price snapshot in the executable. YAML could supply the same commenting ability,
 but would add another parsing contract without changing accounting behavior.
+
+### Why check the report path twice?
+
+[Click](https://click.palletsprojects.com/en/stable/handling-files/) normally
+delays opening output until the first write to avoid truncating a file during
+setup. Waiting that long can cost a user money. We probe the directory early
+and follow Click's atomic mode for the final write. Replacing a symbolic link
+would discard the link, so we reject it up front.
+
+[Amazon Athena](https://docs.aws.amazon.com/athena/latest/ug/querying.html)
+stores query results separately from [execution statistics](https://docs.aws.amazon.com/athena/latest/APIReference/API_QueryExecutionStatistics.html)
+such as bytes scanned. We keep spend visible separately when the ledger fails.
+Printing only totals limits what ends up in CI logs. Athena's documentation
+doesn't establish which statistics survive a failed result write.
+
+A directory can change or fill up after the probe.
+[Pillai et al.](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai)
+also found that crash recovery depends on filesystem behavior. We check the
+final write and replacement for errors. We make no guarantee that the ledger
+survives a power loss. The study didn't test this CLI or its supported platforms
+as a group.
+
+### Why zero spend has no sign
+
+[Goldberg's analysis of signed zero](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html)
+shows how the sign can preserve information about underflow. An empty sum has
+no such information. Like [BigQuery](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/data-types),
+which permits signed zero in arithmetic but cannot store negative zero in a
+table, we drop the sign on zero totals. We keep the original provider data
+so callers can inspect each charge.
+
+[Python's `z` format option](https://peps.python.org/pep-0682/) removes the
+minus sign after rounding. We follow that display convention only for exact
+zero. Rounding to cents would hide small charges. These sources describe
+numeric behavior. They give no evidence that the sign affected billing.
 
 ## Usage and evidence
 

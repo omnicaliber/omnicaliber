@@ -235,7 +235,7 @@ export const walkthroughs = {
     formats: 'PNG · JPEG OCR · SVG · Embedded images',
     title: 'Inspect words and pixels separately.',
     description:
-      'Use OCR for prose checks and visual judgments for overlapping labels, clipped text, anatomy defects, and pie charts. Inspect images embedded in PDF and DOCX too.',
+      'Use OCR for prose and visual checks for overlapping labels, clipped text, and anatomy defects. A separate rule flags pie and doughnut charts. Inspect images embedded in PDF and DOCX too.',
     example: 'An embedded pie chart',
     download: docxFile,
     downloadLabel: 'Download sample DOCX',
@@ -251,7 +251,7 @@ export const walkthroughs = {
     requirement:
       'OCR uses a local Tesseract installation by default. Visual review sends PNG pixels to the configured provider. The command below plans the checks without making model calls.',
     command:
-      'cargo run -p omnicaliber-cli -- check --config examples/conceptual-type-facet.json --rule omnicaliber/image-visual-decision-model --plan --budget examples/budget.json5 examples/embedded-images/pie-chart.docx',
+      'cargo run -p omnicaliber-cli -- check --config examples/conceptual-type-facet.json --rule omnicaliber/image-pie-chart-decision-model --plan --budget examples/budget.json5 examples/embedded-images/pie-chart.docx',
     path: 'examples/embedded-images/README.md',
   },
   audio: {

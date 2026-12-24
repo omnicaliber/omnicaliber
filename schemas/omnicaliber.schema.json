@@ -1374,6 +1374,12 @@
       "title": "Options",
       "type": "object"
     },
+    "options:omnicaliber/image-pie-chart-decision-model": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
     "options:omnicaliber/image-visual-decision-model": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1849,6 +1855,12 @@
       "type": "object"
     },
     "options:omnicaliber/svg-aspect-ratio": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "options:omnicaliber/svg-pie-chart-decision-model": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "title": "Options",
@@ -4101,6 +4113,60 @@
           },
           "type": "object"
         },
+        "omnicaliber/image-pie-chart-decision-model": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "confidence_threshold": {
+              "$ref": "#/$defs/confidenceThresholdPatch"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1image-pie-chart-decision-model"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
         "omnicaliber/image-visual-decision-model": {
           "additionalProperties": false,
           "properties": {
@@ -5105,6 +5171,60 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/options:omnicaliber~1svg-aspect-ratio"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/svg-pie-chart-decision-model": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "confidence_threshold": {
+              "$ref": "#/$defs/confidenceThresholdPatch"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1svg-pie-chart-decision-model"
                 },
                 {
                   "type": "null"
@@ -7503,6 +7623,49 @@
           },
           "type": "object"
         },
+        "omnicaliber/image-pie-chart-decision-model": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "default": true,
+              "type": "boolean"
+            },
+            "confidence_threshold": {
+              "$ref": "#/$defs/confidenceThresholdPatch"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1image-pie-chart-decision-model"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
         "omnicaliber/image-visual-decision-model": {
           "additionalProperties": false,
           "properties": {
@@ -8439,6 +8602,49 @@
           },
           "type": "object"
         },
+        "omnicaliber/svg-pie-chart-decision-model": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "default": true,
+              "type": "boolean"
+            },
+            "confidence_threshold": {
+              "$ref": "#/$defs/confidenceThresholdPatch"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1svg-pie-chart-decision-model"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
         "omnicaliber/svg-unique-ids": {
           "additionalProperties": false,
           "properties": {
@@ -9210,7 +9416,23 @@
         },
         "sets": {
           "additionalProperties": {
-            "$ref": "#/$defs/fileSet"
+            "oneOf": [
+              {
+                "$ref": "#/$defs/fileSet"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "view": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "view"
+                ],
+                "type": "object"
+              }
+            ]
           },
           "description": "The files of each set that a rule compares. The rule's manifest names the sets.",
           "type": "object"
@@ -9373,6 +9595,29 @@
     "rules": {
       "$ref": "#/$defs/rules",
       "description": "Rules to add to the default rules. Set `enabled` to false to turn off a default rule."
+    },
+    "semantic_views": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "inventory": {
+            "$ref": "#/$defs/fileSet"
+          },
+          "options": {
+            "type": "object"
+          },
+          "provider": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "options",
+          "inventory"
+        ],
+        "type": "object"
+      },
+      "type": "object"
     },
     "source_memory_mib": {
       "default": 256,

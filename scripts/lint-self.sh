@@ -45,5 +45,5 @@ fi
 
 # omnicaliber.json5 decides what to leave out.
 cargo run --locked --quiet --package omnicaliber-cli --bin omnicaliber -- check \
-  --no-env-file "$baseline_option" lint-baseline.json -- .
+  --no-env-file --error-on missing-comparison-file "$baseline_option" lint-baseline.json -- .
 echo "Project prose, structured-data, and comment analysis: ${SECONDS}s" >&2

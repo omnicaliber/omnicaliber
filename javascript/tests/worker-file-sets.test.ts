@@ -260,3 +260,42 @@ test('a declaration fact refers to the projected literal without source', async 
     },
   ]);
 });
+
+test('each step declares only its own external inputs', async () => {
+  const steps = {
+    collect(
+      _member: Member,
+      _options: unknown,
+      declareDependencies: (values: Record<string, string | null>) => void,
+    ) {
+      declareDependencies({ catalog: '2026-12', lock: null });
+    },
+  };
+  assert.deepEqual(await result(collect, steps), {
+    facts: [],
+    errors: [],
+    dependencies: { values: { catalog: '2026-12', lock: null } },
+  });
+  assert.deepEqual(
+    await result(compare, {
+      compare(_sets, _options, declareDependencies) {
+        declareDependencies({});
+      },
+    }),
+    { findings: [], errors: [], dependencies: { values: {} } },
+  );
+  assert.deepEqual(await result(compare, {}), { findings: [], errors: [] });
+  assert.deepEqual(
+    await result(collect, {
+      collect(_member, _options, declareDependencies) {
+        declareDependencies({});
+        declareDependencies({});
+      },
+    }),
+    {
+      facts: [],
+      errors: ['Declare dependencies only once per step'],
+      dependencies: { values: {} },
+    },
+  );
+});

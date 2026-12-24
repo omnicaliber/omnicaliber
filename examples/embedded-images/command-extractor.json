@@ -1,7 +1,7 @@
 {
   "rules": {
     "omnicaliber/no-em-dash": { "enabled": false },
-    "omnicaliber/image-visual-decision-model": {
+    "omnicaliber/image-pie-chart-decision-model": {
       "requires": "chart/chart@1"
     }
   },

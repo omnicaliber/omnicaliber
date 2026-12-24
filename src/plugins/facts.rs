@@ -302,7 +302,12 @@ fn validate_sets(rule: &crate::config::plugins::Rule, name: &str) -> Result<(), 
     for (set, input) in &rule.sets {
         crate::config::plugins::identity(set)
             .map_err(|error| format!("{name}: sets.{set}: {error}"))?;
-        if crate::config::plugins::DocumentInputs::parse_set(&input.requires).is_none() {
+        if input.view.is_some() && input.requires.is_empty() {
+            continue;
+        }
+        if input.view.is_some()
+            || crate::config::plugins::DocumentInputs::parse_set(&input.requires).is_none()
+        {
             return Err(format!(
                 "{name}: sets.{set}: requires must list any of prose, source, front_matter, data, references, and declarations"
             ));

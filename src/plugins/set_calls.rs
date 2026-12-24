@@ -89,7 +89,10 @@ impl Host {
 
     /// What a rule reads from the files of one set.
     pub(crate) fn set_inputs(&self, id: &RuleId, set: &str) -> Result<DocumentInputs, String> {
-        self.rule_definition(id.as_str())?
+        let collector = self
+            .bound_view(id.as_str(), set)
+            .map_or(id.as_str(), |v| v.binding.provider.as_str());
+        self.rule_definition(collector)?
             .sets
             .get(set)
             .and_then(|set| DocumentInputs::parse_set(&set.requires))
@@ -128,17 +131,23 @@ impl Host {
         cancellation: &Cancellation,
         locate: impl Fn(protocol::Fact) -> Result<T, String>,
     ) -> Result<Collection<T>, String> {
-        let worker = self.plugins.rule_worker(id.as_str())?;
+        let view = self.bound_view(id.as_str(), input.set);
+        let collector = view.map_or(id.as_str(), |v| v.binding.provider.as_str());
+        let worker = self.plugins.rule_worker(collector)?;
+        let snapshot = protocol::Snapshot::from(input.snapshot);
         let request = protocol::CollectRequest {
             operation: protocol::CollectRequestOperation::Collect,
             protocol: worker.manifest.protocol.into(),
             request: requests::UNNUMBERED,
-            export: local_name(id.as_str())?.into(),
-            options: self.rule_options(id)?,
+            export: local_name(collector)?.into(),
+            options: match view {
+                Some(view) => requests::object(&view.binding.options)?,
+                None => self.rule_options(id)?,
+            },
             root: self.wire_root()?,
             set: input.set.into(),
             path: input.path.into(),
-            snapshot: input.snapshot.into(),
+            snapshot: snapshot.clone(),
             prose: input.prose.map(|prose| protocol::Prose {
                 text: prose.text().into(),
                 words: prose.words() as u64,
@@ -162,7 +171,12 @@ impl Host {
             .map(|(index, fact)| {
                 serde_json::from_value(fact)
                     .map_err(|error| error.to_string())
-                    .and_then(&locate)
+                    .and_then(|mut fact: protocol::Fact| {
+                        if let Some(view) = view {
+                            view.validate_fact(&mut fact, &snapshot)?;
+                        }
+                        locate(fact)
+                    })
                     .map_err(|error| format!("facts[{index}]: {error}"))
             })
             .collect();
@@ -246,6 +260,14 @@ impl Host {
             .plugins
             .rule_worker(id.as_str())?
             .rule_files(Some(self.rule_definition(id.as_str())?))?;
+        for (_, view) in self.bound_views(id.as_str()) {
+            let provider = &view.binding.provider;
+            files.extend(
+                self.plugins
+                    .rule_worker(provider)?
+                    .rule_files(Some(self.rule_definition(provider)?))?,
+            );
+        }
         if self.may_use_adapter(id)? {
             for selection in self.settings().formats.values() {
                 files.extend(
@@ -280,6 +302,18 @@ impl Host {
             "sets": settings.sets,
         });
         self.record_implementation(&mut facts, worker, Some(rule), cancellation);
+        for (role, view) in self.bound_views(id.as_str()) {
+            let provider = &view.binding.provider;
+            let producer = self.plugins.rule_worker(provider)?;
+            let definition = self.rule_definition(provider)?;
+            let mut identity = json!({
+                "binding": view.binding,
+                "plugin": self.plugin_facts(producer, cancellation),
+                "manifest": definition,
+            });
+            self.record_implementation(&mut identity, producer, Some(definition), cancellation);
+            facts["semantic_views"][role] = identity;
+        }
         if self.may_use_adapter(id)? {
             let producers: BTreeMap<_, _> = self
                 .settings()
@@ -298,11 +332,13 @@ impl Host {
     }
 
     fn may_use_adapter(&self, id: &RuleId) -> Result<bool, String> {
-        Ok(self.rule_definition(id.as_str())?.sets.values().any(|set| {
-            set.requires
-                .iter()
-                .any(|input| matches!(input.as_str(), "prose" | "declarations"))
-        }))
+        for role in self.rule_definition(id.as_str())?.sets.keys() {
+            let inputs = self.set_inputs(id, role)?;
+            if inputs.prose || inputs.declarations {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 

@@ -513,14 +513,11 @@ fn sentences(prose: &crate::artifacts::prose::ProseView) -> Vec<(usize, Range<us
             .map(|blank| (block.start + blank.start(), block.start + blank.end()))
             .chain([(block.end, block.end)]);
         for (paragraph_end, next) in paragraph_ends {
-            let mut offset = paragraph_start;
-            for chunk in text[paragraph_start..paragraph_end].split_inclusive(['.', '!', '?']) {
-                let start = offset + chunk.len() - chunk.trim_start().len();
-                offset += chunk.len();
-                let end = offset - (chunk.len() - chunk.trim_end().len());
+            let paragraph = &text[paragraph_start..paragraph_end];
+            for range in crate::artifacts::prose::sentence_ranges(paragraph, paragraph_start) {
                 // Punctuation alone, such as a Markdown table's `|`, states nothing.
-                if start < end && text[start..end].contains(char::is_alphanumeric) {
-                    ranges.push((paragraph_start, start..end));
+                if text[range.clone()].contains(char::is_alphanumeric) {
+                    ranges.push((paragraph_start, range));
                 }
             }
             paragraph_start = next;

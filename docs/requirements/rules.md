@@ -157,12 +157,8 @@ standard error. [Finding severity](cli.md#quiet-checks) has no effect here.
 An explicit [coverage report](cli.md#rule-coverage-for-one-run) shall count
 skips independently of this table.
 
-For example, `omnicaliber check readme.md data.json` can report a heading
-jump without mentioning JSON. A hook names both files even when the user
-expects the rule to read only Markdown. Printing a notice for each such
-pair makes it harder to find the warning.
-
-Silence can hide a mistake. If a prose rule lacks field selectors and no
+A [coverage warning](cli.md#named-files-without-a-content-check) shall
+identify a named file when no content rule applies. If a prose rule lacks field selectors and no
 other rule needs the parsed view, even malformed JSON can pass without
 parsing. Use `omnicaliber check --verbose data.json` to see why the rule
 skipped it or `omnicaliber check --rule-coverage readme.md data.json` to
@@ -604,7 +600,21 @@ with `"groups": [[".pre-commit-config.yaml", "rules.py"]]`. To check a
 lock, add `rules.py.lock` to the same list. After aligning the declarations,
 run `uv lock --script rules.py` and `omnicaliber check rules.py.lock`.
 
+When a check also starts the locked script, the guide shall use
+`uv run --locked --script ./rules.py` in the worker manifest. The pin
+reader compares files offline. It cannot prevent an external command
+from changing them. With a stale worker pin, the combined example shall
+show the mismatch and the failed worker check (exit 2), verify that the
+lock bytes stayed unchanged and refresh the lock in a separate step.
+
 #### Why compare declarations and locks
+
+[uv can update a script lock on launch](https://docs.astral.sh/uv/guides/scripts/#locking-dependencies).
+That can erase the mismatch before the reader sees it.
+We recommend [uv's locked mode](https://docs.astral.sh/uv/concepts/projects/sync/#automatic-lock-and-sync)
+because it checks freshness and refuses the update. `--frozen` skips
+that check and can run the old worker. The CLI leaves the choice to
+the manifest author because other workers can use a different launcher.
 
 [Apache Maven Enforcer](https://maven.apache.org/enforcer-archives/enforcer-LATEST/enforcer-rules/dependencyConvergence.html)
 reports dependency paths when versions of one artifact diverge. We keep
@@ -616,7 +626,8 @@ hook and the worker have separate installers.
 finds direct dependencies on different versions across Maven modules.
 It estimates the work to unify versions from API use. We follow its
 focus on direct declarations. The pins alone give us no basis to choose
-an upgrade over a rollback or judge overlapping ranges.
+an upgrade over a rollback or judge overlapping ranges. The study
+does not test whether a launcher rewrites a lock.
 
 The [Python dependency group specification](https://packaging.python.org/en/latest/specifications/dependency-groups/)
 defines includes as insertion of another list. We check every group
@@ -991,8 +1002,8 @@ other, for relevance, or for fix safety. See
   `omnicaliber/ubiquitous-language-decision-model`, `omnicaliber/sync-consistency`) and absent for deterministic and aggregate checks.
   Confidence shall never be derived from severity nor severity from confidence.
 - **A confidence threshold** shall be configurable per rule only for rules that
-  declare support. `omnicaliber/svg-visual-decision-model` and `omnicaliber/image-visual-decision-model` default to `0.8`;
-  both Pangram rules default to `0.95` and warning severity.
+  declare support. The image and SVG defect and pie chart rules default to `0.8`.
+  Both Pangram rules default to `0.95` and warning severity.
   `omnicaliber/ubiquitous-language-decision-model` has no reporting threshold unless configured.
   The optional `confidence_threshold` shall be in `0.0..=1.0`. A model finding below its
   rule's threshold shall be treated as low-confidence: excluded from the gate and
@@ -3498,6 +3509,101 @@ led to these choices.
 A file-set rule is a [worker rule](#worker-plugins) that names one or more sets of files.
 It collects facts from each file, then compares them once. A file in a set is a member.
 
+The [browser tool rules](../../examples/file-sets/README.md#share-a-dependency-collector)
+share one extraction through a semantic view. The project checks
+direct TypeScript and Playwright declarations in the JavaScript, Obsidian
+and playground manifests. It requires stable numeric `x.y.z` pins and
+compares each family separately, grouping `@playwright/test` with `playwright`.
+A non-pin makes alignment incomplete. Two different known pins remain
+reportable with both locations even when another entry fails.
+
+#### Semantic views
+
+A semantic view gives a project concept a name that independent workers can
+request. [ADR 0083](../decisions/0083-semantic-views.md) explains the
+boundary. For example, `npm/dependencies@1` describes declarations.
+A constraint in a manifest cannot establish which release a lockfile
+resolves. That claim would need separate evidence.
+
+1. Publish a collect-only export under manifest `rules`. Its `provides`
+   object shall contain `capability` (namespace/name@positive-major,
+   without leading zeros) and `schema` (JSON Schema for one occurrence).
+   Each set names a role and declares its document inputs in `requires`.
+   The provider cannot request another view or run as a configured rule.
+2. Request that same object in a consumer's `sets.<role>.view` in place
+   of `requires`. The consumer only needs a comparison if all sets use
+   views. A rule with ordinary sets too supplies its own collector for
+   those sets.
+3. Bind a name in the project's `semantic_views` to one qualified
+   `provider`, an `options` object and an `inventory` with ordinary
+   file-set patterns. In each consumer's configuration use
+   `"sets": {"manifests": {"view": "tools"}}` to select that binding.
+   Keep comparison options on each rule. See the
+   [manifest](../../examples/file-sets/project.json) and
+   [configuration](../../examples/file-sets/omnicaliber.json).
+
+Before dispatch the host shall reject missing bindings, duplicate names,
+unknown exports, invalid schemas or options, undeclared roles and
+mismatches in capability or schema. Compare schema JSON values exactly.
+Object key order is immaterial. This avoids guessing whether different
+schemas mean the same thing. Change the major when meaning changes.
+Multiple plugins may advertise a capability. Only an explicit selection
+resolves it.
+
+In protocol 2 the host sends `collect` to the provider with its options
+and role. Every fact needs a location and a value of the form
+`{"snapshot": <request snapshot>, "occurrence": <schema value>}`.
+Python `FileSetRule(collect=...)` and TypeScript
+`fileSetRule({options, collect})` wrap the value. The host shall verify
+the snapshot, location and schema separately for each fact. It sends
+just the occurrence as the fact value to `compare`, retaining its location
+for primary or related evidence. Use `FileSetRule(compare=...)` or
+`fileSetRule({options, compare})` to consume it.
+
+In TypeScript the third argument to either step is a function.
+Call `declareDependencies({})` once for no external inputs, or pass a map
+of names to revisions. Use `null` for an unknown revision. Python exposes
+`declare_dependencies` on the member and the collected sets. Omitting a
+declaration leaves repair verification uncertain.
+
+Share one result, including failures, per captured member, path, role and
+equivalent binding within a run. Equivalent bindings select the same
+provider, options and inventory in the same project. Provider inputs and
+schema are fixed by the pinned manifest. Providers must return the same
+answer for those inputs and declare external dependencies. The host
+cannot prove a worker recognized every occurrence. Recollect after each
+edit or watch cycle. Include provider code and declared helpers in
+revision checks and consumer identities.
+
+Report invalid records alongside valid siblings. A dynamic route or a
+provider exception makes its set incomplete. For example, compare
+`method` and `path` across the `definition` and `reference` roles.
+An unknown definition might satisfy a reference, so require complete
+definitions before reporting an undefined operation. A known definition
+still supports a finding that needs no absence claim.
+
+Inspect `file_sets[].sets` in JSON output for membership, completeness
+and errors. Each successful collection includes `collection.semantic_view`
+with provider ID, version, capability, binding digest, reuse flag and
+original byte spans in occurrence order. The member carries the snapshot.
+The collection carries dependency declarations. Consumer policy stays
+separate even when two consumers share every occurrence.
+
+##### Which designs we follow
+
+- [Go analysis](https://pkg.go.dev/golang.org/x/tools/go/analysis)
+  declares prerequisites and exposes their results through `ResultOf`.
+  Follow explicit dependencies so the host knows what to run. Reject
+  Go-specific result types because Python and TypeScript exchange JSON.
+- [CodeQL](https://codeql.github.com/docs/codeql-overview/codeql-glossary/)
+  separates extraction from queries over a common schema. Follow that
+  division so another check costs one comparison. Skip a persistent
+  database because a worker can read files outside the captured inputs.
+- [Roslyn](https://learn.microsoft.com/en-us/dotnet/csharp/roslyn-sdk/work-with-syntax)
+  gives analyzers immutable syntax snapshots. Follow snapshot ownership
+  for locations. Reject a recovered tree as proof of complete coverage.
+  A syntactically valid expression can still compute a route at runtime.
+
 #### Declaring a set
 
 The manifest shall name each set and the input that the rule reads from its members:
@@ -3535,7 +3641,7 @@ The configuration shall say which files are in each set:
   `source`, `front_matter`, and `data`. Sets may also require
   [`references`](references.md#matches-for-file-set-workers) or
   [`declarations`](#declaration-facts). Each name may appear once.
-- A rule entry shall give `files`, `optional_files` or both for every set in the manifest and no others. A missing
+- A rule entry shall give a view binding or supply `files`, `optional_files` or both for every set in the manifest and no others. A missing
   or unknown set shall fail loading, including for a disabled rule.
 - An export with `sets` shall not also have a top-level `requires` or `inputs`.
 - A rule entry shall reject `projections` and `requires` for a file-set rule, and the
@@ -5119,9 +5225,40 @@ body before the increment.
 This single pass can combine incompatible paths after a join. It misses
 effects that require another loop iteration and can follow unreachable
 code after an early exit.
-It does not model exceptions, correlations between tests, destructuring,
-aliases stored in properties, shared children of shallow copies or calls
-that return their argument.
+It does not model exceptions, correlations between tests, aliases stored
+in properties, shared children of shallow copies or calls that return
+their argument.
+
+A single declaration cannot establish that a collection stays unchanged.
+For example, start with `RULES = {"home": True}` in Python. Either of
+these additions can leave `name-sets` comparing only `home` even though
+the dictionary also contains `extra` at runtime.
+
+```python
+alias, other = RULES, {}
+alias["extra"] = True
+```
+
+```python
+def update():
+    RULES["extra"] = True
+
+
+update()
+```
+
+The reader misses the link between `alias` and `RULES` in tuple unpacking.
+JavaScript, TypeScript and TSX have the same limit for destructuring
+such as `const [alias] = [RULES]`. A `const` binding fixes which object
+the name refers to. Its properties can still change.
+
+In all four languages, skip function bodies even for a direct call in
+the same file. A function can write to a module collection, receive it
+as an argument or call another function that changes it. Matching names alone would count
+writes in functions that never run or that shadow the module binding.
+Following a call chain requires resolving callees and tracking which
+objects reach them. A single source file can lack the definitions of
+imported functions, so the reader limits its claims to module statements.
 
 We follow [CodeQL's local data flow](https://codeql.github.com/docs/codeql-language-guides/analyzing-data-flow-in-javascript-and-typescript/#local-data-flow)
 through assignments. A property write ends the search for evidence of a
@@ -5327,6 +5464,41 @@ for supported files, read limits and suppressions. Checking either member
 evaluates the configured relation in full. Unrelated files trigger no
 comparison. A missing or unreadable peer makes the check incomplete.
 
+#### Audit configured paths
+
+Run `omnicaliber check --error-on missing-comparison-file docs` to catch a
+rename even when the registry lives outside `docs`. If `docs/names.md`
+moves to `docs/renamed.md`, report the configured path, rule, comparison
+index and side. Include the override index for replacement options.
+Keep findings from selected files and exit 2. The same gate works on a
+single file. Without the flag, keep the scope above.
+
+Check both paths if the rule is enabled with those options on either
+configured path after overrides. Resolve each path from the checkout root,
+including ignored files. Require a regular file inside the checkout
+and match each directory entry exactly. A case-only rename can leave the
+old path readable while discovery passes a different spelling to the rule.
+Report lookup and directory listing failures. The audit reads no file content. It adds
+no inputs and cannot establish that selectors still work or that a file
+at the old path still serves its original purpose.
+
+Follow [TypeScript's explicit file list](https://www.typescriptlang.org/tsconfig/files.html)
+by failing on missing entries. Make the audit optional because a focused
+check can run in a partial checkout. [IntelliJ IDEA](https://www.jetbrains.com/help/idea/rename-refactorings.html)
+can update references during a rename. A gate sees the result after the edit
+and lacks that intent. Leave the choice of replacement to the author.
+
+[Git](https://git-scm.com/docs/git-diff)
+can infer a rename from similarity between deleted and added files.
+[Steidl, Hummel and Juergens](https://teamscale.com/hubfs/Publications/2014-incremental-origin-analysis-of-source-code-files.pdf)
+use shared code and similar names to reconstruct file history. Neither
+approach establishes which document a comparison should use after a split.
+The study concerns file history. We found no evidence that these tools
+can recover the intended selector from a renamed document. Check the
+declared paths without requiring history or guessing a replacement.
+
+#### Report differences
+
 Report each unmatched occurrence once. When both files run the comparison,
 each reports its own occurrences. When only the file missing a name runs it,
 anchor the finding at its selector (file start for a whole-file pattern).
@@ -5353,7 +5525,8 @@ A directive inside a JSON string has no effect.
   Missing or ambiguous declarations, nonliteral initializers, parse errors
   and unresolved keys such as spreads make extraction incomplete. Keep
   known occurrences. A resolved empty object or a selected body with no
-  matches gives a complete empty set.
+  matches gives a complete empty set. The [limits on tracking writes](#collection-aliases)
+  apply even when extraction succeeds.
 - `subset` requires each left name on the right. `superset` requires each
   right name on the left. `equal` requires both. Compare decoded keys and
   captured text exactly, without trimming, case folding or Unicode

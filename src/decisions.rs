@@ -311,7 +311,20 @@ impl Default for OpenRouterConfig {
     }
 }
 
+fn displayable_model(model: &str, key: &str) -> bool {
+    model.len() <= 128
+        && (key.is_empty() || !model.contains(key))
+        && model.split('/').all(|part| {
+            !part.is_empty()
+                && !part.to_ascii_lowercase().starts_with("sk-")
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-:".contains(&b))
+        })
+}
+
 struct Shared {
+    show_model: bool,
     slots: Semaphore,
     cooldown: Mutex<Instant>,
 }
@@ -403,6 +416,7 @@ impl OpenRouter {
         }
         Ok(Self {
             shared: Arc::new(Shared {
+                show_model: displayable_model(&settings.model, ""),
                 slots: Semaphore::new(settings.concurrency),
                 cooldown: Mutex::new(Instant::now()),
             }),
@@ -502,6 +516,7 @@ impl OpenRouter {
             .build()
             .map_err(|_| "could not create OpenRouter HTTP client")?;
         let shared = Arc::new(Shared {
+            show_model: displayable_model(&settings.model, key.trim()),
             slots: Semaphore::new(settings.concurrency),
             cooldown: Mutex::new(Instant::now()),
         });
@@ -1017,6 +1032,39 @@ impl OpenRouter {
         }
     }
 
+    fn http_error(&self, status: reqwest::StatusCode) -> String {
+        let mut message = format!("{} HTTP {status}", self.dialect.provider());
+        if self.dialect != Dialect::ParallelGrounded {
+            let model = if self.shared.show_model {
+                self.settings.model.as_str()
+            } else {
+                "[redacted]"
+            };
+            message.push_str(" (decisions.model=");
+            message.push_str(model);
+            message.push(')');
+        }
+        let help = match status.as_u16() {
+            400 if self.dialect == Dialect::ParallelGrounded => {
+                "Check the request against the Parallel Decisions API."
+            }
+            400 if self.dialect == Dialect::SystemOne => {
+                "Check the model against the models installed on the server and verify the request parameters."
+            }
+            400 => {
+                "Check the model identifier against the provider's catalog and verify the request parameters."
+            }
+            401 | 403 if self.dialect == Dialect::SystemOne => {
+                "Check access to the configured System One endpoint."
+            }
+            401 | 403 => "Check the API key and its permissions for this request.",
+            429 => "Rate limit reached. Wait before retrying or reduce request concurrency.",
+            500..=599 => "Check the provider's service status and try again later.",
+            _ => "Check the provider's API documentation for this status.",
+        };
+        format!("{message}. {help}")
+    }
+
     async fn request(
         &self,
         context: &RequestContext,
@@ -1112,7 +1160,7 @@ impl OpenRouter {
                     cost,
                 ));
             }
-            return Err(format!("{} HTTP {status}", self.dialect.provider()));
+            return Err(self.http_error(status));
         }
         unreachable!("retry loop always returns")
     }

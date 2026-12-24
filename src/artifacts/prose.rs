@@ -9,6 +9,29 @@ static WORDS: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap_or_else(|error| panic!("invalid built-in word pattern: {error}"))
 });
 
+/// Trimmed byte ranges for vocabulary and claim candidates in one prose slice.
+/// The offset locates the slice in decoded prose. A period between alphanumeric
+/// characters belongs to the token, as in `SKILL.md` and `3.12`.
+pub fn sentence_ranges(text: &str, offset: usize) -> impl Iterator<Item = Range<usize>> + '_ {
+    let ends = text
+        .match_indices(['.', '!', '?'])
+        .filter_map(move |(index, mark)| {
+            let end = index + mark.len();
+            let internal = mark == "."
+                && text[..index].ends_with(char::is_alphanumeric)
+                && text[end..].starts_with(char::is_alphanumeric);
+            (!internal).then_some(end)
+        });
+    let mut cursor = 0;
+    ends.chain([text.len()]).filter_map(move |end| {
+        let chunk = &text[cursor..end];
+        cursor = end;
+        let start = end - chunk.trim_start().len();
+        let trimmed = chunk.trim();
+        (!trimmed.is_empty()).then_some(offset + start..offset + start + trimmed.len())
+    })
+}
+
 /// Invalid policy or occurrence supplied by a rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProseError(pub String);

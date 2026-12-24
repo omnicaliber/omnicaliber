@@ -22,6 +22,25 @@
     // Baselines accept text formats only, and one other file fails the run.
     "**/*.{docx,flac,jpeg,jpg,m4a,mp3,ogg,pdf,png,wav}"
   ],
+  "semantic_views": {
+    "tools": {
+      "provider": "project/dependencies",
+      "options": {
+        "families": {
+          "typescript": "TypeScript",
+          "playwright": "Playwright",
+          "@playwright/test": "Playwright"
+        }
+      },
+      "inventory": {
+        "files": [
+          "javascript/package.json",
+          "obsidian/package.json",
+          "playground/package.json"
+        ]
+      }
+    }
+  },
   "rules": {
     "omnicaliber/no-em-dash": {
       "enabled": true,
@@ -32,6 +51,8 @@
       "enabled": true,
       "severity": "error"
     },
+    "project/pin-browser-tools": { "sets": { "manifests": { "view": "tools" } } },
+    "project/align-browser-tools": { "sets": { "manifests": { "view": "tools" } } },
     "project/one-action-version": {
       "sets": {
         "workflows": {

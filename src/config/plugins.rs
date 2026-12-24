@@ -49,6 +49,8 @@ pub(crate) enum Encoding {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Rule {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provides: Option<ViewContract>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub implementation_files: Vec<String>,
     #[serde(default)]
@@ -78,12 +80,32 @@ pub(crate) struct Rule {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SetInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<ViewContract>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
 }
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ViewContract {
+    pub capability: String,
+    pub schema: Value,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ViewBinding {
+    pub provider: String,
+    pub options: Value,
+    pub inventory: FileSet,
+}
+
 /// The files that a configuration puts in one set.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FileSet {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
     /// Globs relative to the configuration's directory.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,

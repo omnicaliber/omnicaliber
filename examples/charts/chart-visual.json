@@ -1,6 +1,7 @@
 {
   "rules": {
     "omnicaliber/svg-viewbox": {},
+    "omnicaliber/svg-pie-chart-decision-model": {},
     "omnicaliber/svg-visual-decision-model": {}
   }
 }

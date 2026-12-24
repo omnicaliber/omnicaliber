@@ -51,7 +51,7 @@ impl Host {
             .get(&worker.manifest.id)
             .cloned()
             .unwrap_or_default();
-        Some(WorkerDependencies {
+        let dependencies = WorkerDependencies {
             command,
             helpers: worker
                 .declared_files(Some(rule))
@@ -59,7 +59,20 @@ impl Host {
                 .map(|name| worker.directory.join(name))
                 .collect(),
             fallback: rule.implementation_files.is_empty(),
-        })
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut dependencies = dependencies;
+            for (_, view) in self.bound_views(id) {
+                let provider = self.worker_dependencies(&view.binding.provider)?;
+                dependencies.command.extend(provider.command);
+                dependencies.helpers.extend(provider.helpers);
+                dependencies.fallback |= provider.fallback;
+            }
+            Some(dependencies)
+        }
+        #[cfg(target_arch = "wasm32")]
+        Some(dependencies)
     }
 
     /// Revision of the programs each rule runs for this file, for comparison

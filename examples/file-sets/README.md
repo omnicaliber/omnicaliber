@@ -8,8 +8,10 @@ however many files you name:
 - `project/flag-has-entry` reports each flag that `src/` checks and `flags.json` doesn't list.
 - `project/action-parity` checks that the strings in `ACTIONS` agree in order across
   `actions.ts` and `actions.py`.
+- `project/pin-browser-tools` checks for stable TypeScript and Playwright pins.
+- `project/align-browser-tools` compares the pins across package manifests.
 
-OmniCaliber checks its own workflows with the first rule, from
+OmniCaliber checks its workflows and browser tools with these rules in
 [`omnicaliber.json5`](../../omnicaliber.json5).
 
 To include release workflows only when present, set `workflows` to
@@ -29,9 +31,11 @@ workflows/release.yml:7:15: error: project/one-action-version: actions/checkout 
   workflows/build.yml:7:15: "actions/checkout@v5"
 ```
 
-The command names one file, and the finding is in another. The command also reports on
-standard error that it skipped the other rules because the workflow isn't in their sets.
-To run all rules, name the directory:
+The command names one file, and the finding is in another.
+Use `--verbose` to see which rules skipped the workflow because it isn't in their sets.
+Name the directory to run the rules with fixtures on disk. The
+[browser tool rules](#share-a-dependency-collector) use virtual manifests
+in the test suite and skip this directory.
 
 ```sh
 omnicaliber check .
@@ -41,6 +45,67 @@ omnicaliber check .
 the files. If a file can't be read, OmniCaliber withholds the findings that it could change,
 names the file, and exits 2. The [specification](../../docs/requirements/rules.md#rules-over-file-sets)
 has the details.
+
+## Share a dependency collector
+
+Use the CLI and worker SDK from this checkout. From the repository root, run
+
+```sh
+target/debug/omnicaliber plugin test-suite examples/file-sets/rules.cases.json
+target/debug/omnicaliber check --rule project/pin-browser-tools --rule project/align-browser-tools playground/package.json
+```
+
+The suite supplies virtual files under `packages/*/package.json`. The second
+command checks the real JavaScript, Obsidian and playground manifests.
+They upgrade TypeScript together. The docs site and the dependency plugin
+have different compiler requirements.
+
+The project binds `tools` to `project/dependencies` and supplies the
+release families and inventory once. Both consumers request
+`npm/dependencies@1`. The host calls `collect_tools` once per manifest in [rules.py](rules.py). It reads direct
+`dependencies` and `devDependencies` and points each fact at the version
+string. For example, given
+
+```json
+{ "devDependencies": { "@playwright/test": "1.2.4" } }
+```
+
+the collector returns this value at `/devDependencies/@playwright~1test`.
+
+```json
+{
+  "ecosystem": "npm",
+  "package": "@playwright/test",
+  "section": "devDependencies",
+  "family": "Playwright",
+  "constraint": "1.2.4",
+  "version": "1.2.4",
+  "pin_kind": "stable"
+}
+```
+
+The pin check accepts this value. If another manifest pins `playwright`
+to `1.2.3`, the alignment check reports the difference and cites both
+declarations. With `^1.2.4`, the first rule reports the range and the
+second reports an incomplete comparison. Neither rule requires every
+package to be present or reads a lockfile. Only stable numeric pins have a parsed version.
+Inspect `collection.semantic_view` under each member with
+`--output-format json` to see who collected it and which rule reused it.
+
+To try a different parser, change the example's `tools.provider` to
+`project/catalog` and its `inventory` to `{"files":["tools.pins"]}`.
+Save the following as `tools.pins` beside the configuration.
+
+```text
+typescript ^7
+playwright 1.2.3
+@playwright/test 1.2.4
+```
+
+Run `omnicaliber check tools.pins` there. The same consumers report the
+range and the Playwright mismatch. The catalog parser reads source
+directly and locates each constraint. A malformed line makes the result
+incomplete.
 
 ## Compare an array and a tuple
 

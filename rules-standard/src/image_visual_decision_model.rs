@@ -38,7 +38,7 @@ impl RuleDefinition for Definition {
             available_in_browser: false,
             supports_comment_bodies: false,
             on_by_default: false,
-            semantics: "1".into(),
+            semantics: "2".into(),
         }
     }
 

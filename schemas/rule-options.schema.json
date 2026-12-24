@@ -1006,6 +1006,12 @@
       "title": "Options",
       "type": "object"
     },
+    "omnicaliber/image-pie-chart-decision-model": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
     "omnicaliber/image-visual-decision-model": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1481,6 +1487,12 @@
       "type": "object"
     },
     "omnicaliber/svg-aspect-ratio": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "omnicaliber/svg-pie-chart-decision-model": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "title": "Options",

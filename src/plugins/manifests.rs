@@ -50,6 +50,7 @@ pub(crate) struct Worker {
 /// The plugins that one configuration pins, indexed by qualified export.
 #[derive(Clone, Default)]
 pub(crate) struct Plugins {
+    pub(super) views: BTreeMap<String, super::semantic_views::ResolvedView>,
     pub(super) workers: BTreeMap<String, Worker>,
     rules: BTreeMap<String, String>,
     adapters: BTreeMap<String, String>,
@@ -76,6 +77,7 @@ impl Plugins {
         for pin in &config.plugins {
             plugins.load_manifest(root, pin)?;
         }
+        plugins.bind_views(config, root)?;
         crate::relationships::inventory::declarations(&config.relationship_declarations)?;
         validate_sources(config)?;
         for (extension, selection) in &config.formats {
@@ -217,6 +219,7 @@ impl Plugins {
         }
         for (name, rule) in &manifest.rules {
             register(&mut self.rules, manifest, name)?;
+            super::semantic_views::validate_export(name, rule)?;
             if !rule.implementation_files.is_empty()
                 && (manifest.command.is_empty()
                     || manifest.component_digest.is_some()
@@ -314,7 +317,11 @@ impl Plugins {
 
     /// The ID of every rule that a pinned plugin declares.
     pub(crate) fn rule_ids(&self) -> std::collections::BTreeSet<String> {
-        self.rules.keys().cloned().collect()
+        self.rules
+            .keys()
+            .filter(|id| self.rule(id).is_ok_and(|rule| rule.provides.is_none()))
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn adapter(&self, id: &str) -> Result<&config::Adapter, String> {
@@ -338,6 +345,9 @@ impl Plugins {
     ) -> Result<(), String> {
         if !self.rules.contains_key(id) {
             return Err(format!("unknown rule: {id}"));
+        }
+        if self.rule(id)?.provides.is_some() {
+            return Err(format!("{id}: select a provider through semantic_views"));
         }
         if settings.needs_option_validation() {
             config::schema_with_location(
@@ -386,7 +396,10 @@ impl Plugins {
                 ));
             }
         }
-        for name in configured.into_iter().flat_map(BTreeMap::keys) {
+        for (name, set) in configured.into_iter().flatten() {
+            if let Some(input) = rule.sets.get(name) {
+                self.validate_binding(id, name, input, set)?;
+            }
             if !rule.sets.contains_key(name) {
                 return Err(format!(
                     "{id}: sets.{name}: the rule's manifest declares no such set"

@@ -3,7 +3,7 @@
     "omnicaliber/prose-placeholder": {
       "requires": "genre/email@1"
     },
-    "omnicaliber/image-visual-decision-model": {
+    "omnicaliber/image-pie-chart-decision-model": {
       "requires": "chart/chart@1"
     }
   },

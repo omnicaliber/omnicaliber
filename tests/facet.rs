@@ -500,14 +500,14 @@ async fn extracted_images_gate_visual_checks_and_preserve_parent_and_partial_fai
         image_extraction::{Candidate, Coverage, Extraction, Location},
     };
     let config: Config = serde_json::from_value(json!({
-        "rules": {"omnicaliber/image-visual-decision-model": {"requires": "chart/chart@1"}},
+        "rules": {"omnicaliber/image-pie-chart-decision-model": {"requires": "chart/chart@1"}},
         "facets": {"chart": {"question": "Is this image primarily a chart?", "threshold": 0.8}}
     }))
     .unwrap();
     let plan = config
         .facet_plan()
         .unwrap()
-        .for_rules(&["omnicaliber/image-visual-decision-model"]);
+        .for_rules(&["omnicaliber/image-pie-chart-decision-model"]);
     let mut png = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(2, 2)
         .write_to(&mut png, image::ImageFormat::Png)
@@ -516,9 +516,6 @@ async fn extracted_images_gate_visual_checks_and_preserve_parent_and_partial_fai
     let (url, requests) = server(vec![
         json!({"answers":{"chart":{"type":"choice","probabilities":{"chart":0.95,"other":0.05}}}}),
         json!({"answers":{
-            "overlapping_text":{"type":"noul","noul":0.01},
-            "clipped_text":{"type":"noul","noul":0.01},
-            "malformed_anatomy":{"type":"noul","noul":0.01},
             "pie_chart":{"type":"noul","noul":0.95}
         }}),
         json!({"answers":{"chart":{"type":"choice","probabilities":{"chart":0.05,"other":0.95}}}}),
@@ -543,7 +540,7 @@ async fn extracted_images_gate_visual_checks_and_preserve_parent_and_partial_fai
             errors: vec!["page 2 failed to extract".into()],
         },
         &[common::rule(
-            "omnicaliber/image-visual-decision-model",
+            "omnicaliber/image-pie-chart-decision-model",
             serde_json::json!({}),
         )],
         None,
@@ -563,16 +560,15 @@ async fn extracted_images_gate_visual_checks_and_preserve_parent_and_partial_fai
         artifact.execution_errors()[0].message,
         "page 2 failed to extract"
     );
-    assert_eq!(artifact.findings().len(), 4);
-    assert!(
-        artifact
-            .findings()
-            .iter()
-            .any(
-                |finding| finding.finding_code.as_deref() == Some("pie_chart")
-                    && (finding.confidence.unwrap() - 0.95).abs() < f64::EPSILON
-            )
+    assert_eq!(artifact.findings().len(), 1);
+    let finding = &artifact.findings()[0];
+    assert_eq!(
+        finding.rule_id,
+        "omnicaliber/image-pie-chart-decision-model"
     );
+    assert!(finding.message.contains("bar chart"));
+    assert_eq!(finding.finding_code.as_deref(), Some("pie_chart"));
+    assert!((finding.confidence.unwrap() - 0.95).abs() < f64::EPSILON);
     assert_eq!(
         artifact.findings()[0]
             .primary()

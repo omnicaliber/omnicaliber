@@ -442,6 +442,12 @@ impl Failure {
     fn stops(&self, rule: &RuleId) -> bool {
         self.subject == FailureSubject::Suppressions || self.rule_id() == Some(rule)
     }
+    /// Whether the check supplied this error alongside its findings.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub const fn returned_by_check(&self) -> bool {
+        self.returned
+    }
     /// The failed rule, when the failure belongs to one.
     #[must_use]
     pub fn rule_id(&self) -> Option<&RuleId> {
@@ -758,6 +764,11 @@ pub enum Condition {
         /// Why the pattern selected nothing.
         reason: String,
     },
+    /// No content rule applied to a file the caller named.
+    NoApplicableRule {
+        /// The artifact key in the report.
+        path: String,
+    },
     /// The CLI could not traverse part of a directory or glob.
     DiscoveryError,
     /// Discovery skipped a symbolic link.
@@ -1022,7 +1033,7 @@ impl ArtifactReport {
         &self.inputs
     }
     pub(crate) fn covers_absence(&self, rule: &str) -> bool {
-        self.partial_values.as_deref() != Some(rule)
+        self.failures.is_empty() && self.partial_values.as_deref() != Some(rule)
     }
 
     /// Read the successfully completed rule identities.
@@ -1471,9 +1482,9 @@ impl RunReport {
                 artifact.findings.append(&mut artifact.grouped_anchors);
                 order_findings(&mut artifact.findings);
             }
-            // The matcher checks completion per rule. An incomplete file set
-            // leaves its rule unfinished but records the failure on the set.
-            let allow_acceptance = !self.planned && !artifact.has_failures();
+            // The revision accounts for failures. Target outcomes and input
+            // errors can block acceptance without appearing in that revision.
+            let allow_acceptance = !self.planned && !artifact.has_unresolved_inputs();
             for (finding, matched) in artifact.findings.iter_mut().zip(&mut comparison.matches) {
                 matched.accepted &= allow_acceptance;
                 finding.accepted = matched.accepted;
@@ -1493,8 +1504,10 @@ impl ArtifactReport {
         !self.has_failures() && self.selected == self.completed
     }
     fn has_failures(&self) -> bool {
-        !self.failures.is_empty()
-            || !self.outcomes.is_empty()
+        !self.failures.is_empty() || self.has_unresolved_inputs()
+    }
+    fn has_unresolved_inputs(&self) -> bool {
+        !self.outcomes.is_empty()
             || self
                 .inputs
                 .values()

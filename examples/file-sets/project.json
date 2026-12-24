@@ -2,28 +2,316 @@
   "protocol": 2,
   "id": "project",
   "version": "1.0.0",
-  "command": ["python3", "./rules.py"],
+  "command": [
+    "python3",
+    "./rules.py"
+  ],
   "rules": {
+    "pin-browser-tools": {
+      "guidance": "Use stable x.y.z pins for TypeScript, playwright and @playwright/test.",
+      "sets": {
+        "manifests": {
+          "view": {
+            "capability": "npm/dependencies@1",
+            "schema": {
+              "type": "object",
+              "required": [
+                "package",
+                "family",
+                "constraint",
+                "section",
+                "ecosystem",
+                "version",
+                "pin_kind"
+              ],
+              "properties": {
+                "package": {
+                  "type": "string"
+                },
+                "family": {
+                  "type": "string"
+                },
+                "constraint": {
+                  "type": "string"
+                },
+                "section": {
+                  "type": "string"
+                },
+                "ecosystem": {
+                  "const": "npm"
+                },
+                "version": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "pin_kind": {
+                  "enum": [
+                    "stable",
+                    "other"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "align-browser-tools": {
+      "guidance": "Keep TypeScript pins aligned and use one release for playwright and @playwright/test.",
+      "sets": {
+        "manifests": {
+          "view": {
+            "capability": "npm/dependencies@1",
+            "schema": {
+              "type": "object",
+              "required": [
+                "package",
+                "family",
+                "constraint",
+                "section",
+                "ecosystem",
+                "version",
+                "pin_kind"
+              ],
+              "properties": {
+                "package": {
+                  "type": "string"
+                },
+                "family": {
+                  "type": "string"
+                },
+                "constraint": {
+                  "type": "string"
+                },
+                "section": {
+                  "type": "string"
+                },
+                "ecosystem": {
+                  "const": "npm"
+                },
+                "version": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "pin_kind": {
+                  "enum": [
+                    "stable",
+                    "other"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
     "one-action-version": {
       "guidance": "Use the same version of each GitHub Action across workflows. Check existing uses before choosing a version.",
-      "sets": { "workflows": { "requires": ["data"] } },
-      "options_schema": { "type": "object", "additionalProperties": false }
+      "sets": {
+        "workflows": {
+          "requires": [
+            "data"
+          ]
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
     },
     "flag-has-entry": {
       "guidance": "Register every feature flag used in code under the same name in the flag registry.",
       "sets": {
-        "usages": { "requires": ["source"] },
-        "registry": { "requires": ["data"] }
+        "usages": {
+          "requires": [
+            "source"
+          ]
+        },
+        "registry": {
+          "requires": [
+            "data"
+          ]
+        }
       },
-      "options_schema": { "type": "object", "additionalProperties": false }
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
     },
     "action-parity": {
       "sets": {
-        "typescript": { "requires": ["declarations"] },
-        "python": { "requires": ["declarations"] }
+        "typescript": {
+          "requires": [
+            "declarations"
+          ]
+        },
+        "python": {
+          "requires": [
+            "declarations"
+          ]
+        }
       },
       "guidance": "Keep ACTIONS in the same order in TypeScript and Python.",
-      "options_schema": { "type": "object", "additionalProperties": false }
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "dependencies": {
+      "provides": {
+        "capability": "npm/dependencies@1",
+        "schema": {
+          "type": "object",
+          "required": [
+            "package",
+            "family",
+            "constraint",
+            "section",
+            "ecosystem",
+            "version",
+            "pin_kind"
+          ],
+          "properties": {
+            "package": {
+              "type": "string"
+            },
+            "family": {
+              "type": "string"
+            },
+            "constraint": {
+              "type": "string"
+            },
+            "section": {
+              "type": "string"
+            },
+            "ecosystem": {
+              "const": "npm"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pin_kind": {
+              "enum": [
+                "stable",
+                "other"
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "sets": {
+        "manifests": {
+          "requires": [
+            "data"
+          ]
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "required": [
+          "families"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "families": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "catalog": {
+      "provides": {
+        "capability": "npm/dependencies@1",
+        "schema": {
+          "type": "object",
+          "required": [
+            "package",
+            "family",
+            "constraint",
+            "section",
+            "ecosystem",
+            "version",
+            "pin_kind"
+          ],
+          "properties": {
+            "package": {
+              "type": "string"
+            },
+            "family": {
+              "type": "string"
+            },
+            "constraint": {
+              "type": "string"
+            },
+            "section": {
+              "type": "string"
+            },
+            "ecosystem": {
+              "const": "npm"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pin_kind": {
+              "enum": [
+                "stable",
+                "other"
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "sets": {
+        "manifests": {
+          "requires": [
+            "source"
+          ]
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "required": [
+          "families"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "families": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
     }
   }
 }

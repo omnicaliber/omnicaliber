@@ -15,7 +15,7 @@ Preview classification and visual checks without API credentials or model calls:
 ```sh
 cargo run --locked -p omnicaliber-cli -- check \
   --config examples/conceptual-type-facet.json \
-  --rule omnicaliber/image-visual-decision-model \
+  --rule omnicaliber/image-pie-chart-decision-model \
   --plan --budget examples/budget.json5 \
   examples/embedded-images/pie-chart.pdf \
   examples/embedded-images/pie-chart.docx
@@ -32,13 +32,13 @@ remove the planning flags:
 ```sh
 cargo run --locked -p omnicaliber-cli -- check \
   --config examples/conceptual-type-facet.json \
-  --rule omnicaliber/image-visual-decision-model \
+  --rule omnicaliber/image-pie-chart-decision-model \
   examples/embedded-images/pie-chart.pdf \
   examples/embedded-images/pie-chart.docx
 ```
 
-The classifier should identify the images as charts; the visual rule should
-report `pie_chart`, recommending a bar chart. Model judgments and probabilities
+The classifier should identify both images as charts. The pie chart rule
+should report `pie_chart` and suggest bars for precise comparisons. Model judgments and probabilities
 can vary. Add `--output-format json` to inspect each finding's `image_origin`,
 including its parent document identity and PDF page/image or DOCX relationship.
 

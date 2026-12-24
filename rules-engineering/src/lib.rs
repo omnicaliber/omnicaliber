@@ -10,6 +10,7 @@ mod todo_issue;
 mod todo_world_claim;
 mod valid_adr_replacement;
 mod version_pins;
+pub use name_sets::comparison_paths;
 pub use stale_adr_reference::build as stale_adr_reference;
 pub use sync::build as sync;
 pub use sync_consistency::build as sync_consistency;

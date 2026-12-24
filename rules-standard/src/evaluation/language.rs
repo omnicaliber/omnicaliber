@@ -67,23 +67,20 @@ pub(crate) async fn lint(
         return report;
     };
     let prose = document.prose();
-    let mut offset = 0;
     let mut candidates = Vec::new();
-    // Match the existing sentence contract; abbreviations and decimals also split.
-    for chunk in prose.text().split_inclusive(['.', '!', '?']) {
-        let start = offset + chunk.len() - chunk.trim_start().len();
-        offset += chunk.len();
-        let end = offset - (chunk.len() - chunk.trim_end().len());
-        if start >= end {
-            continue;
-        }
-        match prose.occurrence(start..end) {
-            Ok(occurrence) => {
-                if !suppressions.suppressed(document, ID, occurrence.spans[0].start) {
-                    candidates.push(occurrence);
+    for block in prose.blocks() {
+        let offset = block.start;
+        for range in
+            omnicaliber_core::artifacts::prose::sentence_ranges(&prose.text()[block], offset)
+        {
+            match prose.occurrence(range) {
+                Ok(occurrence) => {
+                    if !suppressions.suppressed(document, ID, occurrence.spans[0].start) {
+                        candidates.push(occurrence);
+                    }
                 }
+                Err(error) => report.errors.push(format!("{ID}: {error}").into()),
             }
-            Err(error) => report.errors.push(format!("{ID}: {error}").into()),
         }
     }
     // Only eligible, unsuppressed prose becomes context. Keep full context because

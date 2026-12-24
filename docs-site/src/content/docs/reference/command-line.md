@@ -22,6 +22,22 @@ Put options after the command. Use `omnicaliber check -- -draft.md` for a path t
 Use [`baseline-diff`](#check-a-baseline-after-an-upgrade) to compare accepted findings.
 Use [`run-diff`](#save-and-compare-runs) to compare the results of two checks.
 
+## Upgrade from 0.18.0
+
+<!-- TODO(release:0.19.0): Verify the accounting and chart changes. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+To try these changes early, [build the CLI from `main`](/how-to/build-cli/).
+
+If your script reads the JSON ledger from standard error, add `--accounting-report costs.json` and read that file.
+Ordinary [budgeted checks](#cost-estimate) now print a summary on standard error.
+Choose a path outside the files you check. Create its parent directory first.
+The CLI rejects a ledger path that matches a selected file, configuration, budget or another output.
+
+The PNG and SVG visual rules now check only for defects.
+To keep warnings about pie and doughnut charts, enable `omnicaliber/image-pie-chart-decision-model` for PNG or `omnicaliber/svg-pie-chart-decision-model` for SVG.
+Each rule makes a separate request. Check the estimate with `--plan` before running both rules.
+
 ## Upgrade from 0.17.0 to 0.18.0
 
 Check your policy case names for line breaks and terminal control characters.
@@ -129,6 +145,17 @@ omnicaliber check --error-on skipped-symlink --error-on unmatched-override .
   This choice conflicts with `--watch`.
 
 The CLI still reports findings for the files it checked.
+
+<!-- TODO(release:0.19.0): Verify that the flag shipped. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks this option, [build the CLI from `main`](/how-to/build-cli/).
+
+Use `omnicaliber check --error-on missing-comparison-file docs` to catch
+renamed files in `omnicaliber/name-sets` comparisons. Even if neither file
+runs, the command checks both configured paths. It names the missing path
+and comparison and exits 2. Update the path in your configuration after a
+rename, including a change in capitalization. The audit adds no files to lint and conflicts with `--watch`.
 
 Suppose the first override has `files: ["docs/guide.md"]` and the README passes.
 
@@ -506,7 +533,9 @@ This command prints the inventory and leaves deferred resources for the batch co
 
 ## Find a case and inspect declarations
 
-Run these commands in `examples/file-sets` with CLI 0.18.0 and the matching Python worker.
+For CLI 0.18.0, use the matching Python worker and the
+[tagged file-set example](https://github.com/omnicaliber/omnicaliber/tree/v0.18.0/examples/file-sets).
+Run these commands in `examples/file-sets`.
 
 ```sh
 omnicaliber plugin test-suite --list rules.cases.json
@@ -635,7 +664,7 @@ configuration in `omnicaliber.json` in the directory with your files.
 {"rules": {"omnicaliber/heading-increment": {}}}
 ```
 
-The first command shows heading warnings in Markdown without a message about the JSON file.
+The first command shows heading warnings in Markdown.
 The second command shows why the rule skipped the file.
 The third command gives counts for each rule.
 
@@ -644,6 +673,18 @@ omnicaliber check --rule omnicaliber/heading-increment readme.md data.json
 omnicaliber check --verbose --rule omnicaliber/heading-increment readme.md data.json
 omnicaliber check --rule-coverage --rule omnicaliber/heading-increment readme.md data.json
 ```
+
+<!-- TODO(release:0.19.0): Verify that the coverage warning shipped. -->
+
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks this warning, [build the CLI from `main`](/how-to/build-cli/).
+
+Each command also shows a warning because no content rule is applicable to `data.json`.
+The CLI shows this warning for files you specify, even with `--quiet`.
+Make sure that the file patterns in your overrides are correct.
+Enable a rule for the file format if necessary.
+The warning does not change the exit code.
 
 Use `--quiet --verbose` to see all skipped rules and only error findings.
 The CLI still shows errors and identifies text it could not check.
@@ -803,6 +844,17 @@ To check your own files, set `options.scope` and `options.references` in the pol
 Use paths relative to the repository root for the references.
 Pass the proposal as the input file.
 
+## Troubleshoot a decision request
+
+If `check` or `test` reports `OpenRouter HTTP 400 Bad Request`, check
+`decisions.model` in the configuration file. For example, compare the full
+identifier `typesafe/jev-latest` with the provider's catalog for the Decisions API.
+Other request parameters can also cause this error.
+
+For HTTP 401 or 403, check the API key and its permissions.
+For HTTP 429, wait or decrease `decisions.concurrency`.
+For HTTP 5xx, check the service status before you try again.
+
 ## Cost estimate
 
 `--plan` estimates the cost of the rules that call a model. It makes no API calls.
@@ -822,6 +874,24 @@ charges can exceed the limit.
 
 The repository has an
 [example of a budget file](https://github.com/omnicaliber/omnicaliber/blob/main/examples/budget.json5).
+
+<!-- TODO(release:0.19.0): Verify that the cost summary shipped. -->
+
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks this summary, [build the CLI from `main`](/how-to/build-cli/).
+
+Without `--plan` or `--watch`, a check with `--budget` shows the request count and cost on standard error.
+You also get this summary with `--quiet` or `--verbose`.
+Each retry counts as a request. Cache hits do not count.
+The CLI also excludes requests that the budget prevents it from sending.
+If the provider omits a charge, the CLI uses an estimate and marks the charge as unknown.
+
+Use `--accounting-report` to save the details of each attempt, even if a rule fails.
+
+```sh
+omnicaliber check --budget budget.json5 --accounting-report costs.json docs
+```
 
 ## Text output
 
@@ -854,6 +924,8 @@ configuration is incorrect. Always read the exit code also.
 The value of `command.outcome` is `failed` or `succeeded`. Error findings alone do
 not change it to `failed`. Each notification has a `kind`:
 
+- `no_applicable_rule` gives the `path` of a named file that no content rule checked.
+  This warning leaves a successful command and its exit code unchanged.
 - `unmatched_override`: A pattern in `overrides` matches no eligible project path.
 - `skipped_symlink` gives the `path` and `reason` for each link skipped during
   directory or glob discovery. Text counts links with unchecked targets.
@@ -861,7 +933,8 @@ not change it to `failed`. Each notification has a `kind`:
   to exit 2 even when another path reached the same file. To check a linked
   file, pass its path directly.
 - `discovery_error` names a path the CLI could not read during a directory or glob
-  search. The report still includes findings from readable files. The CLI exits 2.
+  search or a configured path that failed the comparison audit.
+  The report still includes findings from readable files. The CLI exits 2.
 - `interrupted`: Ctrl+C stopped the command.
 - `baseline_not_generated`: The CLI could not make the baseline.
 

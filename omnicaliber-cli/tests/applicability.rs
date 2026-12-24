@@ -144,8 +144,10 @@ fn expected_services(id: &str) -> &'static [RuleService] {
         "omnicaliber/documentation-decision-model"
         | "omnicaliber/unslop-decision-model"
         | "omnicaliber/ubiquitous-language-decision-model"
+        | "omnicaliber/image-pie-chart-decision-model"
         | "omnicaliber/image-visual-decision-model"
         | "omnicaliber/image-alt-decision-model"
+        | "omnicaliber/svg-pie-chart-decision-model"
         | "omnicaliber/svg-visual-decision-model"
         | "omnicaliber/fact-check"
         | "omnicaliber/ai-generated-image"
@@ -188,7 +190,9 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
             &[Website]
         } else if matches!(
             id,
-            "omnicaliber/image-visual-decision-model" | "omnicaliber/ai-generated-image"
+            "omnicaliber/image-visual-decision-model"
+                | "omnicaliber/image-pie-chart-decision-model"
+                | "omnicaliber/ai-generated-image"
         ) {
             &[Image]
         } else if matches!(

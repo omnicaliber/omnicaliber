@@ -80,6 +80,7 @@ pub(crate) async fn run(
 ) -> Result<u8, String> {
     let super::PreparedInputs {
         inputs,
+        named_keys,
         discovery_notes: discovery,
         loaded,
         ..
@@ -107,6 +108,7 @@ pub(crate) async fn run(
         active: super::config_file::find(args.config.as_deref(), &cwd)?.path,
         args,
         inputs,
+        named_keys,
         cwd,
         network,
         budget,
@@ -123,9 +125,7 @@ pub(crate) async fn run(
         &session.args,
         account,
         &session.cache,
-        &BTreeMap::new(),
-        &[],
-        None,
+        super::AccountingOutput::SessionLedger,
         None,
     )
     .await?;
@@ -188,6 +188,7 @@ struct Session {
     active: Option<PathBuf>,
     args: Arguments,
     inputs: Vec<RunInput>,
+    named_keys: HashSet<String>,
     /// The working directory that `inputs` were resolved from.
     cwd: PathBuf,
     network: super::Network,
@@ -399,7 +400,12 @@ impl Session {
             discovery.print(&self.args, Some(report));
         }
         // Edits rarely change which rules apply, so repeat the summary only then.
-        let summary = super::skip_summary(&self.args, &finished.outcome.skips, report);
+        let mut summary = super::skip_summary(&self.args, &finished.outcome.skips, report);
+        summary.extend(
+            super::coverage_warnings(&self.named_keys, report)
+                .into_iter()
+                .map(|note| note.message),
+        );
         if summary != self.skips {
             for line in &summary {
                 eprintln!("{}", omnicaliber_core::reporting::escape_lines(line));
@@ -415,10 +421,13 @@ impl Session {
         if self.args.verbose {
             super::report_views(finished.outcome.host.view_cache());
         }
-        for line in super::escaped_errors(report).into_iter().chain(
-            super::unread_notes(report)
-                .map(|note| omnicaliber_core::reporting::escape_lines(&note)),
-        ) {
+        for line in super::escaped_errors(report, self.args.verbose)
+            .into_iter()
+            .chain(
+                super::unread_notes(report)
+                    .map(|note| omnicaliber_core::reporting::escape_lines(&note)),
+            )
+        {
             eprintln!("{line}");
         }
         io::stdout()

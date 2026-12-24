@@ -894,10 +894,15 @@ async fn changing_contents_options_and_sets_are_order_independent() {
             }
             let outcome = bounded_suite(&scratch.path, &Cancellation::default()).await;
             assert!(outcome.passed(), "{:?}", outcome.cases);
-            for case in outcome.cases {
+            let cases = data["cases"].as_array().unwrap();
+            assert_eq!(outcome.cases.len(), cases.len());
+            for (case, expected) in outcome.cases.iter().zip(cases) {
+                assert_eq!(case.name, expected["name"]);
                 assert_eq!(
                     case.evaluation.is_some(),
-                    case.name == "missing action version"
+                    expected.get("stop").is_some(),
+                    "{}",
+                    case.name
                 );
             }
             data["cases"].as_array_mut().unwrap().reverse();
