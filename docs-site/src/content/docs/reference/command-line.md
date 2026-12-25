@@ -22,12 +22,7 @@ Put options after the command. Use `omnicaliber check -- -draft.md` for a path t
 Use [`baseline-diff`](#check-a-baseline-after-an-upgrade) to compare accepted findings.
 Use [`run-diff`](#save-and-compare-runs) to compare the results of two checks.
 
-## Upgrade from 0.18.0
-
-<!-- TODO(release:0.19.0): Verify the accounting and chart changes. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-To try these changes early, [build the CLI from `main`](/how-to/build-cli/).
+## Upgrade from 0.18.0 to 0.19.0
 
 If your script reads the JSON ledger from standard error, add `--accounting-report costs.json` and read that file.
 Ordinary [budgeted checks](#cost-estimate) now print a summary on standard error.
@@ -146,12 +141,7 @@ omnicaliber check --error-on skipped-symlink --error-on unmatched-override .
 
 The CLI still reports findings for the files it checked.
 
-<!-- TODO(release:0.19.0): Verify that the flag shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks this option, [build the CLI from `main`](/how-to/build-cli/).
-
-Use `omnicaliber check --error-on missing-comparison-file docs` to catch
+With CLI 0.19.0 or later, use `omnicaliber check --error-on missing-comparison-file docs` to catch
 renamed files in `omnicaliber/name-sets` comparisons. Even if neither file
 runs, the command checks both configured paths. It names the missing path
 and comparison and exits 2. Update the path in your configuration after a
@@ -533,8 +523,8 @@ This command prints the inventory and leaves deferred resources for the batch co
 
 ## Find a case and inspect declarations
 
-For CLI 0.18.0, use the matching Python worker and the
-[tagged file-set example](https://github.com/omnicaliber/omnicaliber/tree/v0.18.0/examples/file-sets).
+For CLI 0.19.0, use the matching Python worker and the
+[tagged file-set example](https://github.com/omnicaliber/omnicaliber/tree/v0.19.0/examples/file-sets).
 Run these commands in `examples/file-sets`.
 
 ```sh
@@ -674,13 +664,7 @@ omnicaliber check --verbose --rule omnicaliber/heading-increment readme.md data.
 omnicaliber check --rule-coverage --rule omnicaliber/heading-increment readme.md data.json
 ```
 
-<!-- TODO(release:0.19.0): Verify that the coverage warning shipped. -->
-
-**Unreleased.** This notice applies before publication.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks this warning, [build the CLI from `main`](/how-to/build-cli/).
-
-Each command also shows a warning because no content rule is applicable to `data.json`.
+With CLI 0.19.0 or later, each command also warns that no content rule applies to `data.json`.
 The CLI shows this warning for files you specify, even with `--quiet`.
 Make sure that the file patterns in your overrides are correct.
 Enable a rule for the file format if necessary.
@@ -875,14 +859,10 @@ charges can exceed the limit.
 The repository has an
 [example of a budget file](https://github.com/omnicaliber/omnicaliber/blob/main/examples/budget.json5).
 
-<!-- TODO(release:0.19.0): Verify that the cost summary shipped. -->
-
-**Unreleased.** This notice applies before publication.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks this summary, [build the CLI from `main`](/how-to/build-cli/).
-
-Without `--plan` or `--watch`, a check with `--budget` shows the request count and cost on standard error.
+With CLI 0.19.0 or later, `check --budget` shows the request count and cost on standard error.
+This summary excludes `--plan` and `--watch` runs.
 You also get this summary with `--quiet` or `--verbose`.
+
 Each retry counts as a request. Cache hits do not count.
 The CLI also excludes requests that the budget prevents it from sending.
 If the provider omits a charge, the CLI uses an estimate and marks the charge as unknown.

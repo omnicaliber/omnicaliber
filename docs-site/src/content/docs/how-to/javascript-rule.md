@@ -351,13 +351,9 @@ shows how two commands can name the same file through different paths.
 
 ### Share a semantic view
 
-<!-- TODO(release:0.19.0): Verify that semantic views shipped. -->
+Use CLI 0.19.0 or later and the matching worker package.
 
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks semantic views, [build the CLI from `main`](/how-to/build-cli/).
-Use the worker package from the same checkout.
-
-The [browser tool example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#share-a-dependency-collector)
+The [browser tool example](https://github.com/omnicaliber/omnicaliber/blob/v0.19.0/examples/file-sets/README.md#share-a-dependency-collector)
 checks exact pins and compares versions across manifests.
 The CLI reads each dependency once for both rules.
 
@@ -377,7 +373,7 @@ The provider and consumer can use different languages.
 
 ### Compare values in declarations
 
-Use CLI 0.18.0 and the matching worker package.
+Use CLI 0.19.0 and the matching worker package.
 Set `"requires": ["declarations"]` on each file set that needs declarations.
 Read `member.declarations` during `collect`.
 Use `member.declarationFact(part.evidence, value)` to attach the location of a literal to a fact.

@@ -43,11 +43,11 @@ For ordinary releases, use the verified installer and worker versions together.
 Keep the previous pair while verification is pending.
 Release candidates have no installer tag. Keep the previous verified hook for those builds.
 
-Install the CLI and Python 3.14 or later. For CLI 0.18.0, run this command
+Install the CLI and Python 3.14 or later. For CLI 0.19.0, run this command
 in the virtual environment of your project.
 
 ```sh
-python -m pip install "omnicaliber-worker==0.18.0"
+python -m pip install "omnicaliber-worker==0.19.0"
 ```
 
 The [Python worker](https://pypi.org/project/omnicaliber-worker/) runs rules
@@ -56,7 +56,7 @@ shows how to configure and test the rule.
 
 ## Check remote content and proposals
 
-Use CLI 0.18.0 and the examples in this repository.
+Use CLI 0.19.0 and the examples in this repository.
 
 - [Check remote content](docs-site/src/content/docs/how-to/remote-content.md) from GitHub, Notion or a website sitemap. Save the files to compare policies on the same content.
 - [Check a proposal against a contract](docs-site/src/content/docs/reference/command-line.md#check-a-proposal-against-a-contract). Estimate the cost of selecting sentences before you send text to OpenRouter.

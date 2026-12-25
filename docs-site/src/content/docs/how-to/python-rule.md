@@ -9,7 +9,7 @@ The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
 install it.
 Use Python 3.14 or later. The worker does not need Rust.
 
-The examples use CLI 0.18.0 and `omnicaliber-worker` 0.18.0.
+The examples use CLI 0.19.0 and `omnicaliber-worker` 0.19.0.
 Use `omnicaliber --version` to check the CLI version.
 
 The examples can use an earlier version.
@@ -31,12 +31,12 @@ package reads the requests and writes the findings. This example rule finds each
 
 1. Install the worker package in the virtual environment of your project.
    Select the [package version on PyPI](https://pypi.org/project/omnicaliber-worker/) that matches your CLI.
-   For CLI 0.18.0, use one of these commands.
+   For CLI 0.19.0, use one of these commands.
 
    ```sh
-   python -m pip install "omnicaliber-worker==0.18.0"
+   python -m pip install "omnicaliber-worker==0.19.0"
    # Or, in a uv project
-   uv add "omnicaliber-worker==0.18.0"
+   uv add "omnicaliber-worker==0.19.0"
    ```
 
    For an unpublished version, run these commands with uv from the same
@@ -250,7 +250,7 @@ matches your CLI.
 ```python
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["omnicaliber-worker==0.18.0"]
+# dependencies = ["omnicaliber-worker==0.19.0"]
 # ///
 ```
 
@@ -507,13 +507,9 @@ shows how two commands can name the same file through different paths.
 
 ### Share a semantic view
 
-<!-- TODO(release:0.19.0): Verify that semantic views shipped. -->
+Use CLI 0.19.0 or later and the matching worker package.
 
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks semantic views, [build the CLI from `main`](/how-to/build-cli/).
-Use the worker package from the same checkout.
-
-The [browser tool example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#share-a-dependency-collector)
+The [browser tool example](https://github.com/omnicaliber/omnicaliber/blob/v0.19.0/examples/file-sets/README.md#share-a-dependency-collector)
 checks exact pins and compares versions across manifests.
 The CLI reads each dependency once for both rules.
 
@@ -547,7 +543,7 @@ See [how to verify each repair](/how-to/pre-commit/#verify-each-subject).
 
 ### Compare values in declarations
 
-Use CLI 0.18.0 and the matching worker package.
+Use CLI 0.19.0 and the matching worker package.
 Set `"requires": ["declarations"]` on each file set that needs declarations.
 Read `member.declarations` during `collect`.
 Use `member.declaration_fact(part.evidence, value)` to attach the location of a literal to a fact.
@@ -681,7 +677,7 @@ The suite runner does not load `.env`. Use `--no-cache` to bypass its network ca
 
 For a rule that compares files, supply a `files` array of objects with `path` and `text`.
 Include the primary file's `path` in each expected finding.
-See the [file-set suite for CLI 0.18.0](https://github.com/omnicaliber/omnicaliber/blob/v0.18.0/examples/file-sets/rules.cases.json).
+See the [file-set suite for CLI 0.19.0](https://github.com/omnicaliber/omnicaliber/blob/v0.19.0/examples/file-sets/rules.cases.json).
 
 The [test reference](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/README.md#test-a-rule)
 shows how to use files as examples and how to test fixes.
@@ -708,7 +704,7 @@ match the same finding. An unknown field in `expect` gives exit code 2.
 
 ### Test an incomplete comparison
 
-Use CLI 0.18.0 with the [v0.18.0 checkout](https://github.com/omnicaliber/omnicaliber/tree/v0.18.0).
+Use CLI 0.19.0 with the [v0.19.0 checkout](https://github.com/omnicaliber/omnicaliber/tree/v0.19.0).
 The suite uses [shared files](#share-a-file-between-cases).
 
 Find this case in `examples/file-sets/rules.cases.json`.
@@ -763,14 +759,14 @@ large document in less time. The rule does not change.
 1. Install the worker package with its `msgpack` extra:
 
    ```sh
-   python -m pip install "omnicaliber-worker[msgpack]==0.18.0"
+   python -m pip install "omnicaliber-worker[msgpack]==0.19.0"
    ```
 
    If you run a single file with uv, change the dependency in the script
    instead. Use the same version as before.
 
    ```python
-   # dependencies = ["omnicaliber-worker[msgpack]==0.18.0"]
+   # dependencies = ["omnicaliber-worker[msgpack]==0.19.0"]
    ```
 
 2. Add `encoding` to the manifest in `project.json`. Keep your existing
