@@ -57,12 +57,6 @@ See [how to share a cache across Git worktrees](/reference/command-line/#share-a
 
 ### Remote cache
 
-<!-- TODO(release:0.20.0): Verify that named remote caches shipped. -->
-
-**Unreleased.** This notice applies before publication.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks this setting, [build the CLI from `main`](/how-to/build-cli/).
-
 In `omnicaliber.json5`, set `cache.remote` to your cache name.
 Replace `docs-route-1` with that name and keep your existing rules.
 Omit `cache.scope`.

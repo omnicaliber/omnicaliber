@@ -419,11 +419,6 @@ Run a separate command to use `--case` or `--budget`. The CLI rejects either opt
 
 ### Isolate a comparison or repeat a model check
 
-<!-- TODO(release:0.20.0): Verify that project fixtures and fresh trials shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks these features, [build the CLI from `main`](/how-to/build-cli/).
-
 Keep the case path and put both files in `files`.
 This case expects a policy comparing the setting names in the README and server.
 
@@ -450,11 +445,6 @@ Compare false alarms and misses against judged samples.
 Check failures, abstentions and budget skips before trusting a low error count.
 
 ### Compare score cutoffs offline
-
-<!-- TODO(release:0.20.0): Verify that the test command includes --trial-json. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks this option, [build the CLI from `main`](/how-to/build-cli/).
 
 The glossary in `examples/docs/trials/policy.json` distinguishes the app Orbit from planetary orbits.
 Each case asks one question about one sentence.
@@ -602,11 +592,6 @@ This command prints the inventory and leaves deferred resources for the batch co
 
 ## Inspect a semantic view
 
-<!-- TODO(release:0.20.0): Verify that semantic view bindings and preview shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks these features, [build the CLI from `main`](/how-to/build-cli/).
-
 Run a trusted provider on one configured role with `plugin preview-view BINDING ROLE [--config FILE]`.
 Try the [route example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#inspect-a-collector-before-writing-a-comparison) in `examples/file-sets`.
 
@@ -622,8 +607,8 @@ Partial results retain valid occurrences. Configuration errors go to standard er
 
 ## Find a case and inspect declarations
 
-For CLI 0.19.0, use the matching Python worker and the
-[tagged file-set example](https://github.com/omnicaliber/omnicaliber/tree/v0.19.0/examples/file-sets).
+For CLI 0.20.0, use the matching Python worker and the
+[tagged file-set example](https://github.com/omnicaliber/omnicaliber/tree/v0.20.0/examples/file-sets).
 Run these commands in `examples/file-sets`.
 
 ```sh
@@ -973,11 +958,6 @@ omnicaliber check --budget budget.json5 --accounting-report costs.json docs
 ```
 
 ### Sentence selection counts
-
-<!-- TODO(release:0.20.0): Verify that glossary and Unslop selection counts shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks these fields, [build the CLI from `main`](/how-to/build-cli/).
 
 For [glossary checks](/how-to/configure-rules/#limit-a-glossary-check-to-specific-terms) and [Unslop](/how-to/configure-rules/#select-unslop-questions-for-release-notes),
 the plan and accounting report include `selections`.

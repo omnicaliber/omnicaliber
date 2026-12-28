@@ -142,11 +142,6 @@ The CLI can store Markdown, MDX and HTML prose, embedded images, rendered pages 
 It checks source bytes, field selections, extraction settings and program files.
 It skips incomplete views and entries above 8 MiB.
 
-<!-- TODO(release:0.20.0): Verify that the CLI caches component OCR results and audio transcripts. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks this default, [build the CLI from `main`](/how-to/build-cli/).
-
 By default, the CLI also keeps validated results from approved OCR components and complete audio transcripts on disk.
 Before reuse, the CLI checks the results against the current image or recording.
 

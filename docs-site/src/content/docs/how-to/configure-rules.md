@@ -124,11 +124,6 @@ that file. A guide without a `## Usage` heading should have a finding.
 
 ## Limit a glossary check to specific terms
 
-<!-- TODO(release:0.20.0): Verify that glossary filters and context limits shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks these options, [build the CLI from `main`](/how-to/build-cli/).
-
 Suppose you want to check whether writers confuse a ruleset with a rule suite.
 A ruleset contains selected rules and settings. A rule suite defines rules.
 
@@ -198,11 +193,6 @@ Set `OPENROUTER_API_KEY` and replace `--plan` with `--accounting-report costs.js
 Compare the [estimated and reported costs](/reference/command-line/#cost-estimate).
 
 ## Select Unslop questions for release notes
-
-<!-- TODO(release:0.20.0): Verify that Unslop detector selection, thresholds and paragraph context shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks these options, [build the CLI from `main`](/how-to/build-cli/).
 
 Suppose you want to flag empty praise and announcements that describe a goal without naming the change.
 Use the policy in `examples/docs/unslop/policy.json`.
