@@ -57,7 +57,13 @@ rules first. Each project case supplies a name, path and text. In its
 `expect` array, use entries such as
 `{"rule": "omnicaliber/no-em-dash", "lines": [2]}` for a title on line 2
 and `"lines": []` for a clean title. List every one-based primary line.
-Other files come from disk. If the project test also loses the behavior,
+For comparisons, check whether `test --help` lists `--fresh-trials`.
+That version also accepts [isolated project fixtures](examples.md#keep-the-server-and-readme-together).
+Keep the primary `path` and move its text into `files` with each peer.
+Preserve the clause in the case name and the configured paths in the inputs.
+Write the expected evidence from the accepted review before running the pair.
+A single-file case still reads other files from disk.
+If the project test also loses the behavior,
 retain the full reproducer and report the gap.
 
 ## Reduce the input
@@ -110,3 +116,19 @@ Bring back only the reviewed tests and required fixtures. Preserve user
 edits. Report the command and results, including any failures that expose
 a known bug, checks you couldn't run and defects that survived or went
 untested. Keep the policy expectation even when the suite stays red.
+
+## Calibrate only on request
+
+Stop after authoring and offline checks unless the maintainer authorizes
+model calls and a spending limit. For model policies, use `test --list` to
+check structure offline. It cannot confirm the labels or coverage.
+
+For an approved experiment, inspect every enabled rule and the provider,
+verify prices and set `budget_usd` within the allowance. A separate command
+starts a new budget. Prefer one run over the labeled suite. For example,
+`omnicaliber test glossary.json --budget prices.json --fresh-trials 3`.
+Use one candidate per case. Set `score_threshold` on its expectation to
+the rule's actual cutoff. Compare false alarms and misses against judged
+samples, and report skips, failures, abstentions and spend alongside them.
+A cached repeat supplies no new evidence of consistency. Leave disputed
+labels out of calibration until the maintainer decides.

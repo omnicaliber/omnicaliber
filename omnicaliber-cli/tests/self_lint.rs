@@ -30,6 +30,26 @@ const COPIED: &[(&str, &str)] = &[
         include_str!("../../scripts/project.cases.json"),
     ),
     (
+        "examples/budget.json5",
+        include_str!("../../examples/budget.json5"),
+    ),
+    (
+        "examples/docs/glossary/policy.json",
+        include_str!("../../examples/docs/glossary/policy.json"),
+    ),
+    (
+        "examples/docs/unslop/policy.json",
+        include_str!("../../examples/docs/unslop/policy.json"),
+    ),
+    (
+        "docs-site/src/content/docs/reference/terms.md",
+        "---\ndocumentation-type: reference\ntitle: Terms\ndescription: Project terms.\n---\nA ruleset lists the rules to run.\n",
+    ),
+    (
+        "docs/requirements/rules.md",
+        "---\nvisibility: internal\n---\nWe added a check for duplicate names.\n",
+    ),
+    (
         "examples/docs/frontmatter/omnicaliber.json",
         include_str!("../../examples/docs/frontmatter/omnicaliber.json"),
     ),

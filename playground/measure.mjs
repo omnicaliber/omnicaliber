@@ -11,6 +11,7 @@ for (const [name, viewport, rate] of [['desktop', {width: 1360, height: 900}, 1]
   await session.send('Emulation.setCPUThrottlingRate', {rate});
   const start = performance.now();
   await page.goto(process.env.DEMO_URL || 'http://127.0.0.1:4173/');
+  await page.locator('#run-checks').click();
   await page.locator('.finding').first().waitFor();
   const readyMs = performance.now() - start;
   const timings = await page.evaluate(async () => {

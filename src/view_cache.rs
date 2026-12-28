@@ -1,7 +1,7 @@
 //! Local reuse of complete derived views. Each slot holds one exact
 //! input and its source map. Collisions evict an entry without sharing evidence.
 use crate::{decision_cache::digest, extractors::Resolved, ocr::OcrBackend};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs::{self, File},
     io::{self, Write},
@@ -40,6 +40,23 @@ impl Eq for ViewCache {}
 const VERSION: &str = "view-cache-v1";
 const LIMIT: u64 = 8 * 1024 * 1024;
 
+struct Lifetime {
+    created: u64,
+    ttl: u64,
+}
+
+impl Lifetime {
+    fn check(&self, current: Option<u64>) -> Result<(), &'static str> {
+        let age = current
+            .and_then(|t| t.checked_sub(self.created))
+            .ok_or("invalid_timestamp")?;
+        if age >= self.ttl {
+            return Err("expired");
+        }
+        Ok(())
+    }
+}
+
 impl ViewCache {
     /// Scope extraction to this core version and the host cache namespace.
     #[must_use]
@@ -62,6 +79,18 @@ impl ViewCache {
             self.counts.misses.load(Relaxed),
             self.counts.skipped.load(Relaxed),
         )
+    }
+
+    pub(crate) fn skip_ocr(&self, image: &[u8], language: &str) {
+        self.counts.skipped.fetch_add(1, Relaxed);
+        if let Some(d) = &self.diagnostics {
+            d.view(
+                "image-ocr",
+                "unsupported",
+                image,
+                serde_json::json!({"language":language}),
+            );
+        }
     }
 
     fn slot(&self, key: &str) -> io::Result<(File, PathBuf)> {
@@ -103,6 +132,21 @@ impl ViewCache {
         build: impl FnOnce() -> Result<T, E>,
         complete: impl Fn(&T) -> bool,
     ) -> Result<T, E> {
+        self.reuse_as(step, source, settings, build, Some, |value| {
+            complete(value).then_some((value, None)).ok_or("incomplete")
+        })
+    }
+
+    // Some views need a fresh binding to the captured source on every read.
+    pub(crate) fn reuse_as<T: Serialize + DeserializeOwned, V, E>(
+        &self,
+        step: &str,
+        source: &[u8],
+        settings: &impl Serialize,
+        build: impl FnOnce() -> Result<V, E>,
+        restore: impl FnOnce(T) -> Option<V>,
+        reusable: impl Fn(&V) -> Result<(&T, Option<u64>), &'static str>,
+    ) -> Result<V, E> {
         let identity = crate::artifacts::evidence::Snapshot::new(
             serde_json::json!([self.scope, settings, digest(source)])
                 .to_string()
@@ -128,26 +172,47 @@ impl ViewCache {
                 );
             }
         };
-        let Ok((_lock, path)) = self.slot(key) else {
+        let Ok((lock, path)) = self.slot(key) else {
             self.counts.skipped.fetch_add(1, Relaxed);
             observe("lookup_error");
             return build();
         };
-        match self.read(&path, key) {
-            Ok(value) if complete(&value) => {
-                observe("hit");
-                self.counts.hits.fetch_add(1, Relaxed);
-                return Ok(value);
-            }
-            Ok(_) => observe("incomplete"),
+        match self
+            .read(&path, key)
+            .map(|(data, lifetime)| (restore(data), lifetime))
+        {
+            Ok((Some(value), lifetime)) => match reusable(&value) {
+                // Restoring the value and probing a provider can outlast a short TTL.
+                Ok(_) => {
+                    if let Err(reason) = lifetime.check(now()) {
+                        observe(reason);
+                    } else {
+                        observe("hit");
+                        self.counts.hits.fetch_add(1, Relaxed);
+                        return Ok(value);
+                    }
+                }
+                Err("incomplete") => observe("incomplete"),
+                Err(reason) => {
+                    // A later matching probe cannot undo a contradiction on this hit.
+                    observe(reason);
+                    self.counts.skipped.fetch_add(1, Relaxed);
+                    drop(lock);
+                    return build();
+                }
+            },
+            Ok((None, _)) => observe("incomplete"),
             Err(outcome) => observe(outcome),
         }
         self.counts.misses.fetch_add(1, Relaxed);
         let value = build()?;
-        let complete = complete(&value);
-        if !complete || self.store(&path, key, &value).is_err() {
+        let stored = reusable(&value).and_then(|(data, maximum)| {
+            let ttl = self.ttl.as_secs().min(maximum.unwrap_or(u64::MAX));
+            self.store(&path, key, data, ttl).map_err(|_| "store_error")
+        });
+        if let Err(reason) = stored {
             if let Some(d) = &self.diagnostics {
-                d.record(serde_json::json!({"kind":"store","step":step,"outcome":if complete {"store_error"} else {"incomplete"}}));
+                d.record(serde_json::json!({"kind":"store","step":step,"outcome":reason}));
             }
             self.counts.skipped.fetch_add(1, Relaxed);
         }
@@ -158,7 +223,7 @@ impl ViewCache {
         &self,
         path: &std::path::Path,
         key: &str,
-    ) -> Result<T, &'static str> {
+    ) -> Result<(T, Lifetime), &'static str> {
         let file = File::open(path).map_err(|e| {
             if e.kind() == io::ErrorKind::NotFound {
                 "absent"
@@ -180,18 +245,23 @@ impl ViewCache {
         if stored != key {
             return Err("slot_collision");
         }
-        let age = now()
-            .and_then(|t| t.checked_sub(created))
-            .ok_or("invalid_timestamp")?;
-        if age >= ttl.min(self.ttl.as_secs()) {
-            return Err("expired");
-        }
-        serde_json::from_str(data).map_err(|_| "invalid")
+        let lifetime = Lifetime {
+            created,
+            ttl: ttl.min(self.ttl.as_secs()),
+        };
+        lifetime.check(now())?;
+        Ok((serde_json::from_str(data).map_err(|_| "invalid")?, lifetime))
     }
 
-    fn store(&self, path: &std::path::Path, key: &str, value: &impl Serialize) -> io::Result<()> {
+    fn store(
+        &self,
+        path: &std::path::Path,
+        key: &str,
+        value: &impl Serialize,
+        ttl: u64,
+    ) -> io::Result<()> {
         let created = now().ok_or_else(|| io::Error::other("clock unavailable"))?;
-        let mut data = serde_json::to_vec(&(key, created, self.ttl.as_secs()))?;
+        let mut data = serde_json::to_vec(&(key, created, ttl))?;
         data.push(b'\n');
         serde_json::to_writer(Limited(&mut data), value)?;
         if data.len() as u64 + 44 > LIMIT {
@@ -243,6 +313,127 @@ pub(crate) fn settings(name: &str, resolved: &Resolved) -> Option<serde_json::Va
         program,
         resolved.timeout
     ]))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct OutputCache {
+    no_store: bool,
+    ttl_seconds: Option<u64>,
+}
+
+pub(crate) struct Captured<T> {
+    pub value: T,
+    pub stdout: String,
+    cache: OutputCache,
+}
+
+impl<T> Captured<T> {
+    pub(crate) fn decode<I: DeserializeOwned>(
+        stdout: String,
+        name: &str,
+        validate: impl FnOnce(I) -> Result<T, String>,
+    ) -> Result<Self, String> {
+        let invalid = |error| format!("invalid {name} JSON: {error}");
+        let crate::adapter_process::UniqueValue(mut json) =
+            serde_json::from_str(&stdout).map_err(invalid)?;
+        let cache = match json
+            .as_object_mut()
+            .and_then(|object| object.remove("cache"))
+        {
+            None => OutputCache::default(),
+            Some(metadata)
+                if metadata.is_object()
+                    && metadata
+                        .get("ttl_seconds")
+                        .is_none_or(serde_json::Value::is_u64) =>
+            {
+                serde_json::from_value(metadata).map_err(invalid)?
+            }
+            Some(_) => return Err(format!("invalid {name} JSON: invalid cache metadata")),
+        };
+        let value = validate(serde_json::from_value(json).map_err(invalid)?)?;
+        Ok(Self {
+            value,
+            stdout,
+            cache,
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CommandStep {
+    pub step: &'static str,
+    pub resolved: Resolved,
+    pub cancel: crate::cancellation::Cancellation,
+    pub cache: ViewCache,
+}
+
+impl CommandStep {
+    fn identity(&self, args: &[&str]) -> Result<serde_json::Value, &'static str> {
+        use crate::extractors::CacheKey;
+        if self.resolved.cache_key == Some(CacheKey::Disabled) {
+            return Err("disabled");
+        }
+        let host = settings(self.step, &self.resolved).ok_or("unsupported")?;
+        let provider = if self.resolved.cache_key == Some(CacheKey::Provider) {
+            Some(self.provider_key(args).ok_or("unknown_dependency")?)
+        } else {
+            None
+        };
+        Ok(serde_json::json!([host, args, provider]))
+    }
+
+    fn provider_key(&self, settings: &[&str]) -> Option<String> {
+        let mut args = vec!["--cache-key"];
+        args.extend_from_slice(settings);
+        let reply = crate::adapter_process::run_bounded_diagnostics(
+            self.resolved.executable.as_deref()?,
+            &args,
+            None,
+            "provider cache key",
+            self.resolved.timeout,
+            Some(&self.cancel),
+            Some(4096),
+        )
+        .ok()?;
+        let key: String = serde_json::from_str(&reply.stdout).ok()?;
+        (!key.trim().is_empty() && reply.stderr.trim().is_empty()).then(|| digest(key.as_bytes()))
+    }
+
+    pub(crate) fn run<T>(
+        &self,
+        args: &[&str],
+        source: &[u8],
+        build: impl FnOnce() -> Result<Captured<T>, String>,
+        restore: impl FnOnce(String) -> Option<Captured<T>>,
+        complete: impl Fn(&T) -> bool,
+    ) -> Result<Captured<T>, String> {
+        let identity = match self.identity(args) {
+            Ok(identity) => identity,
+            Err(reason) => {
+                self.cache.counts.skipped.fetch_add(1, Relaxed);
+                if let Some(d) = &self.cache.diagnostics {
+                    d.view(self.step, reason, source, serde_json::Value::Null);
+                }
+                return build();
+            }
+        };
+        self.cache
+            .reuse_as(self.step, source, &identity, build, restore, |output| {
+                if !complete(&output.value) {
+                    return Err("incomplete");
+                }
+                if output.cache.no_store || output.cache.ttl_seconds == Some(0) {
+                    return Err("no_store");
+                }
+                // A slot wait or the extraction itself can span a model change.
+                if self.identity(args)? != identity {
+                    return Err("dependency_changed");
+                }
+                Ok((&output.stdout, output.cache.ttl_seconds))
+            })
+    }
 }
 
 pub(crate) struct UncachedOcr {
@@ -321,6 +512,95 @@ mod tests {
         check(open("a", 0), b"one", "eng");
         check(open("a", 60), b"one", "eng");
         assert_eq!(calls.load(Relaxed), 6);
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_cache_metadata_cannot_grant_storage() {
+        for metadata in [
+            "null",
+            "[]",
+            r#"{"ttl_seconds":null}"#,
+            r#"{"ttl_seconds":-1}"#,
+            r#"{"no_store":true,"no_store":false}"#,
+            r#"{"store":true}"#,
+        ] {
+            let stdout = format!(r#"{{"cache":{metadata}}}"#);
+            assert!(Captured::decode(stdout, "test", Ok::<serde_json::Value, String>).is_err());
+        }
+    }
+
+    #[test]
+    fn slow_validation_cannot_renew_a_hit() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cache = ViewCache::new(dir.path(), "test", Duration::from_secs(1));
+        let load = |current| {
+            cache.reuse(
+                "test",
+                b"one",
+                &"md",
+                || Ok::<_, ()>(current),
+                |value| {
+                    if *value != current {
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                    true
+                },
+            )
+        };
+        assert_eq!(load(1), Ok(1));
+        assert_eq!(load(2), Ok(2));
+        assert_eq!(cache.statistics(), (0, 2, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn entry_can_expire_during_validation() {
+        let lifetime = Lifetime {
+            created: 100,
+            ttl: 5,
+        };
+        assert_eq!(lifetime.check(Some(104)), Ok(()));
+        assert_eq!(lifetime.check(Some(105)), Err("expired"));
+        assert_eq!(lifetime.check(Some(99)), Err("invalid_timestamp"));
+        assert_eq!(lifetime.check(None), Err("invalid_timestamp"));
+    }
+
+    #[test]
+    fn output_lifetime_caps_storage_and_expires_at_the_boundary() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cache = ViewCache::new(dir.path(), "test", Duration::from_secs(60));
+        for (maximum, expected) in [(12, 12), (90, 60)] {
+            let load = || {
+                cache.reuse_as(
+                    "test",
+                    b"one",
+                    &maximum,
+                    || Ok::<_, ()>(42),
+                    Some,
+                    |v| Ok((v, Some(maximum))),
+                )
+            };
+            assert_eq!(load(), Ok(42));
+            let path = fs::read_dir(&cache.root)?
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .find(|p| p.extension().is_none())
+                .ok_or_else(|| io::Error::other("no entry"))?;
+            let bytes = fs::read_to_string(&path)?;
+            let header = bytes
+                .lines()
+                .nth(1)
+                .ok_or_else(|| io::Error::other("no header"))?;
+            let (key, _, ttl): (String, u64, u64) = serde_json::from_str(header)?;
+            assert_eq!(ttl, expected);
+            let created = now().ok_or_else(|| io::Error::other("clock"))? - ttl;
+            let record = format!("{}\n42", serde_json::to_string(&(key, created, ttl))?);
+            fs::write(&path, format!("{}\n{record}", digest(record.as_bytes())))?;
+            assert_eq!(load(), Ok(42));
+            fs::remove_file(path)?;
+        }
+        assert_eq!(cache.statistics(), (0, 4, 0));
         Ok(())
     }
 

@@ -141,10 +141,21 @@ Use `--no-cache` to bypass both caches.
 The CLI can store Markdown, MDX and HTML prose, embedded images, rendered pages and optical character recognition (OCR) results.
 It checks source bytes, field selections, extraction settings and program files.
 It skips incomplete views and entries above 8 MiB.
-Other adapters and component OCR run without persistent view storage.
 
-Give the cached views the same protection as their source files.
-The files can contain readable text, comments and images.
+<!-- TODO(release:0.20.0): Verify that the CLI caches component OCR results and audio transcripts. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks this default, [build the CLI from `main`](/how-to/build-cli/).
+
+By default, the CLI also keeps validated results from approved OCR components and complete audio transcripts on disk.
+Before reuse, the CLI checks the results against the current image or recording.
+
+A transcription command can switch models without a change to the program file.
+If you use `cache_key: "provider"`, include the active model revision in the provider key.
+Without a provider key, change `--cache-namespace` before you use a different model.
+
+Use the same access and retention rules for cached views as for the source files.
+For example, give access to a transcript only to people who can read the recording.
 Use `--cache-dir` to separate sources with different access requirements.
 Allow only trusted users to write to the cache.
 Expiration alone does not remove files.

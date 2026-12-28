@@ -55,6 +55,49 @@ An explicit cache directory overrides either value.
 Only share data between trusted worktrees with the same access permissions.
 See [how to share a cache across Git worktrees](/reference/command-line/#share-a-cache-across-git-worktrees).
 
+### Remote cache
+
+<!-- TODO(release:0.20.0): Verify that named remote caches shipped. -->
+
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks this setting, [build the CLI from `main`](/how-to/build-cli/).
+
+In `omnicaliber.json5`, set `cache.remote` to your cache name.
+Replace `docs-route-1` with that name and keep your existing rules.
+Omit `cache.scope`.
+
+```json
+{
+  "cache": { "remote": "docs-route-1" },
+  "rules": { "omnicaliber/no-em-dash": {} }
+}
+```
+
+The host selects the adapter. Keep credentials and server addresses outside the project.
+Use the adapter only for trusted projects.
+Each cache reader must have permission to read all source files that contribute to the cache.
+
+For one read-only check, replace the example path with the absolute path to your adapter.
+Run the command from the project root.
+
+```sh
+OMNICALIBER_CACHE_ADAPTER="/opt/omnicaliber/cache" \
+OMNICALIBER_CACHE_PUBLISH=0 \
+omnicaliber check README.md
+```
+
+The adapter must accept the cache name.
+The CLI uses temporary storage and skips the worktree cache.
+By default, the CLI only reads shared results.
+Set `OMNICALIBER_CACHE_PUBLISH=1` only on hosts with permission to publish results.
+
+These options take precedence over `cache.remote`. In each case, the CLI skips the adapter.
+
+- `--plan` and `--no-cache` skip cache reads and writes.
+- `--cache-dir DIR` or `OMNICALIBER_CACHE_DIR` selects a local directory.
+- `--worktree-cache LABEL` selects the repository cache. You cannot combine this option with an explicit cache directory.
+
 ## Editor support
 
 The `$schema` field tells an editor which schema describes the file. An editor

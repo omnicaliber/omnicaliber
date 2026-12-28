@@ -47,6 +47,45 @@ pub fn stop_all() {
     }
 }
 
+/// Run a command without piped output under the host's process group policy.
+/// Cancelling the wait kills the program and its contained descendants.
+///
+/// # Errors
+///
+/// Returns an error if the command cannot start or the wait fails.
+pub async fn status(command: &mut Command) -> std::io::Result<std::process::ExitStatus> {
+    Program::spawn(command)?.wait().await
+}
+
+/// Start a contained program and return its input, output and exit future.
+/// Drain stdout before awaiting the exit status. Dropping the future stops
+/// the program and its contained descendants.
+///
+/// # Errors
+///
+/// Returns an error if spawning the program or opening either pipe fails.
+pub fn duplex(
+    command: &mut Command,
+) -> std::io::Result<(
+    tokio::process::ChildStdin,
+    tokio::process::ChildStdout,
+    impl Future<Output = std::io::Result<std::process::ExitStatus>> + Send + 'static + use<>,
+)> {
+    use std::process::Stdio;
+    let mut program = Program::spawn(command.stdin(Stdio::piped()).stdout(Stdio::piped()))?;
+    let input = program
+        .child
+        .stdin
+        .take()
+        .ok_or_else(|| std::io::Error::other("missing program input"))?;
+    let output = program
+        .child
+        .stdout
+        .take()
+        .ok_or_else(|| std::io::Error::other("missing program output"))?;
+    Ok((input, output, async move { program.wait().await }))
+}
+
 #[cfg(unix)]
 fn kill(leader: u32) {
     if let Some(leader) = i32::try_from(leader)

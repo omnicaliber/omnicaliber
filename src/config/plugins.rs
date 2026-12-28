@@ -25,6 +25,12 @@ pub(crate) struct Manifest {
     #[serde(default)]
     #[serde(deserialize_with = "unique_map")]
     pub rules: BTreeMap<String, Rule>,
+    #[serde(
+        default,
+        deserialize_with = "unique_map",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub view_schemas: BTreeMap<String, Value>,
     #[serde(default)]
     #[serde(deserialize_with = "unique_map")]
     pub adapters: BTreeMap<String, Adapter>,
@@ -50,7 +56,7 @@ pub(crate) enum Encoding {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Rule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provides: Option<ViewContract>,
+    pub provides: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub implementation_files: Vec<String>,
     #[serde(default)]
@@ -81,23 +87,17 @@ pub(crate) struct Rule {
 #[serde(deny_unknown_fields)]
 pub(crate) struct SetInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub view: Option<ViewContract>,
+    pub view: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
 }
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ViewContract {
-    pub capability: String,
-    pub schema: Value,
-}
-
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ViewBinding {
     pub provider: String,
     pub options: Value,
-    pub inventory: FileSet,
+    #[serde(deserialize_with = "unique_map")]
+    pub roles: BTreeMap<String, FileSet>,
 }
 
 /// The files that a configuration puts in one set.

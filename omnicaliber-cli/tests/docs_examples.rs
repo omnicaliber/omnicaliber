@@ -440,3 +440,159 @@ async fn required_sections_exempt_only_the_moved_records() {
     assert_eq!(code, Some(2), "{errors}");
     assert!(errors.contains("names"), "{errors}");
 }
+
+async fn run_template_command(dir: &Path, program: &str, args: &[&str], status: i32) -> Output {
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(180),
+        tokio::process::Command::new(program)
+            .current_dir(dir)
+            .args(args)
+            .env("PYTHONPATH", root().join("python"))
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("RUSTUP_TOOLCHAIN")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("{program} {args:?} timed out in {}", dir.display()))
+    .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(status),
+        "{program} {args:?} in {}: {output:?}",
+        dir.display()
+    );
+    output
+}
+
+async fn generate_plugin(language: &str) -> tempfile::TempDir {
+    let temp = tempfile::tempdir().unwrap();
+    run_template_command(
+        temp.path(),
+        "uvx",
+        &[
+            "cookiecutter@2.7.1",
+            "--default-config",
+            "--no-input",
+            "--directory",
+            &format!("templates/{language}-plugin"),
+            root().to_str().unwrap(),
+            "name=Team Review",
+        ],
+        0,
+    )
+    .await;
+    temp
+}
+
+#[tokio::test]
+#[ignore = "uses uvx and the language toolchains installed by just test-rust"]
+async fn cookiecutter_plugins_pass_their_generated_suites() {
+    for language in ["python", "typescript", "rust"] {
+        let temp = generate_plugin(language).await;
+        let project = temp.path().join("omnicaliber-team-review");
+        if language == "typescript" {
+            let modules = project.join("node_modules");
+            fs::create_dir(&modules).unwrap();
+            std::os::unix::fs::symlink(
+                root().join("javascript"),
+                modules.join("omnicaliber-javascript"),
+            )
+            .unwrap();
+        } else if language == "rust" {
+            run_template_command(&project, "cargo", &["build", "--offline"], 0).await;
+        }
+        run_template_command(
+            &project,
+            env!("CARGO_BIN_EXE_omnicaliber"),
+            &["plugin", "test-suite", "rule.cases.json"],
+            0,
+        )
+        .await;
+
+        let suite: serde_json::Value =
+            serde_json::from_slice(&fs::read(project.join("rule.cases.json")).unwrap()).unwrap();
+        for (case, path) in suite["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(["clean.md", "violation.md"])
+        {
+            fs::write(project.join(path), case["text"].as_str().unwrap()).unwrap();
+        }
+        let output = run_template_command(
+            &project,
+            env!("CARGO_BIN_EXE_omnicaliber"),
+            &[
+                "check",
+                "--config",
+                "omnicaliber.json",
+                "--output-format",
+                "json",
+                "clean.md",
+                "violation.md",
+            ],
+            1,
+        )
+        .await;
+        assert_marker_locations(&serde_json::from_slice(&output.stdout).unwrap());
+    }
+}
+
+#[tokio::test]
+#[ignore = "uses uvx and builds the wasm32-wasip2 component with rustup"]
+async fn cookiecutter_component_checks_prose_in_wasmtime() {
+    let temp = generate_plugin("rust-wasm").await;
+    let project = temp.path().join("omnicaliber-team-review");
+    run_template_command(
+        &project,
+        "cargo",
+        &["build", "--target", "wasm32-wasip2"],
+        0,
+    )
+    .await;
+    run_template_command(&project, "python3", &["package.py"], 0).await;
+    let output = run_template_command(
+        &project,
+        env!("CARGO_BIN_EXE_omnicaliber"),
+        &[
+            "plugin",
+            "test-component",
+            "target/dist/manifest.json",
+            "--output-format",
+            "json",
+            "--",
+            "fixtures/clean.md",
+            "fixtures/violation.md",
+        ],
+        1,
+    )
+    .await;
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["component"]["runtime"], "wasmtime");
+    assert_marker_locations(&report);
+}
+
+fn assert_marker_locations(report: &serde_json::Value) {
+    let artifacts = report["artifacts"].as_array().unwrap();
+    let rule = "omnicaliber-team-review/no-todo";
+    assert_eq!(artifacts.len(), 2);
+    for artifact in artifacts {
+        assert!(
+            artifact["completed"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|id| id == rule)
+        );
+    }
+    assert_eq!(artifacts[0]["findings"], serde_json::json!([]));
+    let findings = artifacts[1]["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2);
+    for (finding, start) in findings.iter().zip([7, 17]) {
+        assert_eq!(finding["rule_id"], rule);
+        let fragment = &finding["fragments"][0];
+        assert_eq!(fragment["excerpt"], "TODO");
+        assert_eq!(fragment["span"]["start"], start);
+    }
+}

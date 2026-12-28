@@ -330,8 +330,7 @@ impl ProposalClient {
             &self.config.endpoint,
             &self.key,
             &self.account,
-            &self.config.model,
-            context,
+            self.account.reserve(&self.config.model, body, 0, context)?,
             body,
         )
         .await?;

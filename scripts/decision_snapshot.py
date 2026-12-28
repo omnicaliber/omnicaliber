@@ -51,17 +51,12 @@ def header(scope: str, namespace: str) -> Row:
     }
 
 
-def validate(key: str, row: Row, at: int) -> None:
+def validate_metadata(key: str, row: Row, at: int) -> None:
     require(isinstance(key, str) and len(key) == 43, "invalid request key")
     raw = base64.urlsafe_b64decode(key + "=")
     require(
         len(raw) == 32 and base64.urlsafe_b64encode(raw).decode().rstrip("=") == key,
         "invalid request key",
-    )
-    require(
-        set(row) - {"cost_usd"}
-        == {"created", "expires", "answers", "snapshot_namespace"},
-        "unexpected decision fields",
     )
     if "cost_usd" in row:
         cost = row["cost_usd"]
@@ -69,7 +64,7 @@ def validate(key: str, row: Row, at: int) -> None:
             type(cost) in (int, float) and 0 <= cost <= sys.float_info.max,
             "invalid decision cost",
         )
-    created, expires = row["created"], row["expires"]
+    created, expires = row.get("created"), row.get("expires")
     require(
         type(created) is int
         and type(expires) is int
@@ -77,6 +72,15 @@ def validate(key: str, row: Row, at: int) -> None:
         and 0 < expires - created <= YEAR,
         "invalid decision lifetime",
     )
+
+
+def validate(key: str, row: Row, at: int) -> None:
+    require(
+        set(row) - {"cost_usd"}
+        == {"created", "expires", "answers", "snapshot_namespace"},
+        "unexpected decision fields",
+    )
+    validate_metadata(key, row, at)
     answers = row["answers"]
     require(
         isinstance(answers, dict)

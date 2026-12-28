@@ -790,8 +790,8 @@ when a rule moves suites.
 
 ### Project cache policy
 
-The optional top-level `cache` object accepts only `scope`. Omission of the
-object or field means `worktree`. A project can select `repository` for
+The optional top-level `cache` object accepts either `scope` or `remote`.
+An omitted or empty object means `worktree`. A project can select `repository` for
 [native checks in linked Git worktrees](cli.md#trusted-git-worktrees).
 
 ```json
@@ -801,8 +801,14 @@ object or field means `worktree`. A project can select `repository` for
 }
 ```
 
+To use a [named remote cache](cli.md#named-remote-caches), specify
+`"cache": {"remote": "docs-route-1"}`. Start the name with an ASCII letter
+or digit. Subsequent characters may also include hyphens. The host maps
+the name to an authorized destination and decides whether to publish.
+
 The [configuration schema](../../schemas/omnicaliber.schema.json) and
-parser reject unknown scopes, paths and worker permissions in this object.
+parser reject both keys together, unknown scopes, paths, URLs, tokens
+and worker permissions in this object.
 Keep the choice at project level. A file override cannot decide where
 other files in the same run store their results. Only a host grant enables
 [worker storage](#local-worker-cache), including for sandboxed components.
@@ -1680,7 +1686,7 @@ Save this suite beside the configuration.
 }
 ```
 
-For multiline input, replace `text` with `"fixture": "sample.md"`. Each case
+For multiline input, replace `text` with `"fixture": "sample.md"`. A single-file case
 shall supply exactly one of these fields. Read the selected fixture as UTF-8
 relative to the suite. Report the case, logical path, source path and read
 error if loading fails. Continue with other selected cases. A missing file
@@ -1698,10 +1704,32 @@ omnicaliber test examples/rule-cycle/suite.json --case 'runtime wording'
 
 The runner shall resolve `config` from the suite directory and each literal
 `path` from the configuration directory. Absolute fixture paths and parent
-steps are invalid. Each case supplies one text file in memory. The host shall
-never write the fixture to its path, even when the file already exists. Other
-members of a comparison come from the checkout. Programs that open files
-directly still see the files on disk.
+steps are invalid. The host shall never write fixtures to their logical
+paths. A single-file case reads other members from the checkout.
+
+For an isolated comparison, supply `files` instead of top-level `text` or
+`fixture`. Each member needs a distinct logical path and exactly one of
+`text` or `fixture` under the same path rules. The case's `path` must name
+one member. Run the full policy on that member. Use the others for file set
+discovery and linked reads such as `omnicaliber/name-sets`. A missing linked
+input shall identify the missing fixture and interrupt the check even if
+that path exists on disk. The configuration, Git history and programs
+that read files directly still see the checkout.
+
+Follow [ESLint RuleTester](https://eslint.org/docs/latest/integrate/nodejs-api#ruletester)
+in pairing allowed and forbidden inputs with filenames. A single rule
+invocation would miss interactions with overrides and other rules. Use
+[the plugin harness's file sets](#rule-testing-harness-for-plugin-authors)
+to keep the peer fixed without copying the checkout. Keep one primary path
+because checking the peer separately could move a finding to the peer.
+
+[CheckList](https://aclanthology.org/2020.acl-main.442/) tests specific
+capabilities with small examples and controlled changes. Follow that method
+when reducing review feedback. Reject automatic label generation from the
+current output because it would preserve the false alarm under review.
+The paper studies NLP tasks. It cannot settle which exceptions a project
+allows. The [regression skill](../../skills/omnicaliber-regression/examples.md#keep-the-server-and-readme-together)
+shows how a one-way comparison can pass the allowed case and miss the violation.
 
 Each suite needs at least one case. Give each case a unique name and at
 least one expectation. The host shall run the rules that `check` would select
@@ -1871,11 +1899,17 @@ Match the qualified rule and scope before testing the cause.
   a target, also require its exact `input` and `target`. Count a target and
   the rule failure that repeats it once. An unread declared input prevents
   a match.
-- `incomplete` requires one collection error in the named `set` and
+- `incomplete` with both `set` and `member` requires one collection error in the named `set` and
   configuration-relative `member`. For example, add
   `"stop":{"rule":"project/one-action-version","status":"incomplete","set":"workflows","member":"workflows/b.yml","reason_contains":"has no version"}`
   to a plugin case. Check all members and errors before accepting the
   summary. Two malformed members can produce one summary.
+- For `incomplete` without either field, require complete collection and
+  exactly one error returned by the worker during comparison. For example,
+  `"stop":{"rule":"project/routes","status":"incomplete","reason_contains":"unknown route mapping"}`
+  fails if collection reports the same message. A malformed response also
+  fails. Reject a lone `set` or `member` and reject `input` or `target`
+  for either form of `incomplete`.
 
 The worker error lists carry strings. Finding codes identify findings only.
 Use a stable worker token such as `bad-header` in `reason_contains` where
@@ -1890,7 +1924,8 @@ satisfy `stop`.
 
 When a stop assertion fails, show the expected rule, status, scope and
 reason fragment. For each member error, give the actual rule, set, path
-and reason, even when several members share a summary. Label run completion
+and reason, even when several members share a summary. Show each returned
+comparison error with its rule, stage and reason. Label run completion
 separately. A run can be partial both when the wrong file fails and when
 the right file fails for a different reason.
 
@@ -1955,14 +1990,28 @@ published behavior. We did not run the other tools against these fixtures.
   name the object whose custom condition should fail and reject unrelated
   failures. We require one cause and its scope. A failed condition alone
   cannot distinguish an incomplete comparison from an execution failure,
-  so `stop` also names the status.
+  so `stop` also names the status. Terraform distinguishes failures during
+  planning and application. We follow that distinction for collection and
+  comparison. The member fields identify the stage without a separate
+  switch that could contradict them.
 - [HashiCorp Sentinel](https://developer.hashicorp.com/sentinel/docs/writing/testing),
   a commercial policy framework, lets a test check individual rule values
   alongside the main decision. We pair a failure with independent evidence,
   such as the dash above. A false predicate can be a completed decision,
   so it cannot prove that evaluation stopped. We also separate the member
   error from run completion. A Boolean result alone cannot
-  identify which file caused a comparison to stop.
+  identify which file caused a comparison to stop. Sentinel's guide
+  does not establish whether a test can match an interruption by stage.
+- [Bruns and Godefroid](https://patricegodefroid.github.io/public_psfiles/cav99.pdf)
+  distinguish unknown results from definite answers in partial models.
+  We keep a proven version mismatch when another version is unknown.
+  Counting the unknown as a violation would invent a second finding.
+  Their model does not establish which findings a worker can justify.
+- [pytest](https://docs.pytest.org/en/stable/how-to/skipping.html#raises-parameter)
+  can restrict an expected failure to an exception type. We likewise
+  check the source of the error before matching text. Worker errors are
+  strings, so we use the operation that returned them. Matching text
+  alone could accept a startup error.
 - [Lonetti and Marchetti](https://arxiv.org/abs/1809.02712) trace XACML
   policy coverage separately from outcomes. We require evidence of a
   checked target for clean project cases and vary the path to test rule
@@ -2625,6 +2674,14 @@ through configuration, overrides, and `rule list`. Their only setting shall
 be `enabled`. Shared prose runners shall reject them.
 
 ## Worker plugins
+
+The [Cookiecutter templates](../../docs-site/src/content/docs/how-to/plugin-template.md)
+for command workers shall generate a Python, TypeScript or Rust worker, its
+manifest, a configuration and a rule test suite. The Rust WebAssembly template
+shall supply a component, its interface definition and a script that packages
+the local build with its digest for `plugin test-component`. Both test paths
+shall check that the rule ignores inline code and reports both markers in prose
+after a non-ASCII character.
 
 A [sandboxed CLI component](cli.md#sandboxed-cli-plugins) shall declare
 `omnicaliber:plugin/worker@1.0.0` and protocol 2. The host shall check the
@@ -3525,22 +3582,23 @@ boundary. For example, `npm/dependencies@1` describes declarations.
 A constraint in a manifest cannot establish which release a lockfile
 resolves. That claim would need separate evidence.
 
-1. Publish a collect-only export under manifest `rules`. Its `provides`
-   object shall contain `capability` (namespace/name@positive-major,
-   without leading zeros) and `schema` (JSON Schema for one occurrence).
-   Each set names a role and declares its document inputs in `requires`.
-   The provider cannot request another view or run as a configured rule.
-2. Request that same object in a consumer's `sets.<role>.view` in place
-   of `requires`. The consumer only needs a comparison if all sets use
-   views. A rule with ordinary sets too supplies its own collector for
-   those sets.
-3. Bind a name in the project's `semantic_views` to one qualified
-   `provider`, an `options` object and an `inventory` with ordinary
-   file-set patterns. In each consumer's configuration use
-   `"sets": {"manifests": {"view": "tools"}}` to select that binding.
+1. Declare a JSON Schema for one occurrence under the manifest's
+   `view_schemas`. Key it by capability, such as `api/operation@1`.
+   Use namespace/name@positive-major without leading zeros. Each
+   manifest owns its declarations, including consumer-only plugins.
+2. In a collect-only export under `rules`, set `provides` to that key.
+   Each provider set declares the document inputs for one role in
+   `requires`. Providers cannot consume views or run as configured rules.
+   Each consumer set names the same key in `view` instead of `requires`.
+   Only ordinary sets need a collector in the consumer.
+3. Bind a project name in `semantic_views` to one qualified `provider`,
+   an `options` object and a nonempty `roles` map of file inventories.
+   Bind any subset of the provider's roles. A consumer selects a binding
+   by name and a role by set name. For example,
+   `"sets": {"python": {"view": "api"}}` reads `semantic_views.api.roles.python`.
    Keep comparison options on each rule. See the
-   [manifest](../../examples/file-sets/project.json) and
-   [configuration](../../examples/file-sets/omnicaliber.json).
+   [manifest](../../examples/file-sets/inventory.json) and
+   [configuration](../../examples/file-sets/roles.json).
 
 Before dispatch the host shall reject missing bindings, duplicate names,
 unknown exports, invalid schemas or options, undeclared roles and
@@ -3568,8 +3626,9 @@ declaration leaves repair verification uncertain.
 
 Share one result, including failures, per captured member, path, role and
 equivalent binding within a run. Equivalent bindings select the same
-provider, options and inventory in the same project. Provider inputs and
-schema are fixed by the pinned manifest. Providers must return the same
+provider, options and inventory for that role in the same project.
+Ignore inventories for other roles. Overlapping roles collect separately.
+The pinned manifest fixes provider inputs and schema. Providers must return the same
 answer for those inputs and declare external dependencies. The host
 cannot prove a worker recognized every occurrence. Recollect after each
 edit or watch cycle. Include provider code and declared helpers in
@@ -3603,6 +3662,93 @@ separate even when two consumers share every occurrence.
   gives analyzers immutable syntax snapshots. Follow snapshot ownership
   for locations. Reject a recovered tree as proof of complete coverage.
   A syntactically valid expression can still compute a route at runtime.
+
+##### Schema ownership, roles and inspection
+
+These comparisons use published documentation and research. We ran the
+[OmniCaliber fixtures](../../omnicaliber-cli/tests/file_sets.rs).
+We did not run the other systems or measure authoring time.
+
+[JSON Schema](https://json-schema.org/understanding-json-schema/structuring)
+uses local references to share definitions. A pointer into one provider
+would tie consumers to its export name and leave consumer-only plugins
+without a local target. Use a shared declaration section keyed by the
+versioned capability instead. This also lets two providers share a schema.
+[Confluent Schema Registry](https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html)
+checks compatibility against schema history under configurable policies.
+We have only the pinned manifests. Require exact agreement because an
+optional field may still change a comparison.
+
+[Apache Beam](https://beam.apache.org/documentation/transforms/python/aggregation/cogroupbykey/)
+names input collections for a join. Use set names for this purpose.
+Inferring a role from an extension fails when a Markdown file contains
+both definitions and examples. A separate binding per role also repeats
+the provider and options.
+
+[Beam tests](https://beam.apache.org/documentation/pipelines/test-your-pipeline/)
+can assert transform output directly. Follow that practice by testing
+[preview JSON](cli.md) against expected values and spans. A provider-only
+suite case could embed fixtures, but the suite currently checks rule
+outcomes. Preview lets authors see unexpected values before writing
+assertions and uses the project's actual file discovery.
+
+[Google Cloud Dataflow sampling](https://docs.cloud.google.com/dataflow/docs/guides/data-sampling)
+exposes intermediate values but can drop samples. A sample cannot
+distinguish an empty role from a missed member.
+[Akidau et al.](https://www.vldb.org/pvldb/vol8/p1792-Akidau.pdf)
+explain why unbounded data can defeat claims of completeness. Our input
+is finite. Report coverage against the configured inventory and retain
+partial results. Neither a successful preview nor the paper establishes
+that a collector recognized every record.
+
+#### Compare routes and structured lists
+
+Use [Python or TypeScript file-set rules](../../examples/file-sets/README.md#check-routes-and-ci-hooks)
+when one side spans several files or identity depends on several fields.
+Keep [name comparisons](#compare-sets-of-names) for two explicit paths.
+The paired Python trial found no speed
+advantage over a standalone script. These choices preserve the host's
+evidence and exception handling for projects that already use it.
+
+- **Selection.** Follow [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901)
+  for locations. Select the YAML list under `jobs.docs.hooks` and direct
+  JSON keys under `scripts` in code. A whole-file pattern accepts a name
+  from the wrong job. The [cases](../../examples/file-sets/consistency.cases.json)
+  distinguish empty containers from absent or mistyped sections without
+  adding a query language.
+- **Membership.** Use the [required pattern](#finding-the-members)
+  equivalent of Bazel's `allow_empty=False` for the specs. Compare the
+  union once. Pairwise equality would demand every route in every spec.
+  A file with no route lines contributes an empty set. No matching files
+  means the required inventory failed.
+- **Identity.** Adapt the [OpenAPI Path Item](https://spec.openapis.org/oas/v3.1.0.html#path-item-object)
+  grouping by path and operation. Compare exact method and path pairs.
+  In the [mixed worker example](../../examples/file-sets/README.md#share-route-evidence-across-languages),
+  use a [semantic view](#semantic-views) for `api/operation@1`. Python
+  can check duplicate registrations and TypeScript can check coverage
+  from one server extraction. Share failures too. Two known occurrences
+  prove a duplicate even when the provider can't resolve a third.
+  Keep the hook list collector local because only one rule needs it.
+  A PUT at a GET path proves neither direction. Cite a same-path occurrence
+  as context when available. The rule can't infer a replacement.
+- **Changes.** Apply the [SonarQube independence test and Ekstazi selection rationale](#staged-members)
+  at comparison scope. Recollect the current members on either side.
+  Past reads miss additions. After removal, pass the stable server path
+  because the destination alone may skip the rule. The
+  [dependency report](cli.md#inspect-dependencies-of-a-check) explains
+  coverage but cannot validate reuse across runs.
+- **Incomplete evidence.** Adapt the [certain answers criterion](#why-a-separate-rule)
+  to each direction. Require only the opposite set to prove absence.
+  A broken spec can hide a documented operation. It can't make a known
+  stale operation exist on a completely read server. Apply exceptions
+  to the primary occurrence and retain the member.
+- **Discovery.** Follow the impact study
+  for changes in meaning. Ask an agent which specs belong and whether an
+  exception still makes sense. Even perfect detection leaves a reviewer
+  needing the exact inventory, locations and failures that determined a
+  gate. Use the declared sets for replay. Reserve
+  [linked sources](../decisions/0052-linked-source-stage.md) for links
+  discovered in source directives.
 
 #### Declaring a set
 
@@ -6025,7 +6171,11 @@ Each input carries original and representation digests, extraction settings,
 executable digest, provider identity, segments, coverage, and target outcomes.
 The host checks that the executable did not change during extraction. Workers
 may return an optional absolute representation `span` within a referenced segment.
-Ranges cannot cross segment boundaries or split UTF-8 characters. Result conversion
+Ranges cannot cross segment boundaries or split UTF-8 characters.
+In Python, pass `prose_range=(start, end)` to `Invocation.finding` to narrow
+the first mapped segment. Use Python character offsets within that segment
+and exclude the end. The SDK converts them to absolute UTF-8 byte offsets.
+An invalid range or a first fact of another kind fails evaluation. Result conversion
 resolves native evidence against the retained mapping and original capture.
 
 The source-memory allowance covers original bytes, retained provider output, and

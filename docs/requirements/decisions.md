@@ -184,14 +184,48 @@ outcome handling and the regression tests for this distinction.
 Failed sentences shall preserve completed findings. Findings shall be sorted
 by source position regardless of response order.
 
-`omnicaliber/unslop-decision-model` shall split decoded prose after `.`, `!`, and `?`, trim surrounding
-whitespace, and submit each nonempty eligible sentence with all ten questions.
-This also splits abbreviations and decimals. Empty prose shall make no request.
-[Suppressed sentences](finding-management.md) shall make no request.
+By default `omnicaliber/unslop-decision-model` asks all detectors about each
+eligible sentence. Use the same [sentence boundaries](#sentence-boundaries-for-vocabulary-and-claims)
+and source mapping as the glossary rule. This keeps dotted tokens intact
+and stops a heading from joining the paragraph below it. A suppression at
+the first source fragment removes the sentence from judgment and context.
+Report mapping failures and keep independent results.
+
+The optional `detectors` object selects only the listed finding codes.
+Reject unknown codes, an empty object and blank `candidate_contains`
+entries, including in disabled rules. Omission or null enables all detectors.
+For each enabled detector apply the glossary rule's case-insensitive substring
+test to the sentence alone. An empty list or omitted filter selects every
+sentence for that detector. Ask the matching questions together once per
+sentence. Skip sentences with no matching questions. Missing requested
+answers remain errors. A detector outside the request contributes no score.
+
+The `context` option defaults to `sentence`. For `paragraph`, supply the
+unsuppressed sentences in the same adapter block in order and identify
+the target by its zero-based index. The other sentences can establish
+meaning even if none of their detectors matched. Only the target receives
+scores. A change to this context or the requested questions changes cache
+identity. Reuse outside the block still requires identical request inputs.
+
+We follow the glossary rule's separation of candidate and evidence scope.
+The [AutoCommenter study](https://arxiv.org/html/2405.13565v1) reduced comment
+volume by filtering after generation. We filter before dispatch to reduce
+model work. Combining questions about one sentence keeps its evidence and
+source location together. We avoid combining different sentences into a
+single judgment because [BatchPrompt](https://arxiv.org/abs/2309.00384)
+found that ordering affected accuracy on its language tasks. The effect
+on these detectors remains unmeasured.
 
 A sentence shall count as a match when its probability is at least the check's
-threshold. Each check shall produce one frequency finding only when its matching
+threshold. A detector's optional `threshold` overrides its default for this
+rule. Accept finite values in (0, 1\]. Omission or null keeps the default.
+Apply this cutoff after receiving or reusing scores. Keep the model request
+and frequency limit unchanged.
+Each check shall produce one frequency finding only when its matching
 sentences per 1,000 eligible words strictly exceed the maximum.
+Filtering narrows the numerator. Keep the prose view's word count unchanged
+so a filter cannot inflate the rate. A result scoped to listed phrases
+cannot establish the absence of other wording.
 
 | Finding code                     | Probability threshold | Maximum per 1,000 words |
 | -------------------------------- | --------------------- | ----------------------- |
@@ -246,7 +280,7 @@ completed local SVG findings.
 
 ## Sentence boundaries for vocabulary and claims
 
-Vocabulary checks and claim extraction shall end a candidate after `!`, `?`
+Unslop, vocabulary checks and claim extraction shall end a candidate after `!`, `?`
 or `.`, except when the period sits directly between two Unicode alphanumeric
 characters. Keep the punctuation and trim surrounding whitespace. Keep any
 remaining text at the end of the block or claim paragraph.
@@ -284,12 +318,46 @@ The rule uses the existing async provider client and one Noul question named
 [sentence boundaries](#sentence-boundaries-for-vocabulary-and-claims) to each
 [prose block](prose.md) and skips empty candidates.
 A heading without punctuation and the paragraph below it produce separate
-candidates, so suppressing one leaves the other eligible. Each request includes the
-candidate, glossary, and all eligible unsuppressed candidate text as context.
+candidates, so suppressing one leaves the other eligible. By default each request
+includes the candidate, glossary and all eligible unsuppressed prose as context.
 Code and other content excluded by the prose adapter stay excluded. Suppression
 uses the candidate's first source fragment, as with `omnicaliber/unslop-decision-model`; suppressed
 candidates make no requests and do not appear in context. Empty eligible input
 makes no requests. Async invocation still requires a provider when selected.
+
+Two optional fields in `language` control which sentences to judge and what
+evidence to send. For example, a policy about how instructions address an
+agent could use this configuration.
+
+```json
+{
+  "glossary": "Call the reader the agent. Allow vendor names in product references and quotations.",
+  "threshold": 0.9,
+  "candidate_contains": ["Claude", "GPT", "Codex", "Cursor"],
+  "context_radius": 1
+}
+```
+
+With `candidate_contains`, judge a sentence once if its decoded text contains
+any listed substring after Unicode lowercasing both strings. Reject blank
+entries. An empty or omitted list selects every eligible sentence. The list
+defines the scope of the policy. A clean result says nothing about unmatched
+sentences. Leave it empty when an unexpected synonym can violate the glossary.
+
+`context_radius` counts eligible unsuppressed sentences on each side in
+document order, crossing block boundaries. Keep the candidate itself even
+at zero. Omission or null uses the entire eligible document. Unmatched
+sentences remain available as context. A short window can miss a definition
+several paragraphs away. Keep full context when that definition matters.
+
+We adapt [Vale's explicit scope](https://vale.sh/docs/scopes) to individual
+sentences and separate selection from reporting. Filtering after analysis
+as [reviewdog](https://github.com/reviewdog/reviewdog#filter-mode) does
+would leave request costs unchanged. [SWE-PRBench](https://arxiv.org/abs/2603.26130)
+found lower detection with more context in its code review experiments.
+That result leaves glossary accuracy open. Short windows remain opt-in.
+Use [selection counts](accounting.md#planning) to compare costs and check
+misses against labeled examples before adopting a narrower policy.
 
 The question asks whether a candidate misnames a defined concept or conflates
 concepts. It allows ordinary word uses, third-party names, literal API names,
@@ -412,6 +480,16 @@ The CLI shall cache remote decisions by default in
 shall remain uncached unless the caller attaches a `DecisionCache` using
 `OpenRouter::with_cache`. Cache clones shall share memory and pending work.
 
+By default, the [example cache](../../examples/support/decision_cache.rs) stores decisions
+for 30 days in `.omnicaliber-cache/example-decisions.sqlite3` relative to the
+working directory. Logical fallacy review, native prose comparison, citation
+integrity and approved document review each use a separate namespace. The
+latter two open the cache only with `--execute`. The citation manifest can
+select a [named remote cache](cli.md#named-remote-caches) instead of the
+example cache. Cache setup errors stop the
+example before it sends a request. Use separate working directories when
+results must stay private to different users.
+
 Keys shall hash canonical JSON containing the cache schema version, namespace,
 endpoint and full request, including model, state and questions. Object key
 order shall not affect identity. Arrays and text shall retain order and exact
@@ -427,7 +505,7 @@ reuse. Host transports shall supply a stable identity for the endpoint and
 any routing settings that affect answers. A cassette miss in replay mode
 shall fail without calling the provider.
 
-Only successful validated probability maps shall be stored, including negative
+For probability judgments, store only validated maps, including negative
 answers. A grounded decision's web citations shall be stored alongside its
 answers as provenance and replayed on a hit; the probability validation shall
 apply only to the answers. The dialect field in a grounded request body shall
@@ -467,13 +545,55 @@ expired rows. These limits do not bound bytes or promise file compaction.
 Every run shall reparse and derive current eligible candidates, suppressions,
 source locations, and aggregates. Unchanged sentence requests may reuse answers
 across edits or moves. Terminology requests shall continue to include the glossary
-and full eligible context, so context changes invalidate dependent requests.
+and selected context. A change to either invalidates the affected request.
+Recompute selection before cache lookup. A changed filter or radius can reuse
+an answer only when the resulting request and other cache inputs still match.
 Visual requests shall include their image data in cache identity.
 
 The [cache decision](../decisions/0006-persistent-decisions.md) records alternatives
 and rationale. Competitor research describes
 source evidence. [Cache implementation](../../src/decision_cache.rs) and
 [provider tests](../../tests/decisions.rs) provide implementation evidence.
+
+### Selective remote decisions
+
+For a [named remote cache](cli.md#named-remote-caches), the evaluator
+shall use the current request key before admitting a provider call.
+After coalescing equal requests, check the temporary store for work
+already done in this run. Send exact keys for ungrounded decisions,
+including choices, and for conflict localization. Grounded requests
+and detections stay within the run. Never infer a miss from an old list
+of keys or from a missing reply.
+
+Probability results use the [snapshot fields](#snapshot-schema-and-validation).
+For choices and conflict proposals use `remote_namespace` in place of
+`snapshot_namespace` with the same name digest, lifetime and cost rules.
+These results stay out of portable snapshots. Every authorized reader in
+the named scope can see option labels, source quotes and explanations.
+
+- For a request with choices, store `answers` for any probability questions
+  and a `choices` map from question ID to an object with a `scores` map.
+  Validate the exact questions, options and probability ranges on reuse.
+- For a conflict proposal, store the returned `model` and `localization`
+  with its explanation and fragments. A fragment contains only `document`,
+  `passage` and `quote`. Resolve every quote against the selected passages
+  before publication and again before counting a hit. Keep invalid answers
+  visible as failures and preserve the warning if localization fails.
+
+Validate the namespace, answer map, cost and timestamps. Apply both
+expiry limits. A valid hit counts toward savings and may stay in memory.
+Report `remote_hit` in lookup diagnostics. Omit the starting inventory
+for remote checks because the evaluator sees only requested entries.
+Keep remote hits out of the publication set. Only a confirmed miss or
+expiry permits new work for an eligible key. Preserve failures alongside
+other results and skip publication when evaluation fails.
+
+[DataLoader](https://github.com/graphql/dataloader/blob/v2.2.3/src/index.js)
+groups pending requests and shares work for identical keys. Follow that
+pattern within one check and bound the wait for later keys.
+[Git checkout](https://github.com/git/git/blob/v2.49.0/unpack-trees.c)
+can prefetch from an index of known object IDs. We defer that approach
+because extraction and context changes can alter the keys during a run.
 
 ### Portable decision snapshots
 
@@ -553,10 +673,10 @@ outside the repository. Use the same salt for every run in a study. The
 salt allows someone to test guesses about request content. Even without it,
 readers can link repeated requests, document labels and times across jobs.
 
-The header records the study identifier, cache opening time and TTL in
+The version 2 header records the study identifier, cache opening time and TTL in
 seconds. Each lookup records a start time, an ID, salted digests of the
-request key and artifact label, and whether the answer format supports
-sharing. Completion records the ID, time and outcome. A successful write
+request key and artifact label, and a `sharing` value of
+`snapshot_and_remote`, `remote_only` or `none`. Completion records the ID, time and outcome. A successful write
 includes the sum of provider charges when the account has a reported cost
 for every attempt. Missing charges stay unknown. Trace errors surface to
 the caller. If a lookup and its trace write both fail, the diagnostic
@@ -636,7 +756,9 @@ cache namespace when a route changes behind the same endpoint. Set the scope to
 a pseudonym for a verified project, deployment and routing policy, or
 `null` when unknown. Record access per job and split runs when it changes.
 The simulator trusts these inputs. Only CI writers can publish. A
-`device` can read shared decisions. Grounded and choice requests stay local.
+`device` can read shared decisions. Only the shared policy can reuse choices
+and conflict proposals across jobs with separate storage. Grounded
+requests and detections stay local.
 
 Replay starts cold. A job can use a completed local write, subject to both
 the original and current TTL. Shared reads require an earlier authorized
@@ -906,10 +1028,23 @@ The report shall retain original locations, coverage, and probabilities for
 every outcome. These thresholds have no measured accuracy guarantee.
 
 The corpus digest shall include membership, content, authority, scope, exclusions,
-and extraction version. Each review shall rank the current snapshot. The
-generation client shall cache exact conflict localization requests within
-one client lifetime up to 256 entries. The CLI's `--no-cache` shall bypass
-reuse. The existing decision cache can reuse judgments for unchanged inputs.
+and extraction version. Each review shall rank the current snapshot.
+
+When the host attaches a [decision cache](#persistent-decision-cache), checks
+and watch cycles shall reuse validated conflict localizations from that cache.
+The key covers the localization version, namespace, endpoint, timeout and
+complete generation request, including model, token limit, prompt, schema and
+selected evidence. An unrelated target edit can reuse a result if the evidence
+stays identical. Change the namespace when a model alias changes.
+
+Store only schema-valid proposals whose quotes resolve, including an empty
+selection with an explanation of uncertainty. Resolve the quotes against the
+current passages on every hit and submit nonempty selections to the separate
+confirmation check. Protect the database like the approved sources because it
+contains quotes and explanations. Exclude localizations from decision snapshots.
+
+Without a persistent cache, the generation client can reuse up to 256 responses
+during its lifetime. Planning, fresh trials and `--no-cache` bypass both layers.
 
 Evidence: [review implementation](../../src/document_review.rs),
 [execution tests](../../tests/document_review.rs),

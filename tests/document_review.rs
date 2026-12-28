@@ -2,7 +2,9 @@
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 use omnicaliber_core::{
     accounting::{Account, Assumptions, ModelAssumptions},
+    cache_diagnostics::Diagnostics,
     cancellation::Cancellation,
+    decision_cache::DecisionCache,
     decisions::{
         OpenRouter, OpenRouterConfig,
         transport::{DecisionResponse, DecisionTransport, TransportFuture},
@@ -158,10 +160,28 @@ fn uncertain_judgment() -> BTreeMap<String, f64> {
 fn server(actions: Vec<Value>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
     let thread = std::thread::spawn(move || {
         let mut requests = Vec::new();
         for action in actions {
-            let (mut socket, _) = listener.accept().unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            let mut socket = loop {
+                match listener.accept() {
+                    Ok((socket, _)) => break socket,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "missing generation request"
+                        );
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            };
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_write_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(10)))
                 .unwrap();
@@ -189,7 +209,7 @@ fn server(actions: Vec<Value>) -> (String, std::thread::JoinHandle<Vec<Value>>) 
                 data.extend_from_slice(&buf[..n]);
             }
             requests.push(serde_json::from_slice(&data[end..end + len]).unwrap());
-            let response = json!({"model": "test-revision", "choices": [{"finish_reason": "stop", "message": {"content": action.to_string()}}]}).to_string();
+            let response = json!({"model": "test-revision", "usage": {"cost":0.007}, "choices": [{"finish_reason": "stop", "message": {"content": action.to_string()}}]}).to_string();
             write!(
                 socket,
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
@@ -728,6 +748,251 @@ async fn coherence_warning_locates_unicode_fragments_within_one_reference() {
     );
 }
 
+fn assert_localization_attempts(diagnostics: &Diagnostics, mode: &str, count: usize) {
+    let report = diagnostics.report();
+    let events = report["events"].as_array().unwrap();
+    let request = events
+        .iter()
+        .find(|e| e["step"] == "document-review/coherence-localization")
+        .unwrap();
+    assert_eq!(request["cache"], mode);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["kind"] == "attempt" && e["id"] == request["id"])
+            .count(),
+        count
+    );
+}
+
+#[tokio::test]
+async fn localization_survives_restart_and_an_unrelated_watch_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("decisions.db");
+    let open = || DecisionCache::open(path.clone(), Duration::from_secs(60), "review");
+    let corpus = Corpus::new(vec![source("First. Second.")]).unwrap();
+    let (url, thread) = server(vec![conflict_proposal(&[
+        (0, 0, "First."),
+        (0, 0, "Second."),
+    ])]);
+    let mut original = None;
+    let mut watch = None;
+    for (cycle, text) in ["A claim.", "A claim.", "A revised claim."]
+        .into_iter()
+        .enumerate()
+    {
+        let account = account(1.0, false);
+        let scores = if cycle == 0 {
+            vec![
+                coherent(0.1),
+                BTreeMap::from([("reference_conflict".into(), 0.95)]),
+            ]
+        } else {
+            vec![]
+        };
+        let (model, _) = decisions(scores, &account);
+        // Watch rebuilds both clients and retains the open cache across cycles.
+        let cache = if let Some(cache) = watch.take() {
+            cache
+        } else {
+            open().await.unwrap()
+        };
+        if cycle == 1 {
+            watch = Some(cache.clone());
+        }
+        let diagnostics = Diagnostics::new([1; 32], "spec.md");
+        let report = review(
+            &source(text),
+            &corpus,
+            &Policy::default(),
+            &generator(&url, &account),
+            &model
+                .with_cache(cache)
+                .with_cache_diagnostics(diagnostics.clone()),
+            &Cancellation::default(),
+        )
+        .await
+        .unwrap();
+        let warning = report.evaluations[0].coherence_warning.as_ref().unwrap();
+        assert!(warning.confirmed, "{warning:?}");
+        assert_localization_attempts(&diagnostics, "enabled", usize::from(cycle == 0));
+        let events = diagnostics.report().to_string();
+        assert!(events.contains("coherence-localization"));
+        assert!(!events.contains("First."));
+        assert!(!events.contains(warning.explanation.as_ref().unwrap()));
+        let snapshot = serde_json::to_value(warning).unwrap();
+        assert_eq!(original.get_or_insert(snapshot.clone()), &snapshot);
+        let ledger = account.report().unwrap();
+        if cycle > 0 {
+            assert!(
+                ledger
+                    .entries
+                    .iter()
+                    .all(|e| !e.context.rule_id.contains("coherence"))
+            );
+            let hit = ledger
+                .reuse
+                .iter()
+                .find(|e| e.context.rule_id == "document-review/coherence-localization")
+                .unwrap();
+            assert_eq!(hit.estimated_savings_usd, Some(0.007));
+            assert!(
+                ledger
+                    .reuse
+                    .iter()
+                    .any(|e| e.context.rule_id == "document-review/coherence-confirmation")
+            );
+        }
+    }
+    assert_eq!(thread.join().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn localization_retries_invalid_responses_and_keys_uncertainty_by_exact_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("decisions.db");
+    let empty = conflict_proposal(&[]);
+    let (url, thread) = server(vec![
+        json!({"unexpected": "private text"}),
+        conflict_proposal(&[(0, 0, "Invented."), (0, 0, "Second.")]),
+        empty.clone(),
+        empty.clone(),
+        empty.clone(),
+        empty.clone(),
+        empty,
+    ]);
+    for (index, (text, cap, namespace, bypass)) in [
+        ("First. Second.", 1024, "one", false),
+        ("First. Second.", 1024, "one", false),
+        ("First. Second.", 1024, "one", false),
+        ("First. Second.", 1024, "one", false),
+        ("Edited. Second.", 1024, "one", false),
+        ("Edited. Second.", 512, "one", false),
+        ("Edited. Second.", 512, "two", false),
+        ("Edited. Second.", 512, "two", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let account = account(1.0, false);
+        let (model, _) = decisions(vec![coherent(0.1)], &account);
+        let cache = DecisionCache::open(&path, Duration::from_secs(60), namespace)
+            .await
+            .unwrap();
+        let client = generation::Client::new(
+            "key",
+            generation::Config {
+                model: "test".into(),
+                endpoint: url.clone(),
+                max_tokens: cap,
+                timeout_seconds: 5,
+            },
+            account.clone(),
+        )
+        .unwrap();
+        let client = if bypass {
+            client.without_cache()
+        } else {
+            client
+        };
+        let diagnostics = Diagnostics::new([2; 32], "spec.md");
+        let corpus = Corpus::new(vec![source(text)]).unwrap();
+        let report = review(
+            &source("A claim."),
+            &corpus,
+            &Policy::default(),
+            &client,
+            &model
+                .with_cache(cache)
+                .with_cache_diagnostics(diagnostics.clone()),
+            &Cancellation::default(),
+        )
+        .await
+        .unwrap();
+        let warning = report.evaluations[0].coherence_warning.as_ref().unwrap();
+        assert_localization_attempts(
+            &diagnostics,
+            if bypass { "bypass" } else { "enabled" },
+            usize::from(index != 3),
+        );
+        if index == 1 {
+            let trace = report.evaluations[0].trace.last().unwrap();
+            assert_eq!(trace["proposal"]["fragments"][0]["quote"], "Invented.");
+            assert_eq!(trace["error"], warning.error.as_ref().unwrap().as_str());
+            assert!(!diagnostics.report().to_string().contains("Invented."));
+        }
+        assert_eq!(warning.error.is_some(), index < 2, "{warning:?}");
+        assert_eq!(warning.explanation.is_some(), index >= 2);
+        assert!(!warning.confirmed && warning.fragments.is_empty());
+        assert_eq!(
+            account
+                .report()
+                .unwrap()
+                .reuse
+                .iter()
+                .any(|e| e.context.rule_id.ends_with("localization")),
+            index == 3
+        );
+    }
+    assert_eq!(thread.join().unwrap().len(), 7);
+}
+
+#[tokio::test]
+async fn unresolvable_stored_quotes_fail_the_trace_without_reuse() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("decisions.db");
+    let trace = dir.path().join("trace.jsonl");
+    let corpus = Corpus::new(vec![source("First. Second.")]).unwrap();
+    let (url, thread) = server(vec![conflict_proposal(&[
+        (0, 0, "First."),
+        (0, 0, "Second."),
+    ])]);
+    for corrupt in [false, true] {
+        let account = account(1.0, false);
+        let (model, _) = decisions(
+            vec![
+                coherent(0.1),
+                BTreeMap::from([("reference_conflict".into(), 0.95)]),
+            ],
+            &account,
+        );
+        let mut cache = DecisionCache::open(&path, Duration::from_secs(60), "review")
+            .await
+            .unwrap();
+        if corrupt {
+            let db = rusqlite::Connection::open(&path).unwrap();
+            assert_eq!(db.execute("UPDATE decisions_v1 SET value = replace(value, 'First.', 'Invented.') WHERE value LIKE '%localization%'", []).unwrap(), 1);
+            cache = cache.with_trace(&trace, [4; 32]).unwrap();
+        }
+        let report = review(
+            &source("A claim."),
+            &corpus,
+            &Policy::default(),
+            &generator(&url, &account),
+            &model.with_cache(cache),
+            &Cancellation::default(),
+        )
+        .await
+        .unwrap();
+        let warning = report.evaluations[0].coherence_warning.as_ref().unwrap();
+        assert_eq!(warning.error.is_some(), corrupt);
+        assert_eq!(warning.confirmed, !corrupt);
+        assert!(
+            account
+                .report()
+                .unwrap()
+                .reuse
+                .iter()
+                .all(|e| !e.context.rule_id.ends_with("localization"))
+        );
+    }
+    let events = std::fs::read_to_string(trace).unwrap();
+    let last: Value = serde_json::from_str(events.lines().last().unwrap()).unwrap();
+    assert_eq!(last["outcome"], "failure");
+    assert!(!events.contains("Invented."));
+    thread.join().unwrap();
+}
+
 #[tokio::test]
 async fn uncertain_cross_document_conflict_retains_candidates_and_warning() {
     let primary = source("Logs are kept for 30 days.");
@@ -848,6 +1113,8 @@ async fn localization_budget_failure_preserves_the_warning() {
     let account = account(0.025, false);
     let generator = generator("http://127.0.0.1:1", &account);
     let (decisions, _) = decisions(vec![coherent(0.2)], &account);
+    let diagnostics = Diagnostics::new([3; 32], "spec.md");
+    let decisions = decisions.with_cache_diagnostics(diagnostics.clone());
     let corpus = Corpus::new(vec![source("A reference.")]).unwrap();
     let report = review(
         &source("A claim."),
@@ -862,6 +1129,7 @@ async fn localization_budget_failure_preserves_the_warning() {
     let warning = report.evaluations[0].coherence_warning.as_ref().unwrap();
     assert_eq!(report.evaluations[0].status, "coherence_failure");
     assert!(warning.error.as_ref().unwrap().contains("budget"));
+    assert_localization_attempts(&diagnostics, "bypass", 0);
     assert_eq!(account.report().unwrap().entries.len(), 2);
 }
 
@@ -1369,7 +1637,6 @@ async fn approved_source_rule_keeps_findings_evidence_and_uncertainty_together()
 #[tokio::test]
 async fn approved_source_reopens_decisions_and_rechecks_changed_evidence() {
     use omnicaliber_core::{
-        decision_cache::DecisionCache,
         execution::{
             Services, linked_source::lint_linked_source_async, run::linked_files::Checkout,
         },
@@ -1465,5 +1732,75 @@ async fn approved_source_reopens_decisions_and_rechecks_changed_evidence() {
         assert_eq!(artifact.document_reviews()[0].evaluations[0].status, status);
         assert_eq!(calls.calls.lock().unwrap().len(), requests);
         assert_eq!(calls.selection_calls.lock().unwrap().len(), selections);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a host adapter and a counting provider"]
+async fn named_review_process() {
+    use omnicaliber_core::decision_cache::adapter;
+    let endpoint = std::env::var("REVIEW_TEST_ENDPOINT").unwrap();
+    let scope = std::env::var("REVIEW_TEST_SCOPE").unwrap();
+    let staging = adapter::staging_directory().unwrap();
+    let (session, lookup) = adapter::Session::open(&scope, staging.path().to_owned())
+        .await
+        .unwrap();
+    let trace = staging.path().join("trace.jsonl");
+    let cache = DecisionCache::open(
+        session.cache_dir().join("decisions.sqlite3"),
+        Duration::from_secs(3600),
+        &scope,
+    )
+    .await
+    .unwrap()
+    .with_remote_lookup(move |key| lookup.clone().get(key))
+    .with_trace(&trace, [3; 32])
+    .unwrap();
+    let account = account(1.0, false);
+    let model = OpenRouter::with_endpoint(
+        "test",
+        OpenRouterConfig {
+            model: "test".into(),
+            max_retries: 0,
+            ..OpenRouterConfig::default()
+        },
+        &endpoint,
+    )
+    .unwrap()
+    .with_account(account.clone())
+    .unwrap()
+    .with_cache(cache);
+    let mut evaluations = Vec::new();
+    let suffix = std::env::var("REVIEW_TEST_SUFFIX").unwrap();
+    for text in ["Weekdays only.", "First. Second."] {
+        let report = review(
+            &source("Phone lines are always open."),
+            &Corpus::new(vec![source(&format!("{text}{suffix}"))]).unwrap(),
+            &Policy::default(),
+            &generator(&endpoint, &account),
+            &model,
+            &Cancellation::default(),
+        )
+        .await
+        .unwrap();
+        evaluations.extend(report.evaluations);
+    }
+    drop(model);
+    let events = std::fs::read_to_string(trace).unwrap();
+    assert_eq!(events.matches(r#""sharing":"remote_only""#).count(), 2);
+    assert!(!events.contains("First."));
+    let result = json!({"evaluations": evaluations, "account": account.report().unwrap()});
+    std::fs::write(
+        std::env::var("REVIEW_TEST_REPORT").unwrap(),
+        result.to_string(),
+    )
+    .unwrap();
+    if evaluations.iter().all(|e| {
+        e.status != "failed"
+            && e.coherence_warning
+                .as_ref()
+                .is_none_or(|w| w.error.is_none())
+    }) {
+        session.finish().await.unwrap();
     }
 }

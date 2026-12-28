@@ -170,6 +170,32 @@
     },
     {
       "rule": "project/align-browser-tools",
+      "name": "keep a mismatch beside a version range",
+      "files": [
+        {
+          "path": "packages/0/package.json",
+          "text": "{\"devDependencies\":{\"playwright\":\"1.2.3\",\"typescript\":\"^7.0.1\"}}"
+        },
+        {
+          "path": "packages/1/package.json",
+          "text": "{\"dependencies\":{\"@playwright/test\":\"1.2.4\"}}"
+        }
+      ],
+      "expect": [
+        {
+          "finding": "project/align-browser-tools",
+          "path": "packages/1/package.json",
+          "substring": "1.2.4"
+        }
+      ],
+      "stop": {
+        "rule": "project/align-browser-tools",
+        "status": "incomplete",
+        "reason_contains": "Cannot compare typescript"
+      }
+    },
+    {
+      "rule": "project/align-browser-tools",
       "name": "keep a mismatch beside malformed data",
       "files": [
         {

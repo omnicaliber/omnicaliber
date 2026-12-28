@@ -921,6 +921,14 @@ fn extract_images(
     extractors.images(first, cancel).and_then(|extractor| {
         let container = crate::extractors::container(first)?;
         let build = || extractor.extract(bytes, container);
+        // Command adapters cache the validated response with its output limits.
+        if extractors.views.is_some()
+            && extractors
+                .get(first.name)
+                .is_some_and(|entry| entry.backend == crate::extractors::Backend::Command)
+        {
+            return build();
+        }
         if let Some(cache) = &extractors.views
             && let Some(settings) = extractors
                 .get(first.name)
@@ -1303,7 +1311,7 @@ async fn derive(
     cancel: &Cancellation,
 ) -> Result<RunReport, String> {
     let extractors = services.extractors.ok_or("the host runs no extractors")?;
-    if !matches!(derivation.service, Service::Ocr)
+    if !matches!(derivation.service, Service::Ocr | Service::Transcription)
         && let Some(d) = &extractors.diagnostics
     {
         d.view(
@@ -1347,11 +1355,7 @@ async fn derive(
             Ok(report)
         }
         (Service::Transcription, View::MappedProse) => {
-            let (provider, language, limit) = extractors.transcripts(None)?;
-            // The provider runs on its own thread and observes `cancel`, so
-            // the borrowed audio needs no copy for a blocking task.
-            let (transcript, _) =
-                provider.transcribe_captured(bytes, language.as_deref(), limit, cancel)?;
+            let (transcript, _) = extractors.transcribe(bytes, None, cancel)?;
             if cancel.cancelled() {
                 return Err("cancelled".into());
             }

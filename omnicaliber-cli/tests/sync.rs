@@ -2640,3 +2640,38 @@ fn name_sets_reject_ambiguous_extractors_and_unsafe_paths() {
     let out = f.check(&[], &["rules.ts"]);
     assert!(text(&out).contains("checkout-relative"), "{}", text(&out));
 }
+
+#[test]
+fn project_policy_counts_uncertain_sync_as_abstention() {
+    let decisions = Decisions::start();
+    let fixture = consistency("trial-abstention", &decisions);
+    decisions.answer(0.95, 0.3);
+    fixture.write(
+        "suite.json",
+        &serde_json::json!({"config":"omnicaliber.json","cases":[{
+            "name":"inconclusive","path":"server/events.py","text":EVENTS_ARCHIVED,
+            "expect":[{"rule":"omnicaliber/sync-consistency","lines":[1]},
+                      {"rule":"omnicaliber/no-em-dash","lines":[]}]
+        }]})
+        .to_string(),
+    );
+    fixture.write("prices.json",r#"{"source":"mock","budget_usd":1,"models":{"tev1:4b":{"per_request":1,"input_per_million":0,"output_per_million":0,"bytes_per_token":4,"output_tokens":0}}}"#);
+    let output = fixture.invoke(&[
+        "test",
+        "suite.json",
+        "--budget",
+        "prices.json",
+        "--fresh-trials",
+        "1",
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    let log = text(&output);
+    assert!(
+        log.contains("fresh_decisions=1 failures=0 abstentions=1"),
+        "{log}"
+    );
+    assert!(
+        log.contains("fresh_decisions=0 failures=0 abstentions=1"),
+        "{log}"
+    );
+}

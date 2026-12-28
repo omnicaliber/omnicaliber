@@ -195,7 +195,12 @@ impl Checkout {
     /// Rejects a file outside the checkout, or an unresolvable checkout root.
     pub fn reader(&self, path: &Path, display: &str, format: Format) -> Result<Reader<'_>, String> {
         let root = self.root()?;
-        let checked = resolved_path(path)?
+        let logical = if self.texts.is_inline() {
+            path.to_owned()
+        } else {
+            resolved_path(path)?
+        };
+        let checked = logical
             .strip_prefix(root)
             .map_err(|_| format!("{display} is outside the checkout {}", root.display()))?
             .to_str()
@@ -503,9 +508,14 @@ impl LinkedFiles for Reader<'_> {
 fn load(root: &Path, texts: &Texts, path: &str) -> Result<String, Linked> {
     let absolute = root.join(path);
     let Some(text) = texts.get(&absolute) else {
+        if texts.is_inline() {
+            return Err(Linked::Unreadable(format!("missing fixture for {path}")));
+        }
         return read_inside(root, &absolute);
     };
-    if !resolved_path(&absolute).is_ok_and(|resolved| resolved.starts_with(root)) {
+    if !texts.is_inline()
+        && !resolved_path(&absolute).is_ok_and(|resolved| resolved.starts_with(root))
+    {
         return Err(Linked::OutsideRoot);
     }
     String::from_utf8(text.to_vec()).map_err(|_| Linked::Unreadable("not UTF-8 text".into()))

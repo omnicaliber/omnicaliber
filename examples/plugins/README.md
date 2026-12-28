@@ -891,6 +891,44 @@ with their transport. Credentials stay out of messages. The host owns
 attribution and the shared budget, but trusted workers still have ambient network
 and environment access. Only host-managed calls appear in this account.
 
+## Reuse a model observation
+
+Prefer the host decision service when it can answer your question. The CLI
+can reuse [matching decisions](../../docs/requirements/decisions.md#persistent-decision-cache)
+across checks and account for spending. A trusted command worker that calls
+a provider directly must enforce its own request, time and spending limits.
+
+For a provider with a custom response, see [model_observation.py](model_observation.py).
+This Python document rule asks an offline fake for an urgency score. The fake
+accepts up to 32 calls per process. The rule caps each request at 64 KiB.
+A real worker also needs a budget that survives process restarts.
+
+Grant [local worker storage](../../docs/requirements/rules.md#local-worker-cache)
+with `--worker-cache DIR --worker-cache-scope LABEL`. Without a grant the
+rule still runs. The host separates grants. Within a grant, hash the exact
+request, including model revision, prompt, options and a nonsecret visibility
+label. Keep credentials out of the request used for hashing. Change the
+revision when the provider or response contract changes.
+
+The rule validates both fresh and cached scores. It applies today's threshold
+on every check, so changing that threshold costs no extra call. An expired
+entry triggers a new call. Set `refresh` to true to skip the read even if
+invalidation fails. A failed write leaves the finding in the report alongside
+the error. A failed provider call leaves no new entry.
+
+Skip reads and writes when retention is forbidden, permissions could differ
+under the same key, or the check needs live evidence. A hash cannot protect a
+sensitive response. A storage grant gives no permission to send data away.
+
+Run the [offline tests](../../python/tests/test_model_observation.py) from the
+repository root with a matching CLI and Python worker. The native test launches
+a fresh process for each check and counts calls across grants.
+
+```sh
+OMNICALIBER_CLI="$(command -v omnicaliber)" PYTHONPATH=python \
+  python3 -m unittest discover -s python/tests -p test_model_observation.py -v
+```
+
 ## Shared services for prose, graph, and comment checks
 
 `compare_prose.py`, `coverage.py`, and

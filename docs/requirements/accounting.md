@@ -44,6 +44,28 @@ Planning needs no credentials and skips short prose before estimating.
 
 ## Planning
 
+For glossary and Unslop checks, both plans and execution ledgers include a `selections`
+array with one record per evaluated prose input, even when nothing matches.
+Each record identifies the rule and artifact in `context`. Count each
+mapped sentence once as `selected`, `excluded` or `suppressed`. Report
+mapping failures as errors. Omit the array if no rule reported selection.
+
+- `filtered` indicates a substring filter or a restriction on enabled detectors.
+- `context_kind` is `document` or `window` for the glossary rule and
+  `sentence` or `paragraph` for Unslop. Only a window has a numeric
+  `context_radius`. Other scopes report null.
+- `question_counts` maps each enabled question to the number of sentences
+  selected for it, including zero. A glossary judgment asks `terminology`.
+  Unslop can ask several questions in one request. Removing a question
+  reduces the request count only if no other question needs that sentence.
+
+These counts precede cache lookup and budget admission. A selection record
+carries no charge. Inspect the attempt ledger, reuse, budget skips and run
+failures separately. As [CodeRabbit's custom checks](https://docs.coderabbit.ai/pr-reviews/custom-checks)
+illustrate, policy edits can invalidate a prior pass even on unchanged files.
+A small window reduces repeated input bytes but can hide relevant evidence.
+Compare estimated costs against actual charges and review quality separately.
+
 `--plan --budget FILE.json5` shall run the same input adapters, rule selection,
 suppressions, and remote candidate construction as execution. It shall record
 one estimate per eligible logical request without sending HTTP requests or
@@ -106,7 +128,7 @@ unknown until a response reports its charge and shall not be counted here.
 The existing `--baseline` option filters accepted findings after checking. It
 supplies no result cache and earns no estimated request savings. Whole-file
 comparison also differs from exact decision caching used during execution. A
-terminology judgment depends on the glossary and document context, so reusing
+terminology judgment depends on the glossary and selected context, so reusing
 unchanged sentences within a changed file could produce stale judgments.
 
 Compared with Promptfoo's response caching, this feature supplies a cost scenario
@@ -444,7 +466,11 @@ Conflict localization and confirmation shall share the judgment
 account. An exhausted budget shall preserve the reference-coherence warning and
 report localization or confirmation as incomplete.
 
-Exact generation cache hits shall record reuse without a new reservation.
+A validated localization hit shall record reuse under the localization stage
+with the original reported cost or, if unavailable, the original estimate.
+It shall incur no reservation or charge. Coherence and confirmation each
+account for their own requests and hits. A failed localization retains its
+ledger entry and leaves the next check free to retry.
 Planning shall record suitability and salience requests without HTTP. Both
 retrieval and whole-corpus modes shall stop there, because downstream work
 depends on which candidates pass selection. Neither path shall present its

@@ -3,6 +3,7 @@
 import unittest
 
 from comment_rules import check
+from evaluate import compare
 from omnicaliber_worker import Decisions, Invocation
 
 
@@ -29,6 +30,19 @@ def check_comments(comments, rule, decide):
 
 
 class SemanticRuleTests(unittest.TestCase):
+    def test_calibration_requires_evidence_for_clean_and_inconclusive(self) -> None:
+        rule = "consistent-with-code"
+        key = f"comment-policy/{rule}"
+        artifact = {"findings": [], "failures": [], "completed": []}
+        self.assertEqual(compare(artifact, rule, "clean")["actual"], "failed")
+        artifact["failures"].append({"extension": key, "status": "inconclusive"})
+        self.assertEqual(compare(artifact, rule, "incomplete")["actual"], "incomplete")
+        artifact["failures"].append({"extension": key, "status": "failed"})
+        artifact["findings"].append({"rule_id": key})
+        result = compare(artifact, rule, "incomplete")
+        self.assertEqual(result["actual"], "failed")
+        self.assertEqual(len(result["findings"]), 1)
+
     def test_semantic_findings_survive_uncertainty(self) -> None:
         comments = {
             "identity": "snapshot",

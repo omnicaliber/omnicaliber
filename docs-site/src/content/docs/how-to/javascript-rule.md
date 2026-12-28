@@ -21,6 +21,8 @@ sends each document to it. One worker process can check many documents. The work
 package reads the requests and writes the findings. This example rule finds each
 `TODO` in the prose of a document.
 
+You can also [create a TypeScript plugin with Cookiecutter](/how-to/plugin-template/).
+
 ## Write the rule
 
 1. In your clone, select the tag that matches the installed CLI.
@@ -351,9 +353,12 @@ shows how two commands can name the same file through different paths.
 
 ### Share a semantic view
 
-Use CLI 0.19.0 or later and the matching worker package.
+<!-- TODO(release:0.20.0): Verify that semantic view bindings and preview shipped. -->
 
-The [browser tool example](https://github.com/omnicaliber/omnicaliber/blob/v0.19.0/examples/file-sets/README.md#share-a-dependency-collector)
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks these features, [build the CLI from `main`](/how-to/build-cli/).
+
+The [browser tool example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#share-a-dependency-collector)
 checks exact pins and compares versions across manifests.
 The CLI reads each dependency once for both rules.
 
@@ -365,11 +370,15 @@ The third argument to each callback is `declareDependencies`.
 Call `declareDependencies({})` if the step reads no external inputs.
 Otherwise pass a map of names to revisions. Use `null` for an unknown revision.
 
-In the manifest, copy the provider's `provides` object into each consumer's `sets.manifests.view`.
-Keep the capability version and occurrence schema identical.
-In the project configuration, bind `semantic_views.tools` to the provider, options and inventory.
-Select it with `"sets": {"manifests": {"view": "tools"}}` in each rule.
-The provider and consumer can use different languages.
+Declare the occurrence schema once under `view_schemas["npm/dependencies@1"]` in each manifest.
+Use `"provides": "npm/dependencies@1"` on the collector.
+Each consumer requests `"sets": {"manifests": {"view": "npm/dependencies@1"}}`.
+
+In your configuration, bind `semantic_views.tools` to the qualified provider and its options.
+Set `roles.manifests.files` to the package files you want to read.
+Each rule selects `"sets": {"manifests": {"view": "tools"}}`.
+Run `omnicaliber plugin preview-view tools manifests` to inspect dependency values and byte ranges before writing a comparison.
+See the [three-role example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#inspect-a-collector-before-writing-a-comparison) for different file lists.
 
 ### Compare values in declarations
 

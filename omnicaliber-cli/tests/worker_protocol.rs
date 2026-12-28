@@ -1162,6 +1162,27 @@ result = {'findings': [{'location': {'kind': 'file'}, 'message': r['prose']['tex
     );
 }
 
+#[tokio::test]
+async fn model_observation_example_reuses_only_within_a_grant() {
+    let python = Path::new(env!("CARGO_MANIFEST_DIR")).join("../python");
+    let mut command = tokio::process::Command::new("python3");
+    command
+        .current_dir(python.join("tests"))
+        .env("PYTHONPATH", python)
+        .env("OMNICALIBER_CLI", env!("CARGO_BIN_EXE_omnicaliber"))
+        .args(["-m", "unittest", "test_model_observation.NativeHostTests"])
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(std::time::Duration::from_secs(180), command.output())
+        .await
+        .expect("model observation test timed out")
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 fn catalog_project() -> Project {
     Project::new(
         &[("catalog", &["source"])],

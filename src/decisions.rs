@@ -287,6 +287,18 @@ pub struct Grounded {
     pub citations: Vec<Citation>,
 }
 
+impl Grounded {
+    fn trial_scores(&self) -> Vec<(String, f64)> {
+        let mut scores: Vec<_> = self.answers.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        for (question, choice) in &self.choices {
+            for (option, score) in &choice.scores {
+                scores.push((format!("{question}[{option}]"), *score));
+            }
+        }
+        scores
+    }
+}
+
 /// Provider settings shared by every clone of a client.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -364,9 +376,9 @@ pub struct OpenRouter {
     shared: Arc<Shared>,
     account: Option<crate::accounting::Account>,
     #[cfg(not(target_arch = "wasm32"))]
-    cache: Option<crate::decision_cache::DecisionCache>,
+    pub(crate) cache: Option<crate::decision_cache::DecisionCache>,
     #[cfg(not(target_arch = "wasm32"))]
-    diagnostics: Option<crate::cache_diagnostics::Diagnostics>,
+    pub(crate) diagnostics: Option<crate::cache_diagnostics::Diagnostics>,
     #[cfg(not(target_arch = "wasm32"))]
     cassette: Option<crate::decision_cassette::Cassette>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -716,6 +728,17 @@ impl OpenRouter {
         self.dialect.web_grounded()
     }
 
+    /// Record scope even when no candidate needs a model request.
+    ///
+    /// # Errors
+    /// Returns an error if the shared ledger cannot accept the observation.
+    pub fn record_selection(&self, selection: crate::accounting::Selection) -> Result<(), String> {
+        if let Some(account) = &self.account {
+            account.record_selection(selection)?;
+        }
+        Ok(())
+    }
+
     /// Allocate diagnostic context without changing semantic cache identity.
     #[must_use]
     pub fn request_context(&self, rule_id: &str) -> RequestContext {
@@ -955,10 +978,14 @@ impl OpenRouter {
             let key = cache.key(cache_endpoint, &cache_body);
             return self.lookup(cache, key, context, &body, questions).await;
         }
-        self.request(context, body, questions)
+        let (answer, _) = self
+            .request(context, body, questions)
             .await
-            .map(|(answer, _)| DecisionOutcome::Evaluated(answer))
-            .map_err(|error| ExecutionError::from_request(error, context))
+            .map_err(|error| ExecutionError::from_request(error, context))?;
+        if let Some(account) = &self.account {
+            account.record_decision(context, || answer.trial_scores());
+        }
+        Ok(DecisionOutcome::Evaluated(answer))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -970,15 +997,21 @@ impl OpenRouter {
         body: &serde_json::Value,
         questions: &BTreeMap<String, Question>,
     ) -> Result<DecisionOutcome<Grounded>, ExecutionError> {
-        let eligible =
-            !self.dialect.web_grounded() && questions.values().all(|q| q.options().is_none());
+        use crate::decision_cache::Sharing;
+        let sharing = if self.dialect.web_grounded() {
+            Sharing::None
+        } else if questions.values().any(|q| q.options().is_some()) {
+            Sharing::RemoteOnly
+        } else {
+            Sharing::SnapshotAndRemote
+        };
         let observation = if let Some(trace) = &cache.trace {
-            Some((trace, trace.begin(context, &key, eligible)?))
+            Some((trace, trace.begin(context, &key, sharing)?))
         } else {
             None
         };
         let result = cache
-            .decide(key, context, eligible, self.account.as_ref(), || async {
+            .decide(key, context, sharing, self.account.as_ref(), || async {
                 self.request(context, body.clone(), questions)
                     .await
                     .map_err(|error| ExecutionError::from_request(error, context))
@@ -1283,7 +1316,7 @@ fn contains_image(value: &serde_json::Value) -> bool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn trace_failure(original: Option<ExecutionError>, error: String) -> ExecutionError {
+pub(crate) fn trace_failure(original: Option<ExecutionError>, error: String) -> ExecutionError {
     let Some(mut failure) = original else {
         return error.into();
     };

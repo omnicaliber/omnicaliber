@@ -684,6 +684,8 @@ fn language_rule(threshold: f64) -> Rule {
     common::rule(
         "omnicaliber/ubiquitous-language-decision-model",
         serde_json::json!({"language": rules_standard::evaluation::language::LanguagePolicy {
+            candidate_contains: Vec::new(),
+            context_radius: None,
             glossary: "A rule is a reusable definition. A check is one execution of a rule.".into(),
             threshold,
         }}),
@@ -2025,6 +2027,8 @@ async fn accounting_attributes_concurrent_rules_retries_and_reuse() {
         common::rule(
             "omnicaliber/ubiquitous-language-decision-model",
             serde_json::json!({"language": rules_standard::evaluation::language::LanguagePolicy {
+                candidate_contains: Vec::new(),
+                context_radius: None,
                 glossary: "Private glossary.".into(),
                 threshold: 0.9,
             }}),
@@ -2511,6 +2515,8 @@ async fn structured_execution_keeps_findings_and_remote_failure_attribution() {
         common::rule(
             "omnicaliber/ubiquitous-language-decision-model",
             serde_json::json!({"language": LanguagePolicy {
+                candidate_contains: Vec::new(),
+                context_radius: None,
                 glossary: "Use snapshot.".into(),
                 threshold: 0.8,
             }}),
@@ -3331,4 +3337,263 @@ async fn cache_diagnostics_separate_prose_and_threshold_from_submitted_state() {
     }
     assert_eq!(requests.lock().unwrap().len(), 1);
     worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn language_filters_judgments_independently_from_context_and_reuses_unchanged_windows() {
+    let host = Arc::new(Glossary::default());
+    let directory = CacheDirectory::new();
+    let ledger = account(20.0, false);
+    let client = OpenRouter::with_transport(OpenRouterConfig::default(), host.clone(), "test")
+        .unwrap()
+        .with_cache(directory.open("test").await)
+        .with_account(ledger.clone())
+        .unwrap();
+    let id = "omnicaliber/ubiquitous-language-decision-model";
+    for (far, near, glossary, radius, expected_calls) in [
+        ("Old", "Before", "Use catalog.", Some(1), 1),
+        ("New", "Before", "Use catalog.", Some(1), 1),
+        ("New", "Revised", "Use catalog.", Some(1), 2),
+        ("New", "Revised", "Use index.", Some(1), 3),
+        ("New", "Revised", "Use index.", Some(0), 4),
+        ("New", "Revised", "Use index.", None, 5),
+    ] {
+        let source = format!(
+            "{far}. {near}.\n\n<!-- omnicaliber-disable-next-line {id} -->\nHidden registry.\n\nOur registry. After. Later."
+        );
+        let rule = common::rule(
+            id,
+            json!({"language":{"glossary":glossary, "threshold":0.9,
+            "candidate_contains":["other","REGISTRY"], "context_radius":radius}}),
+        );
+        let report = evaluated_report(
+            lint_async(
+                &Document::parse(&source),
+                &[rule],
+                Services::new(Some(&client)),
+                &Cancellation::default(),
+            )
+            .await,
+        );
+        assert!(report.execution_errors().is_empty());
+        assert_eq!(report.findings().len(), 1);
+        assert_eq!(
+            &source[report.findings()[0].primary().span.clone()],
+            "Our registry."
+        );
+        assert_eq!(host.0.lock().unwrap().len(), expected_calls);
+    }
+    let requests = host.0.lock().unwrap();
+    assert_eq!(requests[0]["context"], "Before. Our registry. After.");
+    assert_eq!(requests[3]["context"], "Our registry.");
+    assert_eq!(
+        requests[4]["context"],
+        "New. Revised. Our registry. After. Later."
+    );
+    let costs = ledger.report().unwrap();
+    assert_eq!(costs.cached_decisions, 1);
+    assert_eq!(costs.selections.len(), 6);
+    for selection in costs.selections {
+        assert_eq!(
+            (selection.selected, selection.excluded, selection.suppressed),
+            (1, 4, 1)
+        );
+    }
+}
+
+#[tokio::test]
+async fn language_plan_records_empty_selection_without_charging() {
+    let id = "omnicaliber/ubiquitous-language-decision-model";
+    let options = |term: &str| json!({"language":{"glossary":"Use catalog.", "threshold":0.9, "candidate_contains":[term]}});
+    assert!(common::registry().configure(id, options(" ")).is_err());
+    let ledger = account(0.0, true);
+    let client = OpenRouter::with_transport(
+        OpenRouterConfig::default(),
+        Arc::new(Glossary::default()),
+        "test",
+    )
+    .unwrap()
+    .with_account(ledger.clone())
+    .unwrap();
+    let report = lint_async(
+        &Document::parse("Unrelated."),
+        &[common::rule(id, options("registry"))],
+        Services::new(Some(&client)),
+        &Cancellation::default(),
+    )
+    .await;
+    let costs = ledger.report().unwrap();
+    assert_eq!(costs.selections[0].excluded, 1);
+    assert_eq!(costs.selections[0].selected, 0);
+    assert!(costs.entries.is_empty());
+    assert_zero_spend(&costs);
+    assert!(report.artifacts()[0].execution_errors().is_empty());
+}
+
+#[test]
+fn unslop_rejects_invalid_scopes() {
+    for options in [
+        json!({"detectors":{}}),
+        json!({"detectors":{"made_up":{}}}),
+        json!({"detectors":{"puffery":{"threshold":0}}}),
+        json!({"detectors":{"goal_as_object":{"threshold":1.01}}}),
+        json!({"detectors":{"puffery":{"candidate_contains":["   "]}}}),
+        json!({"context":"document"}),
+    ] {
+        assert!(
+            common::registry()
+                .configure("omnicaliber/unslop-decision-model", options)
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn unslop_applies_inclusive_cutoffs_per_detector() {
+    let (url, _, worker) = server(vec![(200, "", json!("echo"))]);
+    let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
+    let rule = common::rule(
+        "omnicaliber/unslop-decision-model",
+        json!({"detectors":{"puffery":{"threshold":0.95},"goal_as_object":{"threshold":1.0}}}),
+    );
+    let report = evaluated_report(
+        lint_async(
+            &Document::parse("We shipped a pivotal update."),
+            &[rule],
+            Services::new(Some(&client)),
+            &Cancellation::default(),
+        )
+        .await,
+    );
+    worker.join().unwrap();
+    assert!(report.execution_errors().is_empty());
+    assert_eq!(report.findings().len(), 1);
+    let hit = &report.findings()[0];
+    assert_eq!(hit.finding_code.as_deref(), Some("puffery"));
+    assert!(hit.message.contains("1 sentence scored at or above 0.95"));
+}
+
+#[tokio::test]
+async fn unslop_batches_only_matching_questions_and_preserves_paragraph_evidence() {
+    let (url, requests, worker) = server(vec![(200, "", json!("echo")); 2]);
+    let ledger = account(2.0, false);
+    let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url)
+        .unwrap()
+        .with_account(ledger.clone())
+        .unwrap();
+    let source = "# News\n\n<!-- omnicaliber-disable-next-line omnicaliber/unslop-decision-model -->\nHidden release.\nRead SKILL.md for version 3.12. We added a pivotal fix. We added a test.\n\nOther paragraph.";
+    let rule = common::rule(
+        "omnicaliber/unslop-decision-model",
+        json!({
+            "context":"paragraph", "detectors":{
+                "puffery":{"candidate_contains":["PIVOTAL","pivotal"]},
+                "goal_as_object":{"candidate_contains":["added"]},
+                "name_gesturing":{"candidate_contains":["company"]}
+            }
+        }),
+    );
+    let report = evaluated_report(
+        lint_async(
+            &Document::parse(source),
+            &[rule],
+            Services::new(Some(&client)),
+            &Cancellation::default(),
+        )
+        .await,
+    );
+    worker.join().unwrap();
+    assert!(report.execution_errors().is_empty());
+    let captured = requests.lock().unwrap();
+    for request in captured.iter() {
+        let state = &request["state"];
+        assert_eq!(
+            state["context"],
+            json!([
+                "Read SKILL.md for version 3.12.",
+                "We added a pivotal fix.",
+                "We added a test."
+            ])
+        );
+        let i = state["sentence_index"].as_u64().unwrap();
+        assert!(i == 1 || i == 2);
+        assert_eq!(
+            state["sentence"],
+            state["context"][usize::try_from(i).unwrap()]
+        );
+        let questions = request["questions"].as_object().unwrap();
+        assert!(questions.contains_key("goal_as_object"));
+        assert_eq!(questions.contains_key("puffery"), i == 1);
+        assert!(!questions.contains_key("name_gesturing"));
+    }
+    assert_eq!(report.findings().len(), 2);
+    for finding in report.findings() {
+        let expected = if finding.finding_code.as_deref() == Some("puffery") {
+            1
+        } else {
+            2
+        };
+        let frequency = finding.frequency.as_ref().unwrap();
+        assert_eq!(frequency.count, expected);
+        assert_eq!(frequency.words, 21);
+        assert_eq!(
+            finding.primary().span.start,
+            source.find("We added").unwrap()
+        );
+    }
+    let costs = ledger.report().unwrap();
+    let scope = &costs.selections[0];
+    assert_eq!(
+        (scope.selected, scope.excluded, scope.suppressed),
+        (2, 3, 1)
+    );
+    assert_eq!(scope.question_counts["name_gesturing"], 0);
+    assert_eq!(scope.question_counts["goal_as_object"], 2);
+    assert_eq!(scope.question_counts["puffery"], 1);
+    assert_eq!(costs.entries.len(), 2);
+}
+
+#[tokio::test]
+async fn unslop_reuses_only_unchanged_context_and_question_sets() {
+    let (url, requests, worker) = server(vec![(200, "", json!("echo")); 3]);
+    let directory = CacheDirectory::new();
+    let ledger = account(3.0, false);
+    let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url)
+        .unwrap()
+        .with_cache(directory.open("unslop").await)
+        .with_account(ledger.clone())
+        .unwrap();
+    for (near, far, term, findings) in [
+        ("Before", "Old", "pivotal", 1),
+        ("Before", "New", "pivotal", 1),
+        ("Revised", "New", "pivotal", 1),
+        ("Revised", "New", "shipped", 2),
+        ("Revised", "New", "unused", 1),
+    ] {
+        let source = format!("{near}. We shipped it.\n\n{far}.");
+        let rule = common::rule(
+            "omnicaliber/unslop-decision-model",
+            json!({
+                "context":"paragraph","detectors":{
+                    "puffery":{"candidate_contains":[term]},
+                    "goal_as_object":{"candidate_contains":["shipped"]}
+                }
+            }),
+        );
+        let report = evaluated_report(
+            lint_async(
+                &Document::parse(&source),
+                &[rule],
+                Services::new(Some(&client)),
+                &Cancellation::default(),
+            )
+            .await,
+        );
+        assert!(report.execution_errors().is_empty());
+        assert_eq!(report.findings().len(), findings);
+    }
+    worker.join().unwrap();
+    assert_eq!(requests.lock().unwrap().len(), 3);
+    let costs = ledger.report().unwrap();
+    assert_eq!(costs.cached_decisions, 2);
+    assert_eq!(costs.selections.len(), 5);
 }

@@ -1,6 +1,8 @@
 //! Exact decision reuse across calls and process restarts.
+pub mod adapter;
+
 use crate::accounting::CacheSavings;
-use crate::decisions::{Detection, Grounded};
+use crate::decisions::{ChoiceAnswer, Detection, Grounded};
 use crate::{accounting::RequestContext, execution::ExecutionError};
 use base64::Engine;
 use moka::future::Cache;
@@ -22,16 +24,33 @@ use std::{
 #[serde(untagged)]
 pub(crate) enum Cached {
     Decisions(Grounded),
-    Detection { detection: Detection },
+    Detection {
+        detection: Detection,
+    },
+    Localization {
+        localization: serde_json::Value,
+        #[serde(skip)]
+        rejected: bool,
+        model: String,
+    },
 }
 
 impl Cached {
     fn complete(&self) -> bool {
         match self {
             Self::Decisions(_) => true,
+            Self::Localization { rejected, .. } => !rejected,
             Self::Detection { detection } => detection.errors.is_empty(),
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Sharing {
+    SnapshotAndRemote,
+    RemoteOnly,
+    None,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -43,10 +62,125 @@ struct Stored {
     // A grounded request can return no citations. Mark eligibility at dispatch.
     #[serde(skip_serializing_if = "Option::is_none")]
     snapshot_namespace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remote_namespace: Option<String>,
     #[serde(flatten)]
     result: Cached,
     created: i64,
     expires: i64,
+}
+
+impl Stored {
+    fn validate(self) -> Result<Self, String> {
+        let valid = match &self.result {
+            Cached::Decisions(answer) => answer
+                .answers
+                .values()
+                .chain(answer.choices.values().flat_map(|c| c.scores.values()))
+                .all(|value| (0.0..=1.0).contains(value)),
+            Cached::Detection { detection } => detection.valid_scores(),
+            Cached::Localization { model, .. } => !model.trim().is_empty(),
+        };
+        if !valid
+            || self
+                .cost_usd
+                .is_some_and(|cost| !cost.is_finite() || cost < 0.0)
+        {
+            return Err("invalid decision cache entry".into());
+        }
+        Ok(self)
+    }
+}
+
+/// An exact answer from a trusted host. Only probabilities can enter snapshots.
+#[derive(Deserialize)]
+pub struct RemoteDecision {
+    created: i64,
+    expires: i64,
+    cost_usd: Option<f64>,
+    #[serde(flatten)]
+    payload: RemotePayload,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum RemotePayload {
+    Probabilities {
+        snapshot_namespace: String,
+        answers: BTreeMap<String, f64>,
+    },
+    Choices {
+        remote_namespace: String,
+        answers: BTreeMap<String, f64>,
+        choices: BTreeMap<String, ChoiceAnswer>,
+    },
+    Localization {
+        remote_namespace: String,
+        model: String,
+        localization: serde_json::Value,
+    },
+}
+
+type LookupFuture =
+    std::pin::Pin<Box<dyn Future<Output = Result<Option<RemoteDecision>, String>> + Send>>;
+type Lookup = Arc<dyn Fn(String) -> LookupFuture + Send + Sync>;
+
+impl RemoteDecision {
+    fn checked(self, namespace: &str, sharing: Sharing) -> Result<Stored, String> {
+        let (scope, result) = match self.payload {
+            RemotePayload::Probabilities {
+                snapshot_namespace,
+                answers,
+            } if sharing == Sharing::SnapshotAndRemote && !answers.is_empty() => (
+                snapshot_namespace,
+                Cached::Decisions(Grounded {
+                    answers,
+                    ..Grounded::default()
+                }),
+            ),
+            RemotePayload::Choices {
+                remote_namespace,
+                answers,
+                choices,
+            } if sharing == Sharing::RemoteOnly && !choices.is_empty() => (
+                remote_namespace,
+                Cached::Decisions(Grounded {
+                    answers,
+                    choices,
+                    citations: Vec::new(),
+                }),
+            ),
+            RemotePayload::Localization {
+                remote_namespace,
+                model,
+                localization,
+            } if sharing == Sharing::RemoteOnly => (
+                remote_namespace,
+                Cached::Localization {
+                    model,
+                    localization,
+                    rejected: false,
+                },
+            ),
+            _ => return Err("unexpected remote decision type".into()),
+        };
+        if scope != digest(namespace.as_bytes())
+            || self.created < 0
+            || !(1..=31_536_000).contains(&self.expires.saturating_sub(self.created))
+        {
+            return Err("invalid remote decision".into());
+        }
+        Stored {
+            created: self.created,
+            expires: self.expires,
+            snapshot_namespace: None,
+            remote_namespace: None,
+            cost_usd: self.cost_usd,
+            origin: None,
+            result,
+        }
+        .validate()
+    }
 }
 
 /// Reuse of live decision entries across all namespaces in one database.
@@ -92,6 +226,7 @@ pub struct DecisionCache {
     ttl: i64,
     pub(crate) trace: Option<Arc<crate::decision_trace::Trace>>,
     metrics: Arc<std::sync::Mutex<Metrics>>,
+    remote: Option<Lookup>,
     memory: Cache<String, Stored>,
     clock: Arc<dyn Fn() -> Result<i64, String> + Send + Sync>,
 }
@@ -163,11 +298,49 @@ impl DecisionCache {
             ttl: i64::try_from(ttl.as_secs()).map_err(|_| "invalid cache TTL")?,
             trace: None,
             metrics: Arc::default(),
+            remote: None,
             memory: Cache::builder()
                 .max_capacity(10_000)
                 .time_to_live(ttl)
                 .build(),
         })
+    }
+
+    /// Ask the host for eligible decisions missing from the run's scratch store.
+    /// Only a confirmed miss or an expired answer permits a provider request.
+    #[must_use]
+    pub fn with_remote_lookup<F, Fut>(mut self, lookup: F) -> Self
+    where
+        F: Fn(String) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Option<RemoteDecision>, String>> + Send + 'static,
+    {
+        self.remote = Some(Arc::new(move |key| Box::pin(lookup(key))));
+        self
+    }
+
+    async fn read_for_lookup(
+        &self,
+        key: String,
+        sharing: Sharing,
+    ) -> Result<(Option<Stored>, &'static str), String> {
+        let Some(remote) = self.remote.as_ref().filter(|_| sharing != Sharing::None) else {
+            return Ok((self.read(key).await?, "disk_hit"));
+        };
+        if let Some(stored) = self.read(key.clone()).await?
+            && self.rejection(&stored)?.is_none()
+        {
+            return Ok((Some(stored), "disk_hit"));
+        }
+        let row = remote(key)
+            .await?
+            .map(|row| row.checked(&self.namespace, sharing))
+            .transpose()?;
+        if let Some(stored) = &row
+            && stored.created > (self.clock)()?
+        {
+            return Err("remote decision has a future timestamp".into());
+        }
+        Ok((row, "remote_hit"))
     }
 
     /// Record pseudonymous lookups using a random salt shared only within one study.
@@ -248,6 +421,14 @@ impl DecisionCache {
         Ok(metrics.savings.summary(spend))
     }
 
+    fn record_miss(&self, account: Option<&crate::accounting::Account>) -> Result<(), String> {
+        self.metrics()?.savings.misses += 1;
+        if let Some(account) = account {
+            account.cache_miss()?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn price_miss(&self, cost: f64) -> Result<(), String> {
         let mut metrics = self.metrics()?;
         metrics.priced_misses += 1;
@@ -271,7 +452,7 @@ impl DecisionCache {
         &self,
         key: String,
         context: &RequestContext,
-        snapshot_eligible: bool,
+        sharing: Sharing,
         account: Option<&crate::accounting::Account>,
         fetch: F,
     ) -> Result<(Grounded, Option<Hit>), ExecutionError>
@@ -280,14 +461,16 @@ impl DecisionCache {
         Fut: Future<Output = Result<(Grounded, Option<f64>), ExecutionError>>,
     {
         let (result, hit) = self
-            .lookup(key, context, snapshot_eligible, account, || async {
+            .lookup(key, context, sharing, account, || async {
                 let (answer, cost) = fetch().await?;
                 Ok((Cached::Decisions(answer), cost))
             })
             .await?;
         match result {
             Cached::Decisions(answer) => Ok((answer, hit)),
-            Cached::Detection { .. } => Err("invalid decision cache result type".into()),
+            Cached::Detection { .. } | Cached::Localization { .. } => {
+                Err("invalid decision cache result type".into())
+            }
         }
     }
 
@@ -295,7 +478,7 @@ impl DecisionCache {
         &self,
         key: String,
         context: &RequestContext,
-        snapshot_eligible: bool,
+        sharing: Sharing,
         account: Option<&crate::accounting::Account>,
         fetch: F,
     ) -> Result<(Cached, Option<Hit>), ExecutionError>
@@ -303,13 +486,6 @@ impl DecisionCache {
         F: Fn() -> Fut,
         Fut: Future<Output = Result<(Cached, Option<f64>), ExecutionError>>,
     {
-        let record_miss = || -> Result<(), String> {
-            self.metrics()?.savings.misses += 1;
-            if let Some(account) = account {
-                account.cache_miss()?;
-            }
-            Ok(())
-        };
         let observe = |outcome| {
             if let Some(d) = &self.diagnostics {
                 d.outcome(context, outcome);
@@ -323,28 +499,30 @@ impl DecisionCache {
                 .try_get_with(key.clone(), async {
                     initialized.store(true, Ordering::Relaxed);
                     let _guard = self.pending.acquire(&key).await;
-                    match self.read(key.clone()).await {
-                        Ok(Some(stored)) => match self.rejection(&stored)? {
+                    match self.read_for_lookup(key.clone(), sharing).await {
+                        Ok((Some(stored), source)) => match self.rejection(&stored)? {
                             None => {
-                                observe("disk_hit");
+                                observe(source);
                                 return Ok::<_, ExecutionError>(stored);
                             }
                             Some(outcome) => observe(outcome),
                         },
-                        Ok(None) => observe("absent"),
+                        Ok((None, _)) => observe("absent"),
                         Err(error) => {
                             observe("lookup_error");
                             return Err(error.into());
                         }
                     }
                     fetched.store(true, Ordering::Relaxed);
-                    record_miss()?;
+                    self.record_miss(account)?;
                     let (result, cost_usd) = fetch().await?;
                     let created = (self.clock)()?;
                     let stored = Stored {
                         cost_usd,
                         origin: Some(context.clone()),
-                        snapshot_namespace: snapshot_eligible
+                        remote_namespace: (sharing == Sharing::RemoteOnly && self.remote.is_some())
+                            .then(|| digest(self.namespace.as_bytes())),
+                        snapshot_namespace: (sharing == Sharing::SnapshotAndRemote)
                             .then(|| digest(self.namespace.as_bytes())),
                         result,
                         created,
@@ -369,7 +547,7 @@ impl DecisionCache {
                         observe("shared_error");
                     }
                     if error.origin.is_some() && !fetched.load(Ordering::Relaxed) {
-                        record_miss()?;
+                        self.record_miss(account)?;
                     }
                     return Err((*error).clone());
                 }
@@ -433,22 +611,7 @@ impl DecisionCache {
         };
         let stored: Stored =
             serde_json::from_str(&value).map_err(|_| "invalid decision cache entry")?;
-        let valid = match &stored.result {
-            Cached::Decisions(answer) => answer
-                .answers
-                .values()
-                .chain(answer.choices.values().flat_map(|c| c.scores.values()))
-                .all(|value| (0.0..=1.0).contains(value)),
-            Cached::Detection { detection } => detection.valid_scores(),
-        };
-        if !valid
-            || stored
-                .cost_usd
-                .is_some_and(|cost| !cost.is_finite() || cost < 0.0)
-        {
-            return Err("invalid decision cache entry".into());
-        }
-        Ok(Some(stored))
+        stored.validate().map(Some)
     }
 
     async fn write(&self, key: String, stored: Stored) -> Result<(), String> {
@@ -533,6 +696,89 @@ mod tests {
     use std::sync::atomic::{AtomicI64, AtomicU32};
 
     #[tokio::test]
+    async fn remote_decisions_coalesce_and_gate_provider_work() -> Result<(), String> {
+        let directory = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let lookups = Arc::new(AtomicU32::new(0));
+        let counter = lookups.clone();
+        let cache = DecisionCache::open_with_clock(
+            &directory.path().join("decisions.sqlite3"),
+            Duration::from_secs(60),
+            "scope",
+            Arc::new(|| Ok(100)),
+        )
+        .await?
+        .with_remote_lookup(move |key| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            async move {
+                let mut row = RemoteDecision {
+                    created: 99,
+                    expires: 150,
+                    cost_usd: Some(0.01),
+                    payload: RemotePayload::Probabilities {
+                        snapshot_namespace: digest(if key == "invalid" {
+                            b"other"
+                        } else {
+                            b"scope"
+                        }),
+                        answers: BTreeMap::from([("answer".into(), 0.8)]),
+                    },
+                };
+                match key.as_str() {
+                    "unknown" => return Err("unavailable".into()),
+                    "future" => row.created = 101,
+                    "expired" => row.expires = 100,
+                    "old" => row.created = 40,
+                    "miss" => return Ok(None),
+                    _ => {}
+                }
+                Ok(Some(row))
+            }
+        });
+        let calls = AtomicU32::new(0);
+        let context = RequestContext::new("test", "test");
+        let run = |key: &str, sharing| {
+            cache.decide(key.into(), &context, sharing, None, || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok((Grounded::default(), None))
+            })
+        };
+        let (a, b) = tokio::join!(
+            run("hit", Sharing::SnapshotAndRemote),
+            run("hit", Sharing::SnapshotAndRemote)
+        );
+        for result in [a, b] {
+            let (answer, hit) = result.map_err(|e| e.to_string())?;
+            assert_eq!(answer.answers["answer"], 0.8);
+            assert_eq!(hit.and_then(|h| h.cost), Some(0.01));
+        }
+        assert_eq!(lookups.load(Ordering::SeqCst), 1);
+        assert!(cache.read("hit".into()).await?.is_none());
+        for key in ["unknown", "invalid", "future"] {
+            assert!(run(key, Sharing::SnapshotAndRemote).await.is_err());
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        for key in ["old", "expired", "miss"] {
+            assert!(
+                run(key, Sharing::SnapshotAndRemote)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .1
+                    .is_none()
+            );
+        }
+        assert!(
+            run("private", Sharing::None)
+                .await
+                .map_err(|e| e.to_string())?
+                .1
+                .is_none()
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
+        assert_eq!(lookups.load(Ordering::SeqCst), 7);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn worktree_decisions_wait_for_publication_and_survive_restart() -> Result<(), String> {
         let directory = tempfile::tempdir().map_err(|e| e.to_string())?;
         let db = crate::cache_directory::Database::from(directory.path().join("decisions.sqlite3"))
@@ -556,7 +802,13 @@ mod tests {
             let context = &context;
             async move {
                 cache
-                    .decide("same".into(), context, true, None, fetch)
+                    .decide(
+                        "same".into(),
+                        context,
+                        Sharing::SnapshotAndRemote,
+                        None,
+                        fetch,
+                    )
                     .await
                     .map(|(value, hit)| (value.answers["answer"], hit.is_some()))
                     .map_err(|e| e.to_string())
@@ -603,7 +855,13 @@ mod tests {
             let context = &context;
             async move {
                 cache
-                    .decide("key".into(), context, true, None, fetch)
+                    .decide(
+                        "key".into(),
+                        context,
+                        Sharing::SnapshotAndRemote,
+                        None,
+                        fetch,
+                    )
                     .await
                     .map_err(|error| error.to_string())
             }

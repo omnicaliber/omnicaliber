@@ -1,25 +1,52 @@
 """Compare live semantic judgments with project labels; retain incomplete results."""
 
+import argparse
 import json
 import os
 import subprocess
 from pathlib import Path
 
 
+def compare(artifact, rule, expected):
+    qualified = f"comment-policy/{rule}"
+    findings = [f for f in artifact["findings"] if f["rule_id"] == qualified]
+    failures = [f for f in artifact["failures"] if f.get("extension") == qualified]
+    if failures:
+        actual = (
+            "incomplete"
+            if all(f.get("status") == "inconclusive" for f in failures)
+            else "failed"
+        )
+    elif qualified not in artifact["completed"]:
+        actual = "failed"
+    else:
+        actual = "finding" if findings else "clean"
+    return {
+        "rule": rule,
+        "expected": expected,
+        "actual": actual,
+        "findings": findings,
+        "failures": failures,
+    }
+
+
 def main() -> int:
     root = Path("plugins/code-comments")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=root / "semantic-policy.json")
+    args = parser.parse_args()
     labels = json.loads((root / "cases/labels.json").read_text())
     output = Path("target/comment-calibration.json")
     accounting = Path("target/comment-calibration-accounting.json")
     command = [
         "cargo", "run", "--locked", "--quiet", "-p", "omnicaliber-cli", "--bin",
-        "omnicaliber", "--", "check", "--config", str(root / "semantic-policy.json"),
+        "omnicaliber", "--", "check", "--config", str(args.config),
         "--budget", str(root / "budget.json"), "--accounting-report", str(accounting),
         "--output-format", "json", *[str(root / "cases" / case["file"]) for case in labels],
     ]
     environment = dict(os.environ)
     environment["PYTHONPATH"] = str(Path("python").resolve()) + os.pathsep + environment.get("PYTHONPATH", "")
-    result = subprocess.run(command, capture_output=True, text=True, check=False, env=environment)
+    result = subprocess.run(command, capture_output=True, text=True, timeout=600, check=False, env=environment)
     if result.stderr:
         print(result.stderr, end="")
     if not result.stdout:
@@ -31,14 +58,9 @@ def main() -> int:
     for case in labels:
         artifact = artifacts[case["file"]]
         for rule in ("what-not-why", "consistent-with-code"):
-            qualified = f"comment-policy/{rule}"
-            findings = [f for f in artifact["findings"] if f["rule_id"] == qualified]
-            failures = [f for f in artifact["failures"] if f["extension"] == qualified]
-            actual = "incomplete" if failures else "finding" if findings else "clean"
-            comparisons.append({"file": case["file"], "rule": rule,
-                                "expected": case[rule], "actual": actual,
-                                "findings": findings, "failures": failures})
-            print(f"{case['file']} {rule}: {actual}; expected {case[rule]}")
+            comparison = compare(artifact, rule, case[rule])
+            comparisons.append({"file": case["file"], **comparison})
+            print(f"{case['file']} {rule}: {comparison['actual']}; expected {case[rule]}")
     matches = sum(case["actual"] == case["expected"] for case in comparisons)
     print(f"{matches}/{len(comparisons)} labels matched; engine gate: {report['gate']}")
     print(f"Full evidence: {output}; spending: {accounting}")

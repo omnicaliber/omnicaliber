@@ -22,7 +22,7 @@ class Replay(unittest.TestCase):
         end: int | None,
         *,
         keys: list[str] | None = None,
-        eligible: bool = True,
+        sharing: str = "snapshot_and_remote",
         usd: float | None = None,
         **options: object,
     ) -> None:
@@ -36,7 +36,7 @@ class Replay(unittest.TestCase):
             "writer": False,
         }
         header = {
-            "version": 1,
+            "version": 2,
             "study": options.pop("study", "a"),
             "ttl": options.pop("ttl", 1000000),
             "start": start,
@@ -50,7 +50,7 @@ class Replay(unittest.TestCase):
                     "start": start,
                     "key": key,
                     "document": "d",
-                    "eligible": eligible,
+                    "sharing": sharing,
                 }
             )
             if end is not None:
@@ -87,6 +87,13 @@ class Replay(unittest.TestCase):
         self.assertEqual(shared["avoided_reported_usd"], 0.5)
         self.assertNotIn("route", json.dumps(report))
 
+    def test_remote_review_answers_stay_out_of_snapshots(self) -> None:
+        self.job(1, 2, writer=True, snapshot=[3, 4], sharing="remote_only")
+        self.job(5, 6, sharing="remote_only", outcome="hit")
+        report = compare(self.manifest)
+        self.assertEqual(report["shared"]["counts"], {"misses": 1, "ci_hits": 1})
+        self.assertEqual(report["snapshot"]["counts"]["unresolved_hits"], 1)
+
     def test_capture_excludes_pending_and_untrusted_writes(self) -> None:
         self.job(1, 5, cache="same", keys=["other"])
         self.job(6, 12, cache="same", writer=True, snapshot=[10, 15])
@@ -100,7 +107,7 @@ class Replay(unittest.TestCase):
         self.job(5, 6, reader=False)
         self.job(7, 8, scope=None)
         self.job(9, 10, scope="different")
-        self.job(11, 12, eligible=False)
+        self.job(11, 12, sharing="none")
         self.job(SECOND, SECOND + 1, ttl=1)
         self.job(2 * SECOND, 2 * SECOND + 1)
         for report in compare(self.manifest).values():
@@ -137,7 +144,7 @@ class Replay(unittest.TestCase):
         trace = self.manifest.with_name("0")
         with trace.open("a") as stream:
             stream.write(
-                '{"id":1,"start":3,"key":"x","document":"d","eligible":true}\n'
+                '{"id":1,"start":3,"key":"x","document":"d","sharing":"snapshot_and_remote"}\n'
             )
             stream.write('{"id":1,"end":9,"outcome":"hit","usd":null}\n')
         self.job(4, 10)

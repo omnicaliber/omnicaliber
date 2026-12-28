@@ -20,38 +20,76 @@ import { sampleImage } from './live/extract';
 import { type WalkthroughId, walkthroughs } from './showcase';
 import type { Settings, SourceFile } from './types';
 
+export const experiments = [
+  {
+    id: 'views',
+    label: 'Markdown, Rust and image · One wording rule',
+    title: 'One rule, three views',
+    hint: 'Run checks and switch files. Find “guarantees” in prose, a Rust comment and an image. Compare the highlights with the code the rule skips.',
+  },
+  {
+    id: 'claims',
+    label: 'Markdown · Inspect a claim before and after AI review',
+    title: 'Inspect a claim',
+    hint: 'Run checks, open Semantic overlay and inspect the claim’s properties. With an AI provider, you can see a model judgment. It has no web evidence.',
+  },
+  {
+    id: 'scanned',
+    label: 'Scanned PDF · Read pages, then check the text',
+    title: 'Read a scanned PDF',
+    hint: 'Run checks and compare the extraction steps under each finding. Select one from OCR to locate the words on the scanned page.',
+  },
+  {
+    id: 'relationships',
+    label: 'Two passages · Conflicting refund terms',
+    title: 'Try a local model',
+    hint: 'Run checks to compare two refund windows. Change 14 to 30 and run again. How do the model scores change?',
+  },
+  {
+    id: 'markdown',
+    label: examples.markdown.label,
+    title: 'Trace a finding',
+    hint: 'Run checks and select the finding. Why does the dash in inline code escape the count?',
+  },
+  {
+    id: 'sync-code',
+    label: 'Rust and TypeScript · Out-of-sync limit',
+    title: 'Compare two files',
+    hint: 'Run checks to compare upload limits. Change the TypeScript limit to 10_000_000 and run again.',
+  },
+];
+
 export const samples = {
-  ...Object.fromEntries(
-    Object.entries(examples).map(([id, sample]) => [id, sample.label]),
-  ),
-  'suppression-typo': 'Markdown · Misspelled suppression comment',
-  frontmatter: 'Markdown · Check the title, skip the note',
-  'required-sections': 'Markdown · Misplaced and missing ADR sections',
-  'document-policy': 'Markdown · Front matter, headings, addresses, and length',
-  mdx: 'MDX · Prose inside components',
-  records: 'JSONL · Invalid dates and numeric bounds',
+  ...Object.fromEntries(experiments.map(({ id, label }) => [id, label])),
+  'brand-ad': 'Image · Brand wording and claim candidates',
+  audio: 'Audio · Transcribe and check speech',
+  chart: 'Image · Classify a chart',
   pdf: 'PDF · Check extracted text',
-  scanned: 'Scanned PDF · Read pages, then check the text',
   docx: 'DOCX · Check extracted text',
   ocr: 'Image · Read and check text',
-  'brand-ad': 'Image · Brand wording and claim candidates',
-  chart: 'Image · Classify a chart',
-  audio: 'Audio · Transcribe and check speech',
-  relationships: 'Two passages · Conflicting refund terms',
-  code: 'Rust · Comment prose with source evidence',
+  records: 'JSONL · Invalid dates and numeric bounds',
+  'document-policy': 'Markdown · Front matter, headings, addresses, and length',
+  frontmatter: 'Markdown · Check the title, skip the note',
+  'required-sections': 'Markdown · Misplaced and missing ADR sections',
+  mdx: 'MDX · Prose inside components',
   references: 'Markdown · Broken page and stale heading',
-  'names-registry': 'TypeScript and Markdown · Supported rules',
+  ...Object.fromEntries(
+    Object.entries(examples)
+      .filter(([id]) => id !== 'markdown')
+      .map(([id, sample]) => [id, sample.label]),
+  ),
+  'sync-blocks': 'Two Markdown files · Event list out of date',
   'names-options': 'Two Markdown files · Quickstart options',
+  'names-registry': 'TypeScript and Markdown · Supported rules',
   'names-code': 'TypeScript and Python · Registered names',
-  'sync-code': 'Rust and TypeScript · Out-of-sync limit',
   'sync-config': 'YAML and JSON · Out-of-sync limit',
   'sync-python': 'Python and TOML · Out-of-sync timeout',
   'sync-lists': 'TypeScript and Python · List order and duplicates',
   'sync-nested': 'TypeScript and Python · Nested retry settings',
-  'sync-blocks': 'Two Markdown files · Event list out of date',
+  code: 'Rust · Comment prose with source evidence',
+  'todo-world': 'Markdown · TODOs waiting on the world',
   'todo-markdown': 'Markdown · TODOs waiting on upstream issues',
   'todo-code': 'TypeScript · TODOs waiting on upstream issues',
-  'todo-world': 'Markdown · TODOs waiting on the world',
 };
 // Examples whose native reference differs from their file kind's.
 export const exampleWalkthroughs: Partial<Record<string, WalkthroughId>> = {
@@ -238,16 +276,6 @@ Subscribe to these events:
     },
   ],
 };
-// The misspelled comment never ends the region, so without the report the last
-// paragraph would look clean.
-const suppressionTypo = `# Release notes
-
-<!-- omnicaliber-disable omnicaliber/no-em-dash: shows a suppression -->
-This wording — is intentional.
-<!-- omnicaliber-enabel omnicaliber/no-em-dash -->
-
-This wording — was meant to be checked.
-`;
 const adrSample = `# Cache product prices
 
 ## Context
@@ -292,8 +320,7 @@ export const label = 'Code — stays untouched';
   </Tab>
   <Tab title="Linux">
 
-    {/* omnicaliber-disable-next-line omnicaliber/no-em-dash: shows a suppression */}
-    This wording — is intentional.
+    Install the package with your package manager.
 
     {/* TODO(2026-03-01): remove the note about the old package name. */}
 
@@ -326,14 +353,6 @@ export async function loadExample(
   };
   if (Object.hasOwn(examples, id)) {
     const sample = examples[id as keyof typeof examples];
-    if (id === 'suppression') {
-      settings.enabled = [
-        ...settings.enabled.filter(
-          (rule) => rule !== 'omnicaliber/em-dash-frequency',
-        ),
-        'omnicaliber/no-em-dash',
-      ];
-    }
     const acronyms = acronymOptions[id as keyof typeof examples];
     if (acronyms !== undefined) {
       settings.options['omnicaliber/acronym-expansion'] = acronyms;
@@ -341,6 +360,68 @@ export async function loadExample(
     return {
       files: [{ name: `${id}.md`, kind: 'text', source: sample.source }],
       settings,
+    };
+  }
+  if (id === 'views') {
+    settings.enabled = ['omnicaliber/preferred-terms'];
+    settings.options = {
+      'omnicaliber/preferred-terms': JSON.stringify(
+        {
+          terms: { guarantees: 'aims for' },
+        },
+        null,
+        2,
+      ),
+    };
+    const blob = await sampleImage(true);
+    return {
+      settings,
+      files: [
+        {
+          name: 'offer.md',
+          viewHint: 'Markdown prose · Inline code stays out of the check.',
+          kind: 'text',
+          source:
+            '# Our offer\n\nAcme guarantees instant results.\n\nField name: `guarantees`.\n',
+        },
+        {
+          name: 'offer.rs',
+          viewHint: 'Rust comments · String literals stay out of the check.',
+          kind: 'text',
+          source:
+            '/// Acme guarantees instant results.\npub const FIELD: &str = "guarantees";\n',
+        },
+        {
+          name: blob.name,
+          kind: 'images',
+          source: '',
+          blob,
+          viewHint: 'Image text · OCR maps each word back to the ad.',
+        },
+      ],
+    };
+  }
+  if (id === 'claims') {
+    settings.enabled = [
+      'omnicaliber/preferred-terms',
+      'omnicaliber/fact-check',
+    ];
+    settings.options['omnicaliber/preferred-terms'] = JSON.stringify(
+      {
+        terms: { 'capital city': 'capital' },
+      },
+      null,
+      2,
+    );
+    return {
+      settings,
+      files: [
+        {
+          name: 'guide.md',
+          kind: 'text',
+          source: 'Sydney is the capital city of Australia.\n',
+        },
+      ],
     };
   }
   if (id === 'frontmatter') {
@@ -395,15 +476,6 @@ export async function loadExample(
       settings,
     };
   }
-  if (id === 'suppression-typo') {
-    settings.enabled = ['omnicaliber/no-em-dash'];
-    return {
-      files: [
-        { name: 'release-notes.md', kind: 'text', source: suppressionTypo },
-      ],
-      settings,
-    };
-  }
   if (id === 'required-sections') {
     const rule = 'omnicaliber/required-sections';
     settings.enabled = [rule];
@@ -434,11 +506,7 @@ export async function loadExample(
     };
   }
   if (id === 'mdx') {
-    settings.enabled = [
-      'omnicaliber/no-em-dash',
-      'omnicaliber/todo-date',
-      'omnicaliber/unused-suppression',
-    ];
+    settings.enabled = ['omnicaliber/no-em-dash', 'omnicaliber/todo-date'];
     return {
       files: [{ name: 'docs/install.mdx', kind: 'text', source: mdxSample }],
       settings,

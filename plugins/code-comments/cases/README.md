@@ -12,6 +12,10 @@ outcomes and writes the complete engine report, comparison, and accounting to
 for incomplete judgments. These results are informational and are not part of
 the required checks or CI.
 
+Only an inconclusive rule outcome matches an `incomplete` label.
+A failed evaluation or missing completion evidence counts as `failed`.
+The comparison retains any findings alongside the failure.
+
 ## Recorded evaluation
 
 On 2026-12-06, Jev 1.14 produced the following results for the prompt shipped

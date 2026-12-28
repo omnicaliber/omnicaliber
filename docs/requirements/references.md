@@ -1407,6 +1407,14 @@ planning mode without credentials:
 cargo run --example citation_integrity -- examples/citation-integrity/manifest.json
 ```
 
+To reuse eligible decisions across machines, set `"cache": {"remote": "team"}`
+in the manifest and [authorize an adapter on the host](cli.md#named-remote-caches).
+Planning skips cache access. Execution uses local storage by default.
+With publication enabled, the example shares completed answers even if
+another citation lacks a source or uses unsupported syntax. The report
+still records incomplete coverage and exits with 2. A failed lookup or
+model request prevents publication for that manifest.
+
 Supply `OPENROUTER_API_KEY`, review the manifest's sharing policy and current
 pricing assumptions, then append `--execute` for model evaluation. Output includes
 per-citation outcomes, source snapshots, errors, and accounting. Exit codes are

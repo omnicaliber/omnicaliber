@@ -1,0 +1,23 @@
+{
+  "plugins": [{ "manifest": "inventory.json", "version": "1.0.0" }],
+  "semantic_views": {
+    "api": {
+      "provider": "inventory/operations",
+      "options": { "marker": "endpoint" },
+      "roles": {
+        "typescript": { "files": ["client.ts"] },
+        "python": { "files": ["server.py"] },
+        "markdown": { "files": ["api.md"] }
+      }
+    }
+  },
+  "rules": {
+    "inventory/document-routes": {
+      "sets": {
+        "typescript": { "view": "api" },
+        "python": { "view": "api" },
+        "markdown": { "view": "api" }
+      }
+    }
+  }
+}

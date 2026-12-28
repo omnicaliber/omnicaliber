@@ -1,5 +1,5 @@
 //! Swappable OCR backends. Extraction I/O stays outside artifact parsing.
-use crate::artifacts::image::{Document, Recognition};
+use crate::artifacts::image::Document;
 use crate::cancellation::Cancellation;
 use std::{path::PathBuf, time::Duration};
 
@@ -70,9 +70,11 @@ impl OcrBackend for Tesseract {
 }
 
 /// External OCR adapter. Receives image bytes on stdin and `--language LANGUAGE`.
-/// Must write a JSON [`Recognition`] to stdout; diagnostics belong on stderr.
+/// Write [`crate::artifacts::image::Recognition`] with optional cache metadata to stdout and diagnostics to stderr.
 #[derive(Clone, Debug)]
 pub struct CommandBackend {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) step: Option<crate::view_cache::CommandStep>,
     executable: PathBuf,
     timeout: Duration,
     cancel: Option<Cancellation>,
@@ -99,6 +101,8 @@ impl CommandBackend {
     #[must_use]
     pub fn new(executable: impl Into<PathBuf>) -> Self {
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            step: None,
             executable: executable.into(),
             timeout: Duration::from_secs(60),
             cancel: None,
@@ -108,19 +112,31 @@ impl CommandBackend {
 impl OcrBackend for CommandBackend {
     fn recognize(&self, image: &[u8], language: &str) -> Result<Document, String> {
         validate_image(image)?;
-        let json = crate::adapter_process::run(
-            &self.executable,
-            &["--language", language],
-            Some(image),
-            "OCR command",
-            self.timeout,
-            self.cancel.as_ref(),
-        )?;
-        let recognition: Recognition =
-            serde_json::from_str(&json).map_err(|error| format!("invalid OCR JSON: {error}"))?;
-        Document::from_recognition(recognition)?.with_snapshot(
+        let args = ["--language", language];
+        let run = || {
+            crate::adapter_process::run(
+                &self.executable,
+                &args,
+                Some(image),
+                "OCR command",
+                self.timeout,
+                self.cancel.as_ref(),
+            )
+        };
+        crate::extractors::capture_stdin(
+            #[cfg(not(target_arch = "wasm32"))]
+            self.step.as_ref(),
+            &args,
             image,
-            &format!("OCR command: {}", self.executable.display()),
+            "OCR",
+            run,
+            |recognition| {
+                Document::from_recognition(recognition)?.with_snapshot(
+                    image,
+                    &format!("OCR command: {}", self.executable.display()),
+                )
+            },
+            |_| true,
         )
     }
 }

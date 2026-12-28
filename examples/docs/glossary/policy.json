@@ -1,0 +1,14 @@
+{
+  "rules": {
+    "omnicaliber/ubiquitous-language-decision-model": {
+      "options": {
+        "language": {
+          "glossary": "A ruleset contains selected rules and their settings. A rule suite is a crate that defines rules. Prefer rule suite over rule package for such a crate.",
+          "threshold": 0.9,
+          "candidate_contains": ["ruleset", "rule suite", "rule package"],
+          "context_radius": 1
+        }
+      }
+    }
+  }
+}

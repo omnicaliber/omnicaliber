@@ -1,0 +1,100 @@
+{
+  "protocol": 2,
+  "id": "inventory",
+  "version": "1.0.0",
+  "command": [
+    "python3",
+    "./inventory.py"
+  ],
+  "view_schemas": {
+    "api/operation@1": {
+      "type": "object",
+      "required": [
+        "method",
+        "path"
+      ],
+      "properties": {
+        "method": {
+          "type": "string",
+          "pattern": "^[A-Z]+$"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "rules": {
+    "operations": {
+      "provides": "api/operation@1",
+      "sets": {
+        "server": {
+          "requires": [
+            "source"
+          ]
+        },
+        "specs": {
+          "requires": [
+            "source"
+          ]
+        },
+        "typescript": {
+          "requires": [
+            "source"
+          ]
+        },
+        "python": {
+          "requires": [
+            "source"
+          ]
+        },
+        "markdown": {
+          "requires": [
+            "source"
+          ]
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "marker": {
+            "type": "string",
+            "pattern": "^[a-z]+$"
+          }
+        }
+      }
+    },
+    "duplicate-route": {
+      "guidance": "Register each method and path once on the server.",
+      "sets": {
+        "server": {
+          "view": "api/operation@1"
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "document-routes": {
+      "sets": {
+        "typescript": {
+          "view": "api/operation@1"
+        },
+        "python": {
+          "view": "api/operation@1"
+        },
+        "markdown": {
+          "view": "api/operation@1"
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  }
+}

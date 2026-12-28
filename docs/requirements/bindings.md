@@ -243,11 +243,20 @@ Explicitly requested unsupported rules, path overrides, and conceptual-type clas
 produce an explicit error. Native configuration validation and severity settings
 shall apply to the supported subset.
 
-The page shall preload an example and offer one example dropdown labeled by
+The page shall preload “One rule, three views” with only the preferred terms
+check enabled. The example picker shall start with the quick examples in
+button order, followed by the remaining examples. Each example appears once.
+The page shall offer one example dropdown labeled by
 format and purpose, one file uploader with drag-and-drop, and a shared file queue.
 The frontmatter example shall use the first case and field selection from the
-[CLI suite](../../examples/docs/frontmatter/suite.json). Its exported configuration
-shall preserve the selection. Loading another example shall reset it.
+[CLI suite](../../examples/docs/frontmatter/suite.json). Loading another
+example shall reset the field selection.
+
+Quick examples shall load inputs and checks without starting inference.
+“One rule, three views” shall check the same term in Markdown prose, Rust
+comments and OCR text. Each finding shall point to its source. “Inspect a
+claim” shall show claim candidates even without a provider. “Try a local
+model” shall let visitors edit two passages and compare the scores across runs.
 
 It shall accept at most 10 files. UTF-8 text and structured records shall be limited
 to 256 KiB per file; binary inputs shall be limited to 10 MiB. The extension
@@ -255,16 +264,14 @@ shall select the same reader as in the CLI. `.md` and `.markdown` files are
 Markdown. `.mdx` files are [MDX](markdown.md#mdx) for every rule, and a malformed one
 fails. `.txt` files are [plain text](cli.md#plain-text). Prose rules shall show as
 inapplicable to TOML. Rules that read headings, email addresses, or frontmatter shall
-show as inapplicable to every file except Markdown and MDX. `omnicaliber/max-lines` and
-`omnicaliber/suppression-reason` shall apply to every text and record file, and show as
-inapplicable to text extracted from images, audio, PDF, and DOCX files. The CLI command
-that the page exports shall leave out `--format`, so the extension selects the reader there too. Rust, JavaScript, TypeScript, TSX, and Python files shall
+show as inapplicable to every file except Markdown and MDX. `omnicaliber/max-lines`
+shall apply to every text and record file and show as inapplicable to text
+extracted from images, audio, PDF, and DOCX files. Rust, JavaScript, TypeScript, TSX, and Python files shall
 use the same linked grammars as the CLI's worker host: checks run on comment bodies with
 findings mapped to the source file, and checks that do not support comment bodies
 shall show as inapplicable. An example loads a Rust file whose comments and string
 literal both contain em dashes; only the comments produce findings. An MDX example
-checks prose nested in components, and another example shows a
-[misspelled suppression comment](finding-management.md#mistakes-in-directives).
+checks prose nested in components.
 `Markdown · Front matter, headings, addresses, and length` has one finding for each of
 `omnicaliber/front-matter-schema`, `omnicaliber/heading-increment`,
 `omnicaliber/email-address-policy`, and `omnicaliber/max-lines`.
@@ -280,15 +287,16 @@ that need the parsed file as failed. This shall hold with and without an AI prov
 its record rules run beside rules that use the provider. [Parity tests](../../bindings/browser/tests/cli_parity.rs)
 compare the engine with `lint_file`.
 
-The page lists every rule with a switch. Users can search for a suite or
+The page shall omit suppression checks, baseline management and file exports.
+Each content check has a switch. Users can search for a suite or
 maturity label. Each rule's settings show its suite, maturity, maintainer
 and original attribution. Its configuration shall therefore set
 `enabled: false` for each [default rule](rules.md#rule-selection-and-defaults) that is
 switched off or that can't check the file. It shall find the default rules from
 `on_by_default` in the catalog.
 
-The playground shall enable local checks with example settings by default.
-It shall use `omnicaliber/em-dash-frequency` in place of `omnicaliber/no-em-dash`.
+General examples shall enable local checks with example settings.
+They shall use `omnicaliber/em-dash-frequency` in place of `omnicaliber/no-em-dash`.
 Checks that require a project's schema, email policy, section names or file pairs
 shall start disabled. For example, `omnicaliber/name-sets` needs two files to
 compare. `omnicaliber/version-pins` starts enabled because its default group
@@ -391,15 +399,17 @@ CLI command and output recorded from a native run with the Parallel Decisions
 verifier.
 
 Selecting an example shall replace input, enabled rules, and rule configuration
-with that example's presets. Uploads shall preserve rule settings. OpenRouter
+with that example's presets. Uploads shall preserve rule settings. Show upload limits before
+file selection. If no selected check can run, direct visitors to the check picker.
+OpenRouter
 credentials, model, and budget shall persist across example selection within the
 session. One explicit Run checks action shall process the loaded files. Editing
 input or settings shall invalidate results without starting checks or provider
 requests. Unchecked inputs shall display Not run. Cancellation shall stop remaining
 work, retain completed file results, and mark unfinished files explicitly.
 
-Input and findings shall retain a consistent layout. Structure and claims,
-baselines, exports, and native walkthroughs shall remain secondary disclosures.
+Input and findings shall retain a consistent layout. Structure, claims
+and native walkthroughs shall remain secondary disclosures.
 Native references shall identify execution requirements and distinguish their
 capabilities from browser evaluations. Selecting a native walkthrough shall leave
 the browser input, checks, and findings intact. Loading a browser example shall
@@ -428,14 +438,14 @@ priority. Without a key, enabled AI checks shall use Chrome Decisions API when
 its model is available. An explicit provider choice shall use only that provider,
 even when the other provider is ready. If the chosen provider is unavailable, AI
 checks shall remain blocked or report incomplete evaluation; local checks remain usable. Provider detection
-shall not run inference. The default selection and general examples shall check
+shall not run inference. General examples shall check
 every AI check, including when the provider is unavailable. An example that
 demonstrates specific checks shall select only those checks, even when a visitor
 picks it before the catalog loads. Uploaded files shall keep the current selection. Unavailable checks shall be disabled and marked with
 the setup action needed; they become runnable when the chosen provider is ready.
 User-disabled checks shall stay off across provider changes. Runs shall omit
-unavailable AI checks and list them explicitly in results, coverage, overlays,
-and finding exports. Baselines shall cover executed checks only and disclose omissions. A failed OpenRouter request shall not
+unavailable AI checks and list them explicitly in results, coverage and overlays.
+A failed OpenRouter request shall not
 silently switch providers. Chrome failures shall retain local findings and
 incomplete claim evaluations. Cancellation shall abort inference and release
 model sessions.
@@ -542,11 +552,10 @@ must not imply that the original file's layout or other omitted content was chec
 
 Configurable rules shall expose JSON editors and schema descriptions. Editors
 shall prefill valid example settings, using registry defaults where sufficient.
-The initial selection shall enable supported local checks, excluding overlapping
+General examples shall enable supported local checks, excluding overlapping
 alternatives and checks that require project settings.
 Em Dash Frequency shall use an example limit of one per 1,000 words;
-No Em Dash shall stay off. The scoped-suppression example shall select No Em Dash
-instead to demonstrate per-occurrence suppression. Record examples shall include
+No Em Dash shall stay off. Record examples shall include
 stable IDs for uniqueness checks without rounding numeric source values. Example
 settings shall be labeled and editable. Decision-model checks shall run only when the selected
 provider is ready. Browser extraction and relationship models shall still require
@@ -557,18 +566,8 @@ message. Unavailable AI rules shall not block local checks; provider availabilit
 changes shall revalidate their settings. Missing required configuration shall not silently become a default.
 
 Visitors shall configure per-rule severity. Confidence controls shall appear only
-for rules declaring `supports_confidence_threshold`. Configuration exports shall
-retain the active file's applicable native rule options and policies. Experimental
-browser models shall not be exported as native rules.
-
-Visitors shall accept current findings only after complete evaluation, download
-the baseline, paste baseline JSON, and clear acceptance. Baselines shall apply
-separately to each open file using its filename as the artifact path. The page
-shall preserve accepted and low-confidence findings with visible labels.
-Malformed JSON shall leave the previous baseline in effect. Engine validation
-failures shall remain visible in the findings panel. Baseline import shall accept
-at most 256 KiB of UTF-8 JSON. Incomplete or planned work shall not produce a
-baseline for acceptance or download.
+for rules declaring `supports_confidence_threshold`. Findings below
+the threshold shall stay visible with a label.
 
 ### Additional local demonstrations
 
@@ -654,8 +653,7 @@ scans, shall be served from the site's own static assets.
 Each extracted segment shall record its extraction steps in order, using the
 [derivation names](cli.md#format-views) of the native registry: `pdf-text`,
 `pdf-rendered-pages` then `image-ocr`, `image-ocr`, `docx-text`, or
-`audio-transcript`. Findings shall show the steps behind the text they cite, and
-exported evidence shall include them. The page chooses these steps and performs
+`audio-transcript`. Findings shall show the steps behind the text they cite. The page chooses these steps and performs
 the extraction, because the browser binding doesn't call `lint_file`; it ignores
 a rule's `derivations` setting and configured extractors. Unlike the CLI, which
 checks each rendered page separately, the page checks all of a PDF's text as one
@@ -667,7 +665,7 @@ page. Its native workflow reference shows the CLI configuration with
 ### Text findings and remote decisions
 
 Findings shall show messages, rule identities, severity, and source navigation.
-Rust byte ranges shall remain in exports. Editor selections shall use UTF-16
+Editor selections shall use UTF-16
 ranges derived from the original source, including emoji and combining marks.
 Native evidence objects shall accompany findings. The page shall show rule
 documentation and distinguish completed, not-run, planned, and incomplete checks.
@@ -675,15 +673,12 @@ An empty result from a failed or skipped check shall not certify a clean run.
 
 Deterministic execution shall require no provider and send no document content
 over the network. It shall continue with network disabled after assets load.
-Offline reopening is not promised. The page shall expose the effective
-configuration, a matching CLI invocation, and JSON downloads of configuration
-and per-file results. Credentials shall never appear in those artifacts.
+Offline reopening is not promised.
 
 Remote checks shall require a session key, rule selection, and the shared Run
 checks action. They shall run only for applicable text files. The page shall explain the text/context sent to OpenRouter and the account
 charges. The masked credential shall remain in page-session memory, with a
-clear-key action. It shall not enter local/session storage, URLs, logs, errors,
-or exported configuration. A new page session shall not restore it.
+clear-key action. It shall not enter local/session storage, URLs, logs or errors. A new page session shall not restore it.
 
 The page shall expose the model, glossary, per-file budget, and editable cost
 assumptions. Planning shall make no remote request. Rust shall apply shared

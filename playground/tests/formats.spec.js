@@ -14,7 +14,7 @@ async function run(page) {
   await expect(page.getByText('Run finished', {exact: false})).toBeVisible();
 }
 
-test('the MDX example checks nested prose, comments, and suppressions', async ({page}) => {
+test('the MDX example checks nested prose and comments', async ({page}) => {
   await page.goto('./');
   await page.locator('#examples').selectOption('mdx');
   await run(page);
@@ -22,15 +22,6 @@ test('the MDX example checks nested prose, comments, and suppressions', async ({
   await expect(page.locator('.finding')).toHaveCount(2);
   await expect(page.locator('.finding').first()).toContainText('Line 10');
   await expect(page.locator('.finding').last()).toContainText('2026-03-01');
-});
-
-test('a misspelled suppression comment is reported instead of hiding findings', async ({page}) => {
-  await page.goto('./');
-  await page.locator('#examples').selectOption('suppression-typo');
-  await run(page);
-  await expect(page.locator('.finding')).toHaveCount(0);
-  await expect(page.locator('#status')).toHaveText('1 failed');
-  await expect(page.locator('#errors')).toContainText('nknown suppression directive "omnicaliber-enabel"');
 });
 
 test('uploads are read by extension, like the CLI', async ({page}) => {
@@ -50,26 +41,22 @@ test('uploads are read by extension, like the CLI', async ({page}) => {
   }
 });
 
-test('the frontmatter example checks only the selected title and exports that selection', async ({page}) => {
+test('the frontmatter example checks only the selected title', async ({page}) => {
   await page.goto('./');
   const examples = page.locator('#examples');
   const editor = page.locator('#editor');
-  const config = page.locator('#configuration');
   await examples.selectOption('frontmatter');
   await expect(editor).toHaveValue(/Draft — ask Sam/);
   await run(page);
   await expect(page.locator('#errors')).toBeEmpty();
   await expect(page.locator('.finding')).toHaveCount(1);
   await expect(page.locator('.finding')).toContainText('Line 2');
-  await page.locator('#exports > summary').click();
-  expect(JSON.parse(await config.textContent()).structured).toEqual({front_matter_fields: ['title']});
 
   await editor.fill((await editor.inputValue()).replace(' — a guide', ', a guide'));
   await run(page);
   await expect(page.locator('#status')).toHaveText('No findings');
   await examples.selectOption('document-policy');
   await expect(editor).toHaveValue(/On-call guide/);
-  expect(JSON.parse(await config.textContent()).structured).toBeUndefined();
 });
 
 test('document policy highlights a rejected key separately from an invalid value', async ({page}) => {
@@ -125,12 +112,6 @@ test('an engine crash fails one file and the next file still runs', async ({page
   await expect(page.locator('#errors')).toContainText('The engine failed to load, or stopped on this input');
   await page.locator('.file-queue').getByRole('button', {name: 'next.md'}).click();
   await expect(page.locator('#status')).toHaveText('1 finding');
-});
-
-test('the exported command lets the extension select the reader', async ({page}) => {
-  await useCodeChecks(page);
-  await page.locator('#exports > summary').click();
-  await expect(page.locator('#cli')).toHaveText("omnicaliber check --config omnicaliber.json -- 'limits.rs'");
 });
 
 test('required sections distinguish a misplaced heading from a missing one', async ({page}) => {

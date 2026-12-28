@@ -1,4 +1,6 @@
 //! Document-level logical-fallacy review using the shared decision client.
+#[path = "support/decision_cache.rs"]
+mod decision_cache;
 use std::{collections::BTreeMap, error::Error, path::PathBuf, process::ExitCode};
 
 use clap::Parser;
@@ -100,7 +102,8 @@ async fn run(args: Args) -> Result<ExitCode, Box<dyn Error>> {
     let client = OpenRouter::new(
         &std::env::var("OPENROUTER_API_KEY")?,
         OpenRouterConfig::default(),
-    )?;
+    )?
+    .with_cache(decision_cache::open("logical-fallacies-v1").await?);
     let mut failed = false;
     let mut found = false;
     for (id, criterion) in CHECKS {

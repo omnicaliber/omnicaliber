@@ -47,7 +47,7 @@ pub(crate) fn contain_programs(interrupts: bool) -> std::io::Result<()> {
             });
             if let Some(kind) = received {
                 process_groups::stop_all();
-                std::process::exit(128 + kind.as_raw_value());
+                super::remote_cache::exit(128 + kind.as_raw_value());
             }
         })?;
     Ok(())

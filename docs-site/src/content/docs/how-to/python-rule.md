@@ -27,6 +27,8 @@ sends each document to it. One worker process can check many documents. The work
 package reads the requests and writes the findings. This example rule finds each
 `TODO` in the prose of a document.
 
+You can also [create a Python plugin with Cookiecutter](/how-to/plugin-template/).
+
 ## Write the rule
 
 1. Install the worker package in the virtual environment of your project.
@@ -507,9 +509,12 @@ shows how two commands can name the same file through different paths.
 
 ### Share a semantic view
 
-Use CLI 0.19.0 or later and the matching worker package.
+<!-- TODO(release:0.20.0): Verify that semantic view bindings and preview shipped. -->
 
-The [browser tool example](https://github.com/omnicaliber/omnicaliber/blob/v0.19.0/examples/file-sets/README.md#share-a-dependency-collector)
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks these features, [build the CLI from `main`](/how-to/build-cli/).
+
+The [browser tool example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#share-a-dependency-collector)
 checks exact pins and compares versions across manifests.
 The CLI reads each dependency once for both rules.
 
@@ -519,11 +524,15 @@ Use `FileSetRule(compare=compare)` in each consumer.
 Declare external inputs with `member.declare_dependencies` and `sets.declare_dependencies`.
 Pass an empty dictionary when a step has no external inputs.
 
-In the manifest, copy the provider's `provides` object into each consumer's `sets.manifests.view`.
-Keep the capability version and occurrence schema identical.
-In the project configuration, bind `semantic_views.tools` to the provider, options and inventory.
-Select it with `"sets": {"manifests": {"view": "tools"}}` in each rule.
-The provider and consumer can use different languages.
+Declare the occurrence schema once under `view_schemas["npm/dependencies@1"]` in each manifest.
+Use `"provides": "npm/dependencies@1"` on the collector.
+Each consumer requests `"sets": {"manifests": {"view": "npm/dependencies@1"}}`.
+
+In your configuration, bind `semantic_views.tools` to the qualified provider and its options.
+Set `roles.manifests.files` to the package files you want to read.
+Each rule selects `"sets": {"manifests": {"view": "tools"}}`.
+Run `omnicaliber plugin preview-view tools manifests` to inspect dependency values and byte ranges before writing a comparison.
+See the [three-role example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#inspect-a-collector-before-writing-a-comparison) for different file lists.
 
 ### Declare inputs for each subject
 
@@ -737,6 +746,30 @@ A warning at the same location then fails the test.
 If the comparison withholds findings, the command shows the count.
 For one document, use the [worker failure assertion](/reference/command-line/#test-a-worker-failure).
 Omit `fixed` when you use `stop`.
+
+#### When every file loads
+
+<!-- TODO(release:0.20.0): Verify that comparison assertions shipped. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks comparison assertions, [build the CLI from `main`](/how-to/build-cli/).
+
+Use the suite from the same checkout. Find `keep a mismatch beside a version range`.
+Both manifests load, but the worker cannot compare a TypeScript range with an exact version.
+Omit both `set` and `member` to require an error from comparison.
+
+```json
+{
+  "stop": {
+    "rule": "project/align-browser-tools",
+    "status": "incomplete",
+    "reason_contains": "Cannot compare typescript"
+  }
+}
+```
+
+Keep the Playwright mismatch in `expect`. Replace `^7.0.1` with `7.0.1` and rerun the suite.
+The mismatch remains, but the stop assertion fails. The same error during collection would also fail this assertion.
 
 ### Share a file between cases
 

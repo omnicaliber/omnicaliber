@@ -379,13 +379,18 @@ the caller named `data.json`, the CLI shall warn that no content rule applies.
 
 #### Named files without a content check
 
-For each complete artifact from a literal file argument, including a file
-list or hook, check the final rule selection. If it contains only suppression
-rules or is empty, emit one `no_applicable_rule` [command warning](#command-outcome)
-with the artifact path. Point the caller to override patterns and rules for
-the format. A PNG can complete `unused-suppression` without a visual review.
-A rule that examined an empty target set still counts, as does a file-set
-rule on a member. Failed checks keep their own diagnostics.
+For each literal file argument, including paths from file lists and hooks,
+consider all artifacts with that input key. Emit one `no_applicable_rule`
+[command warning](#command-outcome) for the path only if the report contains
+at least one such artifact, every one is complete and none selected a rule
+other than `unused-suppression` or `suppression-reason`. Point the caller to
+override patterns and rules for the format.
+
+A content rule counts even if it found no targets, ran on a file set that
+includes the file or reused a cached decision. For example, a PNG can have
+one artifact for suppression checks and another for visual review. If the
+budget blocks the review, keep the incomplete result and budget diagnostic.
+The rule still applies. Preserve each artifact and its accounting.
 
 Text shall show the warning on standard error even with `--quiet`. Watch
 shall repeat it only when the skip summary changes. Keep the gate, exit
@@ -393,6 +398,13 @@ code, findings and per-rule skips unchanged. Omit the warning for plans,
 stdin, files found only by traversal and files removed by `--force-exclude`.
 A file named alongside a glob still qualifies. Check each file separately
 so a finding in Markdown cannot hide an unchecked image.
+
+[ESLint processors](https://eslint.org/docs/latest/extend/custom-processors)
+combine messages from separate blocks for the original file. We use that
+file boundary for coverage because a single artifact can show only part of
+the work. We keep the underlying reports separate so callers can see which
+checks failed. Neither a successful request nor a finding is necessary to
+show that a rule applied.
 
 [ESLint](https://eslint.org/docs/latest/use/configure/ignore#ignored-file-warnings)
 warns about a named ignored file and stays quiet during traversal. We use
@@ -407,8 +419,9 @@ require a particular rule can use `--rule`.
 [Johnson and colleagues](https://people.cs.gmu.edu/~johnsonb/docs/icse2013.pdf)
 found that false positives and warning presentation hindered adoption
 among developers they interviewed. That supports keeping coverage messages
-separate from defects. The interviews did not test image review or compare
-exit codes, and neither tool documents this exact mixed-file case.
+separate from defects. The interviews did not compare
+warning granularity or exit codes. Neither tool specifies how to report a
+file with both a completed suppression check and a blocked content check.
 
 #### Evidence for quiet output
 
@@ -473,7 +486,7 @@ of work and how the rule handles retries.
 lets users set the interval between updates or silence them. We use the
 existing quiet setting and a fixed interval to keep short runs silent and
 limit long runs to twelve lines per minute without another option.
-[curl](https://curl.se/docs/manpage.html#Progressmeter) hides its meter when
+[curl](https://everything.curl.dev/cmdline/progressmeter.html) hides its meter when
 response data would share the terminal. We keep progress visible in CI and
 write complete lines to standard error so callers can parse standard output
 independently. The [research comparison](url-reachability.md#comparison-with-other-tools-and-research)
@@ -2343,6 +2356,122 @@ tables. The `views/` directory holds extracted content, `decisions.sqlite3`
 holds decisions and network observations, and `links-<digest>.index` holds
 the incoming link index for a project.
 
+### Named remote caches
+
+`omnicaliber check` shall use one persistent cache per invocation. For example,
+CI and a developer can use the same project configuration.
+
+```json
+{
+  "cache": { "remote": "docs-route-1" },
+  "rules": { "omnicaliber/no-em-dash": {} }
+}
+```
+
+Apply the [host overrides](#trusted-git-worktrees) before remote selection.
+A remote run shall ignore existing worktree results. Use the remote name
+as the cache namespace. Reject a conflicting nondefault namespace,
+explicit worker storage, sandbox-only execution, watch mode and reuse
+estimates when remote storage is active. Planning and `--no-cache` bypass
+the adapter. Other hosts retain their own storage policy.
+
+Read `OMNICALIBER_CACHE_ADAPTER` from the host process environment. It must
+be an absolute executable path. The project cannot choose an executable,
+endpoint, token or write policy. The host must authorize both the project
+and the requested name before sharing results. Only enable the adapter
+for trusted inputs and code. Every reader of a named cache must have
+permission to read the option labels, source quotes and explanations
+that reviews can store there.
+
+1. Invoke the adapter directly with arguments `pull NAME DIR`. Give it a
+   fresh temporary directory (mode `0700` on Unix) and private pipes for
+   stdin and stdout. Reserve stderr for diagnostics. The adapter shall
+   authorize the name, prepare `DIR/cache` for the check and write the
+   line `ready` followed by LF. A failed handshake or missing directory
+   stops the check with exit 2 before provider work.
+2. Keep the adapter open throughout the check. For each batch of
+   [eligible decisions](decisions.md#selective-remote-decisions), send
+   one LF-terminated JSON array of exact keys. Each key is a 43-character
+   digest. Collect up to 256 requests for up to two milliseconds after
+   taking the first queued key. Allow one batch in flight and queue up to
+   256 more requests. Wait for one LF-terminated JSON array of
+   `[key, result]` pairs in the same order. Each result is a remote
+   decision value or explicit `null` for a miss. Reject missing, extra or
+   mismatched keys, invalid JSON and replies above 32 MiB including LF.
+   For a reply that would exceed the limit, the adapter may return
+   `split` followed by LF. Halve that group and retry both parts within
+   the original deadline. Reject a split of a single key. Validate all
+   parts before releasing a miss to the provider.
+   Fail the affected lookup before provider work on a protocol error.
+   Close stdin after evaluation and require EOF and successful adapter
+   exit before publication.
+3. Only `OMNICALIBER_CACHE_PUBLISH=1` enables publication. Accept `0` or
+   absence for read-only operation. Reject other values. After exit 0 or 1,
+   invoke `publish NAME DIR` with the same directory if enabled. A failed
+   publication returns 2 and preserves the check output. Allow 120 seconds
+   each for startup, each exchange, shutdown and publication. Discard
+   staging after the run. Never copy entries to
+   or from a persistent local cache during remote operation.
+
+To measure a remote check, set `OMNICALIBER_CACHE_TRACE_DIR` to a fresh
+private directory per check. After startup the CLI creates `batches.jsonl`.
+Each row gives the key count, first request's queue wait, collection and
+exchange durations in microseconds, outcome, and validated hit and miss
+counts (null on failure). The inclusive range from `first_group` through
+`last_group` numbers outgoing lookup lines from one, including split parts.
+Adapters can use those ordinals to correlate attempts without logging keys.
+Trace creation and write errors fail the session. Leave the variable unset
+for ordinary checks.
+
+On Unix, stop the adapter and its descendants on timeout or termination.
+Remove the directory when handling a termination signal. An uncatchable
+signal such as `SIGKILL` can leave the directory behind.
+
+### How other tools address a remote cache
+
+The endpoint tells a client where to connect. The namespace identifies
+which results it may request there. A host can reach the same service
+through a loopback port or a private network address. Conversely, two
+repositories can use the same origin and require separate namespaces.
+An origin alone cannot distinguish those repositories. The adapter must
+check the namespace against the host grant before sending credentials.
+
+- Follow [Bazel](https://bazel.build/reference/command-line-reference)
+  and [Pants](https://www.pantsbuild.org/dev/reference/global-options)
+  in separating the server address from the instance name. Bazel uses
+  `--remote_cache` and `--remote_instance_name`. Pants uses
+  `remote_store_address` and `remote_instance_name`. Require an explicit
+  name for remote checks so a missing name cannot select another project.
+- Follow [sccache](https://github.com/mozilla/sccache/blob/main/docs/S3.md)
+  in letting the host supply the endpoint independently of the key prefix.
+  This lets a runner change network routes without editing project files.
+  Treat the namespace as a selection, never as proof of access.
+- [Nx](https://nx.dev/docs/reference/nx-json) permits `nxCloudUrl` in
+  `nx.json`. [Turborepo](https://turborepo.dev/docs/reference/configuration)
+  separates `apiUrl` from `teamId` in `turbo.json`. Adopt that distinction
+  but keep destination authority on the host. A change to a checked-in
+  file must not redirect a runner's token or transcripts to a new origin.
+- [DVC](https://doc.dvc.org/user-guide/data-management/remote-storage/http)
+  associates a name with a URL and supports local credential settings.
+  Adopt the separation of credentials from project data. Defer a registry
+  of multiple destinations until one runner needs to select among them.
+
+### How other tools populate a remote cache
+
+A developer can already have a transcript that CI needs. If a local hit
+ends the lookup, the shared cache can stay empty. With remote storage
+selected, the first authorized writer computes and publishes a remote
+miss even when the same worktree has a copy. This can repeat work once.
+It also avoids uploading results produced under a different trust policy.
+
+| Comparison                                                           | Decision and reason                                                                                                                                                     |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [ccache](https://ccache.dev/manual/latest.html)                      | Adopt remote-only storage. Leave out its optional `reshare` behavior because a local hit does not establish permission to upload old results.                           |
+| [Turborepo](https://turborepo.dev/docs/reference/run)                | Adopt the ability to omit a cache entirely and distinguish reading from writing. Exclude mixed and write-only combinations so every writer checks for prior work.       |
+| [Bazel](https://bazel.build/remote/caching)                          | Adopt explicit control over uploads so CI can publish and developers can read. Keep the destination in host settings to prevent a project from redirecting credentials. |
+| [Gradle](https://docs.gradle.org/current/userguide/build_cache.html) | Defer local-first lookup and copying remote hits back to disk. These introduce a second retention policy for transcripts and complicate the empty-remote case.          |
+| [DVC](https://doc.dvc.org/command-reference/push)                    | Defer explicit synchronization of stored artifacts. A run should publish only eligible results from the authorized scope without an extra command.                      |
+
 ### Trusted Git worktrees
 
 Native `check` reads the [project cache policy](rules.md#project-cache-policy)
@@ -2360,7 +2489,8 @@ Apply these choices in order.
 3. `--worktree-cache LABEL` selects repository sharing with a nonblank
    label for this run. Reject combinations with an explicit directory,
    `--worker-cache` or `--plugin-override`.
-4. Otherwise apply the configured scope. Repository scope uses the label
+4. Otherwise use the [named remote cache](#named-remote-caches) if configured.
+5. Otherwise apply the configured local scope. Repository scope uses the label
    `default`. A plugin override suppresses project-requested sharing so
    an unsigned build cannot publish there.
 
@@ -3192,6 +3322,15 @@ Only the extractor receives the binary, up to 8 MiB. Core shall validate
 word boxes and map evidence back to the image. OCR evaluation identities
 shall include the component digest and selected export.
 
+Watch mode accepts a component when its only approved export provides
+`image-ocr`. Each cycle uses the component and grants approved at startup.
+Restart the session to pick up a different build or policy. Unrelated edits
+can reuse [cached recognition](images.md#reuse-of-images-and-ocr).
+A superseding edit or Ctrl-C shall stop an in-flight sandbox compilation
+or OCR call. After cancellation or a transport failure, the next check
+shall start a new child from the approved component bytes. If startup fails,
+report the error for each affected image and retry on the next cycle.
+
 Core shall decide how each file type is visited
 ([ADR 0055](../decisions/0055-core-owned-format-views.md)). Each `Format`
 shall list its media types and native views. `formats::DERIVATIONS` shall list
@@ -3308,6 +3447,61 @@ versioned JSON contracts in [images](images.md) and [audio](audio.md).
 Configuration loading shall reject an unknown derivation, an unsupported
 backend, and an out-of-range setting, naming the entry. Extractors apply to the
 whole configuration; path overrides can't change them. [Extractors](../../src/extractors.rs).
+
+#### Command cache keys and output metadata
+
+For any extractor with `backend: "command"`, use
+`cache_key: "provider"` when the command knows about dependencies the
+host cannot see. For example, a wrapper can hash the active model revision,
+prompt and nonsecret visibility scope without transcribing a recording.
+
+```json
+{
+  "extractors": {
+    "audio-transcript": {
+      "backend": "command",
+      "command": "./transcribe",
+      "language": "en",
+      "cache_key": "provider"
+    }
+  }
+}
+```
+
+With this setting the approved command must handle `--cache-key` followed
+by its ordinary non-input arguments. For example, the command above gets
+`--cache-key --language en`. An extractor for embedded PDF images gets
+`--cache-key --format pdf`. The host sends no source bytes or input path. Return one nonblank JSON string on stdout within
+4096 bytes, exit successfully and leave stderr empty. For example,
+`"speech-v4:en:public"` identifies a pinned deployment. Change the key for
+any change that could affect the answer. Keep credentials out of it.
+The operation must be cheap and make no paid requests. The normal command
+timeout and cancellation apply to each invocation.
+
+The host hashes the reply and combines it with the executable, settings
+and exact input under the [view cache policy](prose.md#persistent-view-reuse).
+It asks before lookup and checks again before accepting a hit or storing
+a complete result. A failed or invalid reply, including `null`, gives
+`unknown_dependency`. A different fingerprint gives `dependency_changed`.
+Reject that hit or skip that write. Run the approved extraction on a
+miss and keep its evidence even when storage fails. A provider that
+reports a stale key can cause a stale hit.
+
+Omit `cache_key` to rely on the executable and host settings alone.
+Use `cache_key: "disabled"` for fresh work or unverifiable dependencies.
+This skips both reads and writes and reports `disabled`. Planning and
+`--no-cache` never request a key. These settings apply to this extraction
+step alone.
+
+The normal JSON response may include a top-level `cache` object alongside
+the evidence. The host removes it before validating the domain value.
+For example, `"cache": {"ttl_seconds": 300}` caps reuse at five minutes.
+The lifetime must be a nonnegative whole number of seconds. Zero or
+`"no_store": true` vetoes the write and reports `no_store`, even with a
+positive lifetime. Omission leaves host policy in force. Invalid metadata
+fails the response. A veto cannot block an earlier hit or impose a
+retention policy on other steps. Enforce source restrictions before lookup
+across all relevant stores.
 
 ### Rule derivations
 
@@ -3829,6 +4023,74 @@ coordinates. We use the reported misreading to choose the word `line` and follow
 in giving concrete help. We leave the edit to the author because only
 they know which workers can safely handle another request.
 
+### Fresh trials for labeled policy cases
+
+Run `omnicaliber test suite.json --budget prices.json5 --fresh-trials 3`
+only with approval for repeated calls. Require 1 to 100 rounds and an
+explicit `budget_usd` to limit accidental repeats even with cheap models.
+Reject `--list`. In each round run the selected cases in suite order.
+Keep one [admission budget](accounting.md) across cases, rounds and retries.
+Disable host caching for these runs. The provider might still reuse answers.
+A fresh request does not establish statistical independence.
+
+Keep ordinary tests cacheable. The session ledger distinguishes cached
+decisions, request attempts, budget refusals and spend. For fresh trials
+also print a summary per case and rule with a `lines` or `findings` label.
+An empty line list labels an allowed case. Any expected finding labels a
+violation. Count one judgment when the rule completes with a fresh decision.
+A finding on an allowed case is a false positive. Silence on a violation
+is a miss. Exact line and severity assertions still determine test success.
+A wrong line can fail the test while the binary label is correct.
+
+Report budget skips, failed evaluations and abstentions separately from
+judged samples. Count a refused request against that rule's trial even if
+other requests succeeded. Keep successful scores. An inconclusive judgment
+counts as an abstention. A failure in another rule cannot turn an abstention
+into a failure. A completed rule with
+no observed decision abstains from this measurement. This includes local
+rules. Use one model candidate per case to avoid pooling different inputs.
+Report the sample size and range by question, including scores too low to
+produce findings. Separate the options of a choice question. For Pangram
+prose, show passage scores for generation alone and for generation or
+assistance. Read the series that matches the rule's settings. Set `"score_threshold": 0.8` on the
+expectation to count scores at or above 0.8 and see whether the range
+straddles it. Supply the cutoff used by the policy. This field accepts
+values in [0, 1] and never changes the rule.
+
+With `--trial-json`, require `--fresh-trials` and replace standard output
+with one JSON array. Keep failures and the session ledger on standard
+error. Preserve test exit codes. Emit a row per round and labeled case
+and rule, ordered by round, case name and rule ID. Start `round` at one.
+Include `case`, `rule`, `expected` (clean or violation), `outcome` (clean,
+violation, failed, abstained or budget_skipped) and `fresh_decisions`.
+These labels describe rule findings on the primary path, independent of
+the exact assertions. Map each observed question to its list of numeric
+values in `scores`, including successful observations from incomplete
+rounds. Scores cover that rule across the case.
+Use `decisions` to associate each validated response with
+its `artifact`, ledger `request_id` and `answers` (question and score pairs).
+For glossary and Unslop judgments, `target` gives zero-based UTF-8 byte
+offsets `start` and exclusive `end` in the extracted prose and the document
+word count `words`. Other decisions have a null target. Match by artifact
+and range within a case. Completion order can vary. A rule label alone
+cannot identify which targets or questions should produce a finding.
+Missing decisions provide no evidence that a target passed.
+
+[Promptfoo](https://www.promptfoo.dev/docs/configuration/caching/) can reuse
+answers by repeat index. Follow its uncached repeat mode because replay
+cannot measure variation. Like [LangSmith](https://docs.langchain.com/langsmith/repetition),
+retain individual trial results. Prefer ranges and threshold counts to
+a mean alone. Scores of 0.7 and 0.9 average to 0.8 but disagree at that
+cutoff. Neither tool's documentation establishes how many samples predict
+accuracy for a particular policy.
+
+To reproduce the cache, error and exhaustion checks without credentials
+or a live service, run this local HTTP fixture from the repository root.
+
+```sh
+cargo test -p omnicaliber-cli --test cli project_policy_fresh_trials
+```
+
 ## Plugin author commands
 
 Architecture: [ADR 0058](../decisions/0058-worker-plugins-in-the-main-run.md).
@@ -3856,6 +4118,18 @@ One missing program needs one repair, and each affected set still matters.
   A name such as `stop [1]` must select itself even when copied literally.
   The sandbox-only policy shall reject suites and browser plans. It shall
   allow `plugin test-component` on named fixtures.
+- `plugin preview-view BINDING ROLE [--config FILE]` shall collect only
+  the named [semantic view](rules.md#semantic-views) role. Validate the
+  configuration, discover members and run the configured provider with
+  its options. Require no enabled consumer and never call comparison.
+  Print JSON with provider ID, version, capability, binding digest, role,
+  completeness, inventory or revision errors and members in path order.
+  Each member includes its path, snapshot when available, completeness,
+  errors and validated occurrences with values and original UTF-8 byte
+  spans. Exit 0 for complete coverage, including zero occurrences.
+  Exit 2 for incomplete coverage and keep valid siblings. Invalid
+  configuration, unknown bindings or roles and oversized inventories
+  fail with exit 2 before collection.
 - `plugin preview-declarations FILE [--config FILE]` shall print JSON
   with the member's `facts` and a `locations` map from evidence ID to
   half-open UTF-8 byte ranges (`start`, `end`). Use the configured provider

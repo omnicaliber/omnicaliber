@@ -15,6 +15,31 @@ def inputs():
 
 
 class WorkerViewTests(unittest.TestCase):
+    def test_prose_range_uses_absolute_utf8_offsets(self):
+        supplied = inputs()
+        supplied["prose"]["segments"][0].update(
+            text="éabc", span={"start": 7, "end": 12}
+        )
+        invocation = Invocation(supplied)
+        evidence = invocation.prose("prose").segments[0].evidence
+        finding = invocation.finding("problem", evidence, prose_range=(1, 3))
+        self.assertEqual(
+            invocation.encode(finding)["facts"][0]["span"], {"start": 9, "end": 11}
+        )
+        for span in [(0, 0), (-1, 1), (0, 5)]:
+            with self.assertRaisesRegex(ValueError, "invalid prose range"):
+                invocation.encode(
+                    invocation.finding("problem", evidence, prose_range=span)
+                )
+        with self.assertRaisesRegex(ValueError, "mapped-prose"):
+            invocation.encode(
+                invocation.finding(
+                    "problem",
+                    invocation.comments("comments").comments[0].evidence,
+                    prose_range=(0, 1),
+                )
+            )
+
     def test_operand_and_key_evidence(self):
         supplied = inputs()
         item = supplied["declarations"]["declarations"][0]

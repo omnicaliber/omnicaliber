@@ -797,6 +797,10 @@ pub struct FileSetRecord {
     pub identity: String,
     /// Evidence returned by the comparison, absent when it did not return.
     pub comparison: Option<serde_json::Value>,
+    /// Only errors returned by the worker. The public failures also include host errors.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub(crate) comparison_errors: Vec<String>,
     /// Results the host could not publish.
     pub withheld: usize,
     /// Results suppressed by policy or comments.

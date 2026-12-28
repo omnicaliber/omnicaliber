@@ -1,0 +1,56 @@
+{
+  "plugins": [
+    {
+      "manifest": "project.json",
+      "version": "1.0.0"
+    },
+    {
+      "manifest": "inventory.json",
+      "version": "1.0.0"
+    }
+  ],
+  "semantic_views": {
+    "operations": {
+      "provider": "inventory/operations",
+      "options": {},
+      "roles": {
+        "server": {
+          "files": [
+            "server.txt"
+          ]
+        },
+        "specs": {
+          "files": [
+            "specs/*.md"
+          ]
+        }
+      }
+    }
+  },
+  "rules": {
+    "project/routes": {
+      "sets": {
+        "server": {
+          "view": "operations"
+        },
+        "specs": {
+          "view": "operations"
+        }
+      }
+    },
+    "project/hook-scripts": {
+      "sets": {
+        "hooks": {
+          "files": [
+            "ci.yml"
+          ]
+        },
+        "scripts": {
+          "files": [
+            "package.json"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,7 +1,10 @@
 //! Resolve a private cache shared by trusted checkouts of one Git repository.
 use std::{fs, path::PathBuf, time::Duration};
 
-use omnicaliber_core::{artifacts::evidence::Snapshot, config::CacheScope};
+use omnicaliber_core::{
+    artifacts::evidence::Snapshot,
+    config::{CachePolicy, CacheScope},
+};
 
 pub(super) struct Shared {
     pub(super) directory: PathBuf,
@@ -11,19 +14,25 @@ pub(super) struct Shared {
 /// Return updated options only when the effective storage changes.
 pub(super) async fn change(
     args: &super::Arguments,
-    policy: CacheScope,
+    policy: &CachePolicy,
 ) -> Result<Option<super::NetworkArguments>, String> {
     let current = &args.host.cache.network;
-    let label = if args.plan
-        || current.no_cache
-        || current.cache_dir.is_some()
-        || args.plugin_override.is_some()
-    {
+    let label = if args.plan || current.no_cache || current.cache_dir.is_some() {
         None
     } else {
-        args.worktree_cache
-            .as_deref()
-            .or((policy == CacheScope::Repository).then_some("default"))
+        match (args.worktree_cache.as_deref(), policy) {
+            (Some(label), _) => Some(label),
+            (
+                None,
+                CachePolicy::Local {
+                    scope: CacheScope::Repository,
+                },
+            ) if args.plugin_override.is_none() => Some("default"),
+            (None, CachePolicy::Remote { .. }) if args.watch.enabled => {
+                return Err("remote cache does not support --watch".into());
+            }
+            _ => None,
+        }
     };
     if label.is_none()
         && args.worker_cache_scope.is_some()

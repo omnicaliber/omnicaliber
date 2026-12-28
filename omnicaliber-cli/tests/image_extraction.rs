@@ -59,6 +59,11 @@ impl Fixture {
         let errors = serde_json::to_string(errors).unwrap();
         let script = format!(
             r#"#!/bin/sh
+if [ "$1" = --cache-key ]; then
+  [ "$2" = --format ] || exit 1
+  cat "$(dirname "$0")/container-revision"
+  exit
+fi
 [ "$1" = --format ] || exit 1
 cat >/dev/null
 if [ "$2" = pdf ]; then
@@ -252,7 +257,16 @@ fn ocr_adapter(fixture: &Fixture) -> PathBuf {
     let path = fixture.0.join("ocr");
     common::write_executable(
         &path,
-        &format!("#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{recognition}'\n"),
+        &format!(
+            r#"#!/bin/sh
+if [ "$1" = --cache-key ]; then
+    cat "$(dirname "$0")/revision"
+    exit
+fi
+cat >/dev/null
+printf '%s\n' '{recognition}'
+"#
+        ),
     );
     path
 }
@@ -485,10 +499,15 @@ echo '{"version":1,"method":"test extractor","coverage":"embedded_images","image
     }
 }
 
-#[test]
-fn view_cache_reuses_ocr_after_container_edit_and_retries_partial_extraction() {
+#[tokio::test]
+async fn view_cache_reuses_ocr_after_container_edit_and_retries_partial_extraction() {
     let fixture = Fixture::new("cached-docx");
     let path = fixture.0.join("example.docx");
+    let container_revision = fixture.0.join("container-revision");
+    std::fs::write(&container_revision, r#""extract-a""#).unwrap();
+    let revision = fixture.0.join("revision");
+    std::fs::write(&revision, r#""model-a""#).unwrap();
+    let command = ocr_adapter(&fixture);
     let config = common::config_file(
         &fixture.0,
         None,
@@ -498,13 +517,14 @@ fn view_cache_reuses_ocr_after_container_edit_and_retries_partial_extraction() {
                 "derivations": ["docx-embedded-images", "image-ocr"],
             }},
             "extractors": {
-                "docx-embedded-images": {"backend": "command", "command": fixture.adapter(&[])},
-                "image-ocr": {"backend": "command", "command": ocr_adapter(&fixture)},
+                "docx-embedded-images": {"backend": "command", "command": fixture.adapter(&[]), "cache_key": "provider"},
+                "image-ocr": {"backend": "command", "command": command, "cache_key": "provider"},
             },
         }),
     );
-    let run = |code, stats: &str| {
-        let result = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+    let run = async |code, stats: &str| {
+        let mut process = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        process
             .args(["check", "--no-env-file", "--verbose", "--cache-dir"])
             .arg(&fixture.0)
             .arg("--config")
@@ -512,7 +532,10 @@ fn view_cache_reuses_ocr_after_container_edit_and_retries_partial_extraction() {
             .arg("--rule")
             .arg("omnicaliber/no-em-dash")
             .arg(&path)
-            .output()
+            .kill_on_drop(true);
+        let result = tokio::time::timeout(std::time::Duration::from_secs(30), process.output())
+            .await
+            .unwrap_or_else(|_| panic!("OCR check timed out"))
             .unwrap();
         assert_eq!(result.status.code(), Some(code), "{result:?}");
         assert!(
@@ -525,13 +548,17 @@ fn view_cache_reuses_ocr_after_container_edit_and_retries_partial_extraction() {
         );
     };
     std::fs::write(&path, b"one").unwrap();
-    run(1, "0 hits, 2 misses");
-    run(1, "2 hits, 0 misses");
+    run(1, "0 hits, 2 misses").await;
+    run(1, "2 hits, 0 misses").await;
+    std::fs::write(&container_revision, r#""extract-b""#).unwrap();
+    run(1, "1 hits, 1 misses").await;
+    std::fs::write(&revision, r#""model-b""#).unwrap();
+    run(1, "1 hits, 1 misses").await;
     std::fs::write(&path, b"two").unwrap();
-    run(1, "1 hits, 1 misses");
+    run(1, "1 hits, 1 misses").await;
     fixture.adapter(&["another image failed"]);
     for _ in 0..2 {
-        run(2, "1 hits, 1 misses, 1 skipped");
+        run(2, "1 hits, 1 misses, 1 skipped").await;
     }
 }
 

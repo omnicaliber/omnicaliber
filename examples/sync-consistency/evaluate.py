@@ -1,5 +1,6 @@
 """Compare live omnicaliber/sync-consistency judgments with labeled cases."""
 
+import argparse
 import json
 import subprocess
 from pathlib import Path
@@ -16,6 +17,9 @@ def outcome(artifact: dict) -> str:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=ROOT / "policy.json")
+    args = parser.parse_args()
     labels = json.loads((ROOT / "labels.json").read_text())
     output = Path("target/sync-consistency-calibration.json")
     accounting = Path("target/sync-consistency-calibration-accounting.json")
@@ -32,7 +36,7 @@ def main() -> int:
         "--",
         "check",
         "--config",
-        str(ROOT / "policy.json"),
+        str(args.config),
         "--budget",
         str(ROOT / "budget.json"),
         "--accounting-report",
@@ -41,7 +45,9 @@ def main() -> int:
         "json",
         *[str(ROOT / case["file"]) for case in labels],
     ]
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        command, capture_output=True, text=True, timeout=600, check=False
+    )
     if result.stderr:
         print(result.stderr, end="")
     if not result.stdout:

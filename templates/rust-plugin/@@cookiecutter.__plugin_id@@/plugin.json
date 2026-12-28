@@ -1,0 +1,20 @@
+{
+  "protocol": 2,
+  "id": "@@cookiecutter.__plugin_id@@",
+  "version": "1.0.0",
+  "command": [
+    "./target/debug/@@cookiecutter.__plugin_id@@"
+  ],
+  "rules": {
+    "no-todo": {
+      "guidance": "Resolve unfinished work and remove the TODO marker from prose.",
+      "requires": [
+        "prose"
+      ],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  }
+}

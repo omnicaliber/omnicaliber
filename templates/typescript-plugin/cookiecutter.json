@@ -1,0 +1,8 @@
+{
+  "_jinja2_env_vars": {
+    "variable_start_string": "@@",
+    "variable_end_string": "@@"
+  },
+  "name": "review",
+  "__plugin_id": "omnicaliber-@@ cookiecutter.name | slugify or 'review' @@"
+}

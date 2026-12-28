@@ -182,6 +182,8 @@ fn normalize(bytes: &[u8]) -> Result<Vec<u8>, String> {
 /// stdout must be a version-1 JSON [`CommandOutput`]. Diagnostics use stderr.
 #[derive(Clone, Debug)]
 pub struct CommandBackend {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) step: Option<crate::view_cache::CommandStep>,
     executable: PathBuf,
     timeout: Duration,
     cancel: Option<Cancellation>,
@@ -191,6 +193,8 @@ impl CommandBackend {
     #[must_use]
     pub fn new(executable: impl Into<PathBuf>) -> Self {
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            step: None,
             executable: executable.into(),
             timeout: Duration::from_secs(60),
             cancel: None,
@@ -240,16 +244,33 @@ impl ImageExtractor for CommandBackend {
             Format::Pdf => "pdf",
             Format::Docx => "docx",
         };
-        let json = crate::adapter_process::run(
-            &self.executable,
-            &["--format", name],
-            Some(bytes),
-            "image extraction command",
-            self.timeout,
-            self.cancel.as_ref(),
-        )?;
-        let output: CommandOutput = serde_json::from_str(&json)
-            .map_err(|error| format!("invalid image extraction JSON: {error}"))?;
+        let args = ["--format", name];
+        let run = || {
+            crate::adapter_process::run(
+                &self.executable,
+                &args,
+                Some(bytes),
+                "image extraction command",
+                self.timeout,
+                self.cancel.as_ref(),
+            )
+        };
+        crate::extractors::capture_stdin(
+            #[cfg(not(target_arch = "wasm32"))]
+            self.step.as_ref(),
+            &args,
+            bytes,
+            "image extraction",
+            run,
+            |output: CommandOutput| output.validate(bytes, format),
+            |result| result.errors.is_empty(),
+        )
+    }
+}
+
+impl CommandOutput {
+    fn validate(self, bytes: &[u8], format: Format) -> Result<Extraction, String> {
+        let output = self;
         if output.version != 1 || output.method.trim().is_empty() {
             return Err("image extraction requires version 1 and a nonempty method".into());
         }

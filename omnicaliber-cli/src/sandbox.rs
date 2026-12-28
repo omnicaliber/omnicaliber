@@ -237,11 +237,15 @@ pub(crate) struct Installation {
     pub(crate) provenance: Value,
     manifest: Manifest,
     exports: Vec<Export>,
-    runtime: Arc<runtime::Runtime>,
+    runtime: Arc<dyn omnicaliber_core::plugins::Component>,
     sandbox_only: bool,
 }
 
 impl Installation {
+    pub(crate) fn ocr_only(&self) -> bool {
+        matches!(self.exports.as_slice(), [Export::Ocr { .. }])
+    }
+
     pub(crate) fn configure(&self, config: &mut Config) -> Result<(), String> {
         if self.sandbox_only {
             config.sandbox_only()?;
@@ -387,8 +391,77 @@ pub(crate) fn external_only() -> Result<bool, String> {
 }
 
 #[cfg(test)]
+pub(crate) fn test_ocr(runtime: Arc<dyn omnicaliber_core::plugins::Component>) -> Installation {
+    let exports = vec![Export::Ocr {
+        name: "glyph".into(),
+    }];
+    Installation {
+        provenance: Value::Null,
+        manifest: Manifest {
+            id: "ocr".into(),
+            version: "1.0.0".into(),
+            world: "omnicaliber:plugin/worker@1.0.0".into(),
+            protocol: 2,
+            sha256: digest(b"test"),
+            limits: Limits {
+                memory_mib: 1,
+                fuel: 100,
+                deadline_ms: 100,
+            },
+            exports: exports.clone(),
+        },
+        runtime,
+        exports,
+        sandbox_only: true,
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn component_ocr_requires_an_available_runtime_and_skips_planning() -> Result<()> {
+        use clap::Parser as _;
+        use omnicaliber_core::plugins::Component as _;
+        let runtime = Arc::new(runtime::Runtime::new(
+            Err(anyhow::anyhow!("missing receipt")),
+            Limits {
+                memory_mib: 1,
+                fuel: 100,
+                deadline_ms: 100,
+            },
+        ));
+        assert!(
+            runtime
+                .ocr_cache_dependencies(&crate::Cancellation::default())
+                .is_err()
+        );
+        let mut installation = test_ocr(runtime);
+        assert!(installation.ocr_only());
+        let mut config = Config::default();
+        installation
+            .configure(&mut config)
+            .map_err(anyhow::Error::msg)?;
+        let dir = tempfile::tempdir()?;
+        let (host, _) = crate::compile_policy(config, dir.path()).map_err(anyhow::Error::msg)?;
+        let args = crate::Arguments::try_parse_from([
+            "check",
+            "--plan",
+            "--budget",
+            "budget.json5",
+            "image.png",
+        ])?;
+        let host = installation.attach(host).map_err(anyhow::Error::msg)?;
+        let host = crate::attach_caches(host, &args).map_err(anyhow::Error::msg)?;
+        assert!(host.view_cache().is_none());
+        installation.exports.push(Export::Rule {
+            name: "other".into(),
+            options: json!({}),
+        });
+        assert!(!installation.ocr_only());
+        Ok(())
+    }
 
     #[test]
     fn strict_manifest_and_grants() -> Result<()> {

@@ -22,9 +22,11 @@ const projectSpecific = [
   'omnicaliber/name-sets',
 ];
 
-test('defaults select supported local checks with frequency instead of the em-dash ban', () => {
+const suppressionChecks = ['omnicaliber/suppression-reason', 'omnicaliber/unused-suppression'];
+
+test('defaults select local content checks with frequency instead of the em-dash ban', () => {
   const expected = catalog.filter(rule => rule.availability.available &&
-    rule.services.length === 0 &&
+    rule.services.length === 0 && !suppressionChecks.includes(rule.id) &&
     rule.id !== 'omnicaliber/no-em-dash' && !projectSpecific.includes(rule.id)).map(rule => rule.id);
   assert.deepEqual([...initialSettings.enabled].sort(), expected.sort());
 });

@@ -1,14 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'preact/hooks';
 import {
   applicableFiles,
   browserChecks,
   optionsFor,
   requiresModel,
 } from './checks';
-import { createConfig, examples, initialSettings } from './config';
+import { initialSettings } from './config';
 import { readFiles } from './files';
 import { runInput } from './run-input';
-import { loadExample } from './samples';
+import { experiments, loadExample } from './samples';
 import type {
   CatalogRule,
   Concept,
@@ -37,19 +43,11 @@ export function usePlayground() {
   const client = useMemo(() => new WorkerClient(), []);
   const [catalog, setCatalog] = useState<CatalogRule[]>([]);
   const [catalogError, setCatalogError] = useState('');
-  const [files, setFiles] = useState<SourceFile[]>([
-    {
-      id: 0,
-      name: 'markdown.md',
-      kind: 'text',
-      source: examples.markdown.source,
-    },
-  ]);
+  const [files, setFiles] = useState<SourceFile[]>([]);
   const [selected, setSelected] = useState(0);
-  const [example, setExample] = useState('markdown');
+  const [example, setExample] = useState(experiments[0].id);
   const [settings, setSettings] = useState(initialSettings);
   const [results, setResults] = useState<Record<number, FileResult>>({});
-  const [baselines, setBaselines] = useState<Record<number, string>>({});
   const [sourceNavigation, setSourceNavigation] = useState(0);
   const [finding, setFinding] = useState<SourceLocation>();
   const [concept, setConcept] = useState<Concept>();
@@ -75,22 +73,17 @@ export function usePlayground() {
   const catalogRequest = useRef<Promise<CatalogRule[]>>(Promise.resolve([]));
   const controller = useRef<AbortController | undefined>(undefined);
   const file = files[selected];
-  const requiresProvider = (id: string) =>
-    catalog.some((rule) => rule.id === id && requiresModel(rule));
   useEffect(() => {
     let isCurrent = true;
     const request = client.request({ type: 'catalog' });
     catalogRequest.current = catalogRules(request);
+    void reset(experiments[0].id);
     void request.then((response) => {
       if (!isCurrent) {
         return;
       }
       if ('catalog' in response) {
         setCatalog([...response.catalog, ...browserChecks]);
-        setSettings((previous) => ({
-          ...previous,
-          enabled: [...previous.enabled, ...decisionChecks(response.catalog)],
-        }));
       } else if ('error' in response) {
         setCatalogError(response.error);
       }
@@ -108,9 +101,13 @@ export function usePlayground() {
       window.removeEventListener('pagehide', clear);
     };
   }, [client]);
-  useEffect(() => {
-    let isCurrent = true;
+  // Disable Run before the browser paints a newly selected preset.
+  useLayoutEffect(() => {
     setValidating(true);
+    if (catalog.length === 0 || files.length === 0) {
+      return;
+    }
+    let isCurrent = true;
     const options = Object.fromEntries(
       catalog
         .filter(
@@ -139,28 +136,6 @@ export function usePlayground() {
       isCurrent = false;
     };
   }, [catalog, settings, files, client, hasDecisionProvider]);
-  const config = useMemo(() => {
-    try {
-      const enabled = catalog.filter(
-        (rule) =>
-          settings.enabled.includes(rule.id) &&
-          !rule.id.startsWith('browser/') &&
-          applicableFiles(rule, [file]).length > 0,
-      );
-      return createConfig(
-        {
-          ...settings,
-          enabled: enabled.map((rule) => rule.id),
-          options: Object.fromEntries(
-            enabled.map((rule) => [rule.id, optionsFor(rule, settings)]),
-          ),
-        },
-        catalog,
-      );
-    } catch {
-      return;
-    }
-  }, [catalog, settings, file]);
   function clearSelection() {
     setFinding(undefined);
     setConcept(undefined);
@@ -192,15 +167,14 @@ export function usePlayground() {
       ),
     );
   }
-  async function reset(id = example || 'markdown') {
+  async function reset(id: string) {
     invalidate();
     const ticket = ++fileRead.current;
     setBusy(true);
     setNotices('');
     try {
-      // An example picked before the catalog arrives waits for it, so the
-      // catalog's defaults can't replace the checks the example chose.
-      const rules = await catalogRequest.current;
+      // The views preset only uses a fixed local rule. Show it while Wasm loads.
+      const rules = id === 'views' ? [] : await catalogRequest.current;
       const loaded = await loadExample(id, decisionChecks(rules));
       if (ticket !== fileRead.current) {
         return;
@@ -210,7 +184,6 @@ export function usePlayground() {
       );
       setSelected(0);
       setExample(id);
-      setBaselines({});
       setSettings((previous) => ({
         ...loaded.settings,
         model: previous.model,
@@ -236,7 +209,6 @@ export function usePlayground() {
     }
     if (loaded.files.length > 0) {
       invalidate();
-      setBaselines({});
       setFiles(
         loaded.files.map((input) => ({ ...input, id: nextFile.current++ })),
       );
@@ -299,7 +271,6 @@ export function usePlayground() {
             catalog,
             resolvedProvider === 'openrouter' ? key : '',
             usesChrome,
-            baselines[input.id],
             files.filter((other) => other.id !== input.id),
             client,
             abort.signal,
@@ -364,9 +335,13 @@ export function usePlayground() {
   }
 
   return {
-    catalog,
+    // Keep the full catalog for defaultsOff when building the engine config.
+    catalog: catalog.filter(
+      ({ id }) =>
+        id !== 'omnicaliber/suppression-reason' &&
+        id !== 'omnicaliber/unused-suppression',
+    ),
     catalogError,
-    requiresProvider,
     files,
     file,
     selected,
@@ -381,7 +356,6 @@ export function usePlayground() {
     settings,
     updateSettings,
     results,
-    config,
     finding,
     sourceNavigation,
     selectFinding: (value: SourceLocation) => {
@@ -426,12 +400,6 @@ export function usePlayground() {
     progress,
     validation,
     validating,
-    baseline: baselines[file.id] ?? '',
-    applyBaseline: (value: string) => {
-      invalidate();
-      setBaselines((previous) => ({ ...previous, [file.id]: value }));
-    },
-    usage: JSON.stringify(results[file.id]?.result?.accounting ?? {}, null, 2),
   };
 }
 export type Playground = ReturnType<typeof usePlayground>;

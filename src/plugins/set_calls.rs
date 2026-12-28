@@ -17,6 +17,7 @@ use std::{
 
 /// One file of a set, with the inputs that the set requires.
 pub(crate) struct CollectInput<'a> {
+    pub(crate) view: Option<&'a super::semantic_views::ResolvedView>,
     pub(crate) set: &'a str,
     /// The file's path from the configuration's directory.
     pub(crate) path: &'a str,
@@ -58,6 +59,7 @@ pub(crate) struct Comparison {
     pub(crate) subjects: Option<Vec<String>>,
     pub(crate) targets_examined: Option<u32>,
     pub(crate) findings: Vec<Result<Compared, String>>,
+    pub(crate) validation_errors: Vec<String>,
     pub(crate) errors: Vec<String>,
 }
 
@@ -131,7 +133,7 @@ impl Host {
         cancellation: &Cancellation,
         locate: impl Fn(protocol::Fact) -> Result<T, String>,
     ) -> Result<Collection<T>, String> {
-        let view = self.bound_view(id.as_str(), input.set);
+        let view = input.view;
         let collector = view.map_or(id.as_str(), |v| v.binding.provider.as_str());
         let worker = self.plugins.rule_worker(collector)?;
         let snapshot = protocol::Snapshot::from(input.snapshot);
@@ -230,14 +232,14 @@ impl Host {
                 }),
             }
         });
-        errors.extend(rest.errors);
         Ok(Comparison {
             dependencies,
             subject_dependencies,
             subjects,
             targets_examined,
             findings,
-            errors,
+            validation_errors: errors,
+            errors: rest.errors,
         })
     }
 
@@ -307,7 +309,8 @@ impl Host {
             let producer = self.plugins.rule_worker(provider)?;
             let definition = self.rule_definition(provider)?;
             let mut identity = json!({
-                "binding": view.binding,
+                "binding": view.key,
+                "schema": definition.provides.as_ref().and_then(|cap| producer.manifest.view_schemas.get(cap)),
                 "plugin": self.plugin_facts(producer, cancellation),
                 "manifest": definition,
             });

@@ -1,5 +1,5 @@
 //! Host-installed transports for protocol-2 components.
-use super::{Host, Worker, calls};
+use super::{Cancellation, Host, Worker, calls};
 use crate::{
     artifacts::{
         evidence::Snapshot,
@@ -17,11 +17,24 @@ use std::sync::Arc;
 
 /// A host-owned instance factory. A checkout cannot supply this transport.
 pub trait Component: Send + Sync + std::fmt::Debug {
+    /// Reset failures scoped to the previous check when a host attaches this transport.
+    fn begin_check(&self) {}
+
+    /// Identify every OCR dependency outside the registered component bytes.
+    /// Return None unless the approved transport is available and the same
+    /// inputs and settings always produce the same recognition.
+    ///
+    /// # Errors
+    /// Report cancellation or a failed sandbox startup before lookup.
+    fn ocr_cache_dependencies(&self, _: &Cancellation) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+
     /// Execute one request in a fresh instance.
     ///
     /// # Errors
     /// Reports unavailable components, traps and resource exhaustion.
-    fn invoke(&self, request: Value) -> Result<Value, String>;
+    fn invoke(&self, request: Value, cancel: &Cancellation) -> Result<Value, String>;
 }
 
 impl Config {
@@ -151,6 +164,7 @@ impl Host {
                 transport: transport.clone(),
             })?;
         }
+        transport.begin_check();
         self.component = Some(transport);
         Ok(self)
     }
@@ -167,7 +181,7 @@ impl Host {
         let answer = tokio::task::spawn_blocking(move || {
             let mut ids = std::collections::BTreeSet::new();
             loop {
-                let answer = transport.invoke(message.clone())?;
+                let answer = transport.invoke(message.clone(), &Cancellation::default())?;
                 if message["operation"] != "check" || answer["operation"] != "cache@1" {
                     return Ok::<_, String>(answer);
                 }
@@ -226,19 +240,94 @@ impl PartialEq for ComponentOcr {
 }
 impl Eq for ComponentOcr {}
 
-impl OcrBackend for ComponentOcr {
+struct ComponentRecognition {
+    ocr: ComponentOcr,
+    cancel: Cancellation,
+    cache: Option<crate::view_cache::ViewCache>,
+}
+
+impl OcrBackend for ComponentRecognition {
     fn recognize(&self, image: &[u8], language: &str) -> Result<Document, String> {
         crate::ocr::validate_image(image)?;
         if image.len() > 8 * 1024 * 1024 {
             return Err("image exceeds 8 MiB".into());
         }
         let snapshot = Snapshot::new(image);
-        let response = self.transport.invoke(json!({
-            "protocol":2, "operation":"image-ocr", "request":1, "export":self.export,
-            "snapshot":snapshot.digest(), "language":language,
-            "data_base64":base64::engine::general_purpose::STANDARD.encode(image)
-        }))?;
-        let result = calls::result(&self.worker, 1, &self.export, response)??;
+        let ocr = &self.ocr;
+        let validate = |response: Value| {
+            let document = ocr.validate(response.clone(), &snapshot, image)?;
+            Ok::<_, String>((response, document))
+        };
+        let build = || {
+            let response = ocr.transport.invoke(
+                json!({
+                    "protocol":2, "operation":"image-ocr", "request":1, "export":ocr.export,
+                    "snapshot":snapshot.digest(), "language":language,
+                    "data_base64":base64::engine::general_purpose::STANDARD.encode(image)
+                }),
+                &self.cancel,
+            )?;
+            validate(response)
+        };
+        let (_, document) = if let Some(cache) = &self.cache {
+            if let Some(dependencies) = ocr
+                .cache_dependencies(&self.cancel)
+                .inspect_err(|_| cache.skip_ocr(image, language))?
+            {
+                cache.reuse_as(
+                    "image-ocr",
+                    image,
+                    &("image-ocr@1", ocr.identity(), language, dependencies),
+                    build,
+                    |response| validate(response).ok(),
+                    |(response, _)| Ok((response, None)),
+                )?
+            } else {
+                cache.skip_ocr(image, language);
+                build()?
+            }
+        } else {
+            build()?
+        };
+        Ok(document)
+    }
+}
+
+impl ComponentOcr {
+    pub(crate) fn backend(
+        &self,
+        cache: Option<crate::view_cache::ViewCache>,
+        cancel: &Cancellation,
+    ) -> Box<dyn OcrBackend + Send + Sync> {
+        Box::new(ComponentRecognition {
+            ocr: self.clone(),
+            cancel: cancel.clone(),
+            cache,
+        })
+    }
+
+    fn cache_dependencies(&self, cancel: &Cancellation) -> Result<Option<Value>, String> {
+        if !self
+            .worker
+            .manifest
+            .component_digest
+            .as_ref()
+            .is_some_and(|digest| {
+                digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+        {
+            return Ok(None);
+        }
+        self.transport.ocr_cache_dependencies(cancel)
+    }
+
+    fn validate(
+        &self,
+        response: Value,
+        snapshot: &Snapshot,
+        image: &[u8],
+    ) -> Result<Document, String> {
+        let mut result = calls::result(&self.worker, 1, &self.export, response)??;
         if result["snapshot"] != snapshot.digest()
             || result["complete"] != true
             || result["schema"] != "recognition@1"
@@ -246,7 +335,7 @@ impl OcrBackend for ComponentOcr {
             return Err("incomplete OCR, wrong snapshot or unknown view schema".into());
         }
         let recognition: Recognition =
-            serde_json::from_value(result["view"].clone()).map_err(|e| e.to_string())?;
+            serde_json::from_value(result["view"].take()).map_err(|e| e.to_string())?;
         if recognition.words.len() > 4096 {
             return Err("too many OCR words".into());
         }
@@ -271,34 +360,156 @@ mod tests {
         Ok(())
     }
 
-    #[derive(Debug)]
-    struct Partial;
+    use crate::{artifacts::text::TextSource as _, view_cache::ViewCache};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-    impl Component for Partial {
-        fn invoke(&self, request: Value) -> Result<Value, String> {
-            assert!(request["data_base64"].is_string());
+    const IMAGE: &[u8] = b"\x89PNG\r\n\x1a\nprivate";
+
+    #[derive(Debug, Default)]
+    struct Reader {
+        calls: AtomicUsize,
+        model: Option<&'static str>,
+        failures: bool,
+    }
+
+    impl Component for Reader {
+        fn ocr_cache_dependencies(&self, _: &Cancellation) -> Result<Option<Value>, String> {
+            Ok(self.model.map(Value::from))
+        }
+
+        fn invoke(&self, request: Value, _: &Cancellation) -> Result<Value, String> {
+            let call = self.calls.fetch_add(1, Relaxed);
+            assert!(call < 12);
+            let mut result = json!({"complete":true,"snapshot":request["snapshot"],"schema":"recognition@1",
+                "view":{"width":2,"height":1,"words":[{"text":"private","line":1,
+                    "bounds":{"x":1,"y":0,"width":1,"height":1}}]}});
+            if self.failures {
+                match call {
+                    0 => return Err("trap".into()),
+                    1 => result["complete"] = json!(false),
+                    2 => result["snapshot"] = json!("stale"),
+                    3 => result["schema"] = json!("other"),
+                    4 => result["view"]["words"][0]["bounds"]["width"] = json!(2),
+                    5 => {
+                        result["view"]["words"] =
+                            json!(vec![result["view"]["words"][0].clone(); 4097]);
+                    }
+                    _ => {}
+                }
+            }
             Ok(
-                json!({"id":"ocr","request":1,"version":"1.0.0","protocol":2,"export":"glyph",
-                "result":{"complete":false,"snapshot":request["snapshot"],"schema":"recognition@1",
-                    "view":{"width":1,"height":1,"words":[]}}}),
+                json!({"id":"ocr","request":1,"version":"1.0.0","protocol":2,
+                "export":request["export"],"result":result}),
             )
         }
     }
 
-    #[test]
-    fn incomplete_ocr_is_not_a_clean_empty_transcript() -> Result<(), serde_json::Error> {
-        let worker = Worker {
-            manifest: serde_json::from_value(json!({"id":"ocr","version":"1.0.0","protocol":2}))?,
-            directory: std::path::PathBuf::new(),
-            timeout: Duration::from_secs(1),
-        };
-        let backend = ComponentOcr {
-            worker,
+    fn component(reader: Arc<Reader>) -> Result<ComponentOcr, String> {
+        let mut manifest: Manifest =
+            serde_json::from_value(json!({"id":"ocr","version":"1.0.0","protocol":2}))
+                .map_err(|e| e.to_string())?;
+        manifest.component_digest = Some("a".repeat(64));
+        Ok(ComponentOcr {
+            worker: Worker {
+                manifest,
+                directory: std::path::PathBuf::new(),
+                timeout: Duration::from_secs(1),
+            },
             export: "glyph".into(),
-            transport: Arc::new(Partial),
+            transport: reader,
+        })
+    }
+
+    #[test]
+    fn component_ocr_retries_until_valid_and_restores_evidence() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let reader = Arc::new(Reader {
+            model: Some("model"),
+            failures: true,
+            ..Reader::default()
+        });
+        let ocr = component(reader.clone())?;
+        let open = || ViewCache::new(dir.path(), "test", Duration::from_secs(60));
+        let check = || {
+            ocr.backend(Some(open()), &Cancellation::default())
+                .recognize(IMAGE, "eng")
         };
-        let outcome = backend.recognize(b"\x89PNG\r\n\x1a\n", "eng");
-        assert!(matches!(outcome,Err(e) if e.contains("incomplete OCR")));
+        for _ in 0..6 {
+            assert!(check().is_err());
+        }
+        let first = check()?;
+        let hit = check()?;
+        assert_eq!(reader.calls.load(Relaxed), 7);
+        assert_eq!(hit.source(), "private");
+        assert_eq!(hit.original_snapshot()?, Snapshot::new(IMAGE));
+        assert_eq!(hit.words()[0].bounds, first.words()[0].bounds);
+        assert_eq!(hit.words()[0].span, first.words()[0].span);
+        let backend = ocr.backend(Some(open()), &Cancellation::default());
+        assert!(backend.recognize(b"bad", "eng").is_err());
+        let mut large = IMAGE.to_vec();
+        large.resize((8 << 20) + 1, 0);
+        assert!(backend.recognize(&large, "eng").is_err());
+        assert_eq!(reader.calls.load(Relaxed), 7);
+        let other = tempfile::tempdir().map_err(|e| e.to_string())?;
+        for cache in [
+            ViewCache::new(other.path(), "test", Duration::from_secs(60)),
+            ViewCache::new(dir.path(), "other", Duration::from_secs(60)),
+            ViewCache::new(dir.path(), "test", Duration::ZERO),
+        ] {
+            ocr.backend(Some(cache), &Cancellation::default())
+                .recognize(IMAGE, "eng")?;
+        }
+        assert_eq!(reader.calls.load(Relaxed), 10);
+        Ok(())
+    }
+
+    #[test]
+    fn component_ocr_reuses_only_identified_dependencies() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let mut cache = ViewCache::new(dir.path(), "test", Duration::from_secs(60));
+        let diagnostics = crate::cache_diagnostics::Diagnostics::new([1; 32], "test");
+        cache.diagnostics = Some(diagnostics.clone());
+        let reader = Arc::new(Reader {
+            model: Some("first"),
+            ..Reader::default()
+        });
+        let mut ocr = component(reader.clone())?;
+        let run = |ocr: &ComponentOcr, image: &[u8], language: &str| {
+            ocr.backend(Some(cache.clone()), &Cancellation::default())
+                .recognize(image, language)
+        };
+        run(&ocr, IMAGE, "eng")?;
+        run(&ocr, IMAGE, "eng")?;
+        run(&ocr, IMAGE, "fra")?;
+        run(&ocr, b"\xff\xd8\xff", "eng")?;
+        ocr.export = "other".into();
+        run(&ocr, IMAGE, "eng")?;
+        ocr.worker.manifest.component_digest = Some("b".repeat(64));
+        run(&ocr, IMAGE, "eng")?;
+        assert_eq!(reader.calls.load(Relaxed), 5);
+        let mut renamed = ocr.clone();
+        renamed.worker.manifest.id = "different".into();
+        assert!(run(&renamed, IMAGE, "eng").is_err());
+        let mut updated = ocr.clone();
+        updated.worker.manifest.version = "2.0.0".into();
+        assert!(run(&updated, IMAGE, "eng").is_err());
+        assert_eq!(reader.calls.load(Relaxed), 7);
+        ocr.transport = Arc::new(Reader {
+            model: Some("second"),
+            ..Reader::default()
+        });
+        run(&ocr, IMAGE, "eng")?;
+        ocr.transport = Arc::new(Reader::default());
+        run(&ocr, IMAGE, "eng")?;
+        ocr.worker.manifest.component_digest = None;
+        ocr.transport = reader;
+        run(&ocr, IMAGE, "eng")?;
+        assert_eq!(cache.statistics(), (1, 8, 2));
+        let report = diagnostics.report().to_string();
+        for outcome in ["hit", "absent", "unsupported"] {
+            assert!(report.contains(outcome));
+        }
+        assert!(!report.contains("private"));
         Ok(())
     }
 
@@ -320,7 +531,7 @@ mod tests {
             extractors.install_ocr(ComponentOcr {
                 worker,
                 export: export.into(),
-                transport: Arc::new(Partial),
+                transport: Arc::new(Reader::default()),
             })?;
             let resolved = extractors.get("image-ocr").ok_or("missing OCR")?;
             assert!(resolved.executable.is_none());

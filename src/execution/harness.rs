@@ -68,13 +68,14 @@ impl ExpectedStop {
             return Err("stop requires a rule and nonblank reason_contains".into());
         }
         if self.status == StopStatus::Incomplete {
-            if self.set.as_ref().is_none_or(|s| s.trim().is_empty())
-                || self.member.as_deref().is_none_or(|p| !is_below(p))
+            if self.set.is_some() != self.member.is_some()
+                || self.set.as_ref().is_some_and(|s| s.trim().is_empty())
+                || self.member.as_deref().is_some_and(|p| !is_below(p))
                 || self.input.is_some()
                 || self.target.is_some()
             {
                 return Err(
-                    "incomplete requires set and relative member, without input or target".into(),
+                    "incomplete takes both set and relative member for collection or neither for comparison, without input or target".into(),
                 );
             }
         } else if self.set.is_some()
@@ -97,6 +98,7 @@ impl ExpectedStop {
         let scope = match (&self.set, &self.member, &self.input, &self.target) {
             (Some(set), Some(path), _, _) => format!(" set {set} member {}", path.display()),
             (_, _, Some(input), Some(target)) => format!(" input {input} target {target}"),
+            _ if self.status == StopStatus::Incomplete => " comparison".into(),
             _ => String::new(),
         };
         let mut details = vec![format!(
@@ -104,6 +106,12 @@ impl ExpectedStop {
             self.rule, self.status, self.reason_contains
         )];
         for record in report.file_sets() {
+            for reason in &record.comparison_errors {
+                details.push(format!(
+                    "actual {} Incomplete comparison with reason {reason:?}",
+                    record.rule
+                ));
+            }
             for (name, member, reason) in member_errors(record) {
                 details.push(format!(
                     "actual {} Incomplete set {name} member {} with reason {reason:?}",
@@ -126,6 +134,18 @@ impl ExpectedStop {
                 || self.status != StopStatus::Incomplete
             {
                 return false;
+            }
+            if self.member.is_none() {
+                let [reason] = record.comparison_errors.as_slice() else {
+                    return false;
+                };
+                if !record.sets.values().all(|set| set.complete)
+                    || !reason.contains(&self.reason_contains)
+                {
+                    return false;
+                }
+                matched = true;
+                continue;
             }
             let mut errors = member_errors(record);
             let Some((name, member, reason)) = errors.next() else {
@@ -644,6 +664,7 @@ impl Suite {
                     ));
                 }
                 if let Some(files) = &case.files
+                    && !(stop.status == StopStatus::Incomplete && stop.member.is_none())
                     && !files.iter().any(|f| {
                         Some(member_path(&f.path)) == stop.member.as_deref().map(member_path)
                     })

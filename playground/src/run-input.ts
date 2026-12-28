@@ -23,7 +23,6 @@ export async function runInput(
   catalog: CatalogRule[],
   key: string,
   shouldUseChrome: boolean,
-  baseline: string | undefined,
   others: SourceFile[],
   client: WorkerClient,
   signal: AbortSignal,
@@ -60,8 +59,6 @@ export async function runInput(
   const options = {
     path: input.name,
     extracted_text: ['images', 'audio', 'documents'].includes(input.kind),
-    baseline: baseline || undefined,
-    generate_baseline: !baseline,
     project: references
       ? {
           ...input.project,

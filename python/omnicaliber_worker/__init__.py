@@ -542,9 +542,14 @@ class Invocation(_TargetCount):
         return field
 
     def finding(
-        self, message: str, *evidence: Field | Evidence, code: str | None = None
+        self,
+        message: str,
+        *evidence: Field | Evidence,
+        code: str | None = None,
+        prose_range: tuple[int, int] | None = None,
     ) -> Finding:
-        return Finding(message, evidence, code)
+        """Optionally narrow the first prose segment to a Python character range."""
+        return Finding(message, evidence, code, prose_range)
 
     def outcome(
         self, input_name: str, target: str, reason: str, status: str = "inconclusive"
@@ -569,13 +574,31 @@ class Invocation(_TargetCount):
                 raise ValueError("a missing field cannot anchor a finding")
             if self._evidence.get((evidence.input, evidence.alias)) is not evidence:
                 raise ValueError("evidence belongs to another invocation")
+        refs: list[dict] = [
+            {"input": item.input, "identity": item.identity, "fact": item.alias}
+            for item in finding.evidence
+        ]
+        if finding.prose_range is not None:
+            first = finding.evidence[0]
+            projection = self._projection(first.input, "omnicaliber/mapped-prose@1")
+            segment = next(s for s in projection["segments"] if s["id"] == first.alias)
+            text = segment["text"]
+            start, end = finding.prose_range
+            if (
+                type(start) is not int
+                or type(end) is not int
+                or not 0 <= start < end <= len(text)
+            ):
+                raise ValueError("invalid prose range")
+            base = segment["span"]["start"]
+            refs[0]["span"] = {
+                "start": base + len(text[:start].encode()),
+                "end": base + len(text[:end].encode()),
+            }
         return {
             "message": finding.message,
             **({"code": finding.code} if finding.code is not None else {}),
-            "facts": [
-                {"input": item.input, "identity": item.identity, "fact": item.alias}
-                for item in finding.evidence
-            ],
+            "facts": refs,
         }
 
     def result(
@@ -703,6 +726,7 @@ class Finding:
     message: str
     evidence: tuple[Field | Evidence, ...]
     code: str | None = None
+    prose_range: tuple[int, int] | None = None
 
 
 class Facts(Invocation):

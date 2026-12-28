@@ -433,17 +433,19 @@ Planning and `--no-cache` bypass reads and writes. A new view can still
 reuse an identical model request under the
 [decision contract](decisions.md#persistent-decision-cache).
 
-| Input                                           | What a hit avoids                                                | What still runs                                               |
-| ----------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------- |
-| Markdown and MDX                                | Decoding prose, measuring words and building the source map      | Parsing the current document and applying its field selection |
-| HTML                                            | Walking the parsed tree for prose, code and suppression comments | Parsing the current tree                                      |
-| PDF and DOCX images                             | Extracting embedded images or rendering PDF pages                | Applying the current rules to each occurrence                 |
-| OCR commands and Tesseract                      | Recognizing the same image again                                 | Linking words and boxes to the current parent                 |
-| Other inputs, component OCR and worker adapters | No persistent view reuse                                         | The host runs the configured adapter                          |
+| Input                                | What a hit avoids                                                | What still runs                                               |
+| ------------------------------------ | ---------------------------------------------------------------- | ------------------------------------------------------------- |
+| Markdown and MDX                     | Decoding prose, measuring words and building the source map      | Parsing the current document and applying its field selection |
+| HTML                                 | Walking the parsed tree for prose, code and suppression comments | Parsing the current tree                                      |
+| PDF and DOCX images                  | Extracting embedded images or rendering PDF pages                | Applying the current rules to each occurrence                 |
+| Command, Tesseract and component OCR | Recognizing the same image again                                 | Linking words and boxes to the current parent                 |
+| Audio commands                       | Transcribing the recording                                       | Validating cues and binding them to the current recording     |
+| Other inputs and worker adapters     | No persistent view reuse                                         | The host runs the configured adapter                          |
 
 The key shall cover the exact source bytes, view kind, cache format, core
 version and namespace. Include the selected frontmatter fields for Markdown
 and MDX. For image dependencies see [image extraction](images.md#reuse-of-images-and-ocr).
+For command and model changes see [audio transcription](audio.md#audio-in-check).
 Increment the cache format when a change to an adapter or its dependencies
 can change extraction within a release.
 
@@ -473,7 +475,7 @@ trust boundaries. A namespace partitions lookups and grants no access rights.
 
 Store views under `--cache-dir` in `views`. The lookup key includes the
 storage format version so incompatible source mappings cannot be reused. Entries can contain prose,
-comments, source ranges, OCR words and normalized pictures. Digests detect
+comments, source ranges, transcripts, OCR words and normalized pictures. Digests detect
 accidental damage. They do not encrypt the data or authenticate writers.
 Use only trusted writers, even for public inputs. Delete the directory
 to erase stored views. Expiration limits reuse and does not guarantee deletion.
@@ -494,6 +496,12 @@ entries above 8 MiB. Report hits, misses and skipped operations under the
 skipped. An unavailable cache must leave extraction available. The decision
 cache retains its own error policy and cost accounting.
 
+PDF and DOCX text extraction still runs on each check. Reusing those results
+requires preserving page errors and mapping gaps. Component OCR needs a key
+that covers the component and its model dependencies. Workers that perform
+their own inference can use the [local worker cache](rules.md#local-worker-cache)
+when the host grants access.
+
 ### Alternatives for derived data
 
 [Bazel](https://bazel.build/remote/caching) separates action results from
@@ -509,3 +517,144 @@ what OmniCaliber needs to verify.
 | Cost                            | A hit avoids extraction. A miss need not incur a model charge.                                    | Reuse a validated sample before budget admission. Apply current thresholds afterward.                         |
 | Concurrency                     | Use local slot locks and atomic writes. A shared build service would add a deployment dependency. | Keep the existing per-request coalescing for paid work. Independent processes can both submit a cold request. |
 | Operations                      | Bound disk use with replaceable slots. Avoid a remote store and a separate garbage collector.     | Keep the existing decision database, expiry and ledger. A second response store would split savings reports.  |
+
+### Cache metadata for step outputs
+
+Every [command extractor](cli.md#command-cache-keys-and-output-metadata)
+can supply a fingerprint for dependencies beyond the input. The host
+combines it with the exact input and settings before lookup. A storage
+veto and optional maximum age travel alongside the returned value. Keep OCR
+words, transcript cues and other views independent of storage. The same
+transcript can come from a local model or a service that forbids storage.
+
+A hit skips the step. Anything that could rule out a hit must therefore
+be available before execution. A veto on a fresh result can prevent a
+write, but it arrives too late to block a read.
+
+#### What the host already knows
+
+[Rule locality](rules.md#rule-locality-and-incremental-execution) bounds
+file dependencies. A [worker declaration](rules.md#declaring-worker-dependencies)
+records the values used in a completed check for run comparison. Neither
+identifies the model a command will load next.
+
+- [ViewCache::reuse_as](../../src/view_cache.rs) separates the key
+  from the callbacks that restore a value and select its reusable part.
+  The entry carries its creation time and lifetime. A partial view can
+  still supply evidence to the current check.
+- [Decisions](decisions.md#persistent-decision-cache) reuse a validated
+  sample for the same endpoint, request and namespace, even if a new call
+  could give a different answer. Changing a threshold reapplies it to the
+  sample. Host-managed worker decisions follow this path too.
+- For [direct worker calls](rules.md#local-worker-cache), the worker
+  selects the source, revision and read and write lifetimes. The host
+  controls the grant, partition, clock and size limits. Only the worker
+  can validate the contents of its opaque value. The
+  [direct model example](../../examples/plugins/README.md#reuse-a-model-observation)
+  keys the observation by exact request, model revision, prompt, options
+  and visibility within that grant.
+
+#### Who decides at each step
+
+Share the following rules across caches. Keep their keys, validators and
+stores separate.
+
+1. **Before lookup**, the rule or derivation author names the dependencies
+   and says whether a previous sample suffices or each call needs fresh
+   evidence. The configured backend or export supplies the settings
+   and identity required for that choice. For exact extraction with an
+   external model, verify the pinned revision. For a decision sample,
+   the requested model ID suffices with the rest of the decision key.
+   An unchanged provider alias can still hit after a model update.
+   Change the namespace to require a new sample.
+   The host checks approval, input limits and
+   storage scope, then combines verified identities with the exact inputs.
+   Check retention restrictions here too. A deterministic flag alone
+   cannot identify a model. Skip reads and writes when the caller needs
+   fresh evidence or a required identity is missing, contradictory or
+   unverifiable. Run approved work normally. Refused execution
+   stays refused even if an entry exists.
+2. **Before storage**, the producer can forbid storage or shorten the
+   lifetime for this output. Omission adds no restriction to an established
+   policy and grants no permission where policy is unknown. A veto wins.
+   For example, a step with a one-hour limit can return a transcript with
+   a ten-minute limit. Store the shorter limit beside the transcript.
+   Reject storage if observed dependencies disagree with the lookup key.
+   Keep failures, gaps and valid findings visible. Only store a complete
+   value that passes its own validator. The host enforces source access
+   restrictions and can always decline storage.
+3. **On a hit**, check the full identity and require age below both the
+   stored and current limits. Use the shortest applicable host, author
+   and output lifetime at write time. A stricter reader takes effect
+   immediately. Reads never extend expiry. Reject an unknown age or a
+   clock before the write. Validate again and rebuild findings against
+   current inputs. A bad view can be rebuilt. A corrupt decision must
+   fail because automatic recovery could spend money.
+
+A step veto applies to its own entry. A source restriction follows the
+data. If a service forbids retaining a transcript, the host must also
+prevent caching prose extracted from its cues. Enforce this through
+host policy for every affected store. Use `--no-cache` when the host
+cannot establish those permissions.
+
+Planning and `--no-cache` still bypass reuse. Keep the separate
+[worker grant](cli.md#worker-storage) because arbitrary worker values may
+contain private data. Built-in lifetime and namespace settings do not
+govern that store. Expiry alone never guarantees erasure.
+
+#### What changes a hit
+
+**Embedded OCR.** Keep the [component OCR default](images.md#reuse-of-images-and-ocr).
+The approved component digest covers embedded weights. A new model changes
+the digest. The same image in a different document can reuse recognition
+when component identity, export, language and limits still match. Check
+the component loads first, then validate the stored words and boxes and
+attach them to the current page.
+
+**Command OCR and [audio transcription](audio.md#audio-in-check).**
+A wrapper can switch from model A to B without changing its executable.
+Use `cache_key: "provider"` and include the active revision in the
+provider fingerprint. If the wrapper can only identify the model after
+execution, select `cache_key: "disabled"`. Without a declaration the host
+only knows the executable and settings. Change `--cache-namespace` or
+clear `views` after a hidden dependency changes.
+A shorter lifetime still permits the wrong model within that interval.
+For audio, recheck cue timing and coverage against the current recording.
+
+**A worker checking published releases.** With a grant, key the list by
+registry, package, visibility and selection revision. Exclude credentials.
+Write a validated list for five minutes. At age two minutes a reader
+allowing one minute must fetch again, even if the file hasn't changed.
+Without a grant, fetch directly. On explicit refresh bypass the old list
+even if invalidation fails. If the fetch fails, report the incomplete
+check and retain independent findings. Never infer a missing release.
+
+Use [individual diagnostics](cli.md#individual-cache-diagnostics) on a
+single input to compare extractor fingerprints and distinguish a bypass
+from expiry or a failed write. Workers can inspect `cache_enabled` and
+callback statuses such as `expired`. An unchanged fingerprint cannot
+reveal a hidden model switch.
+
+#### Which precedents to follow
+
+Follow [Gradle](https://docs.gradle.org/current/userguide/build_cache_concepts.html)
+in declaring inputs before a task runs. Reject repeatability as a universal
+requirement because a decision can legitimately reuse a previous sample.
+
+Follow [Prefect](https://docs.prefect.io/v3/concepts/caching) in keeping
+expiration alongside the result. Reject its default inclusion of the flow
+run ID because a fresh check should reuse unchanged work across runs.
+
+Follow [HTTP caching](https://www.rfc-editor.org/rfc/rfc9111.html) in
+letting the response restrict storage and freshness. Reject heuristic
+freshness for external observations. The caller decides whether a
+minute-old release list suffices for this check.
+
+#### Draft: carrying source restrictions between steps
+
+Issue 1287
+also considers source restrictions that a producer discovers at runtime.
+A future host could carry those limits with each output, restore them on
+hits and apply the stricter of stored and current restrictions downstream.
+Skip reuse if the host cannot recover those limits. A per-entry lifetime
+alone cannot enforce a deletion deadline.

@@ -25,6 +25,7 @@ test('one example picker loads content and check presets; uploads preserve setti
   await expect(page.locator('input[value="omnicaliber/numeric-bound"]')).toHaveCount(0);
   await expect(page.locator('input[value="omnicaliber/em-dash-frequency"]')).toBeChecked();
   await expect(page.locator('#editor')).toHaveValue(/A clean document/);
+  await expect(page.locator('.input-toolbar')).toContainText('Add {{customer_name}}');
 });
 
 test('mobile workflow fits and remains keyboard accessible', async ({page}) => {
@@ -82,13 +83,58 @@ test('native workflows leave the current browser run intact', async ({page}) => 
 
 test('a records example restores its workflow after a JSON upload', async ({page}) => {
   await page.goto('./');
+  await expect(page.locator('#upload-limits')).toBeVisible();
   await page.locator('#files').setInputFiles({
     name: 'data.json', mimeType: 'application/json', buffer: Buffer.from('{}'),
   });
   await expect(page.locator('#record-source')).toHaveValue('{}');
+  await expect(page.locator('.run-toolbar')).toContainText('No selected check can run');
+  await expect(page.locator('#run-checks')).toBeDisabled();
+  await page.locator('.check-picker > summary').click();
+  await page.locator('input[value="omnicaliber/numeric-bound"]').check();
+  await expect(page.locator('#run-checks')).toBeEnabled();
+  await expect(page.locator('.run-toolbar')).not.toContainText('No selected check can run');
   await page.locator('.native-examples > summary').click();
   const picker = page.getByRole('combobox', {name: 'Native workflow'});
   await picker.selectOption('suites');
   await page.locator('#examples').selectOption('records');
   await expect(picker).toHaveValue('records');
+});
+
+test('one wording rule maps prose, comment and OCR views back to their originals', async ({page}) => {
+  test.setTimeout(90000);
+  await page.goto('./');
+  const quick = page.getByRole('region',{name:'Quick examples'}).getByRole('button');
+  await expect(quick.first()).toHaveText('One rule, three views');
+  await expect(quick.first()).toHaveAttribute('aria-pressed','true');
+  const ids = await page.locator('#examples option:enabled').evaluateAll(options => options.map(option => option.value));
+  expect(ids.slice(0,6)).toEqual(['views','claims','scanned','relationships','markdown','sync-code']);
+  expect(new Set(ids).size).toBe(ids.length);
+  await expect(page.locator('#examples')).toHaveValue('views');
+  await expect(page.locator('#baseline-settings, #exports')).toHaveCount(0);
+  await page.locator('#run-checks').click();
+  await expect(page.locator('.run-toolbar')).toContainText('Run finished',{timeout:80000});
+  for (const name of ['offer.md','offer.rs','brand-ad.png']) {
+    await page.locator('.file-queue').getByRole('button',{name}).click();
+    await expect(page.locator('.finding')).toHaveCount(1);
+    await expect(page.locator('.finding')).toContainText('aims for');
+    await page.locator('.finding').click();
+    if (name.endsWith('.png')) {
+      await expect(page.locator('.image-evidence rect')).not.toHaveCount(0);
+    } else {
+      await expect(page.locator('#source mark')).toHaveText('guarantees');
+    }
+  }
+});
+
+test('claim inspection works without a model and reports the skipped assessment', async ({page}) => {
+  await page.addInitScript(()=>{delete globalThis.DecisionModel;});
+  await page.goto('./');
+  await page.getByRole('button',{name:'Inspect a claim'}).click();
+  await page.locator('#run-checks').click();
+  await expect(page.locator('.finding')).toContainText('capital city');
+  await page.getByRole('tab',{name:'Semantic overlay',exact:true}).click();
+  await expect(page.locator('.overlay-panel')).toContainText('remain unverified');
+  await page.getByRole('button',{name:'View Claim properties',exact:true}).click();
+  await expect(page.locator('#concept-detail')).toContainText('Not evaluated');
 });

@@ -1621,6 +1621,22 @@
           "additionalProperties": false,
           "description": "Glossary text and the minimum model score that produces a finding.",
           "properties": {
+            "candidate_contains": {
+              "description": "Judge only sentences containing any listed substring, ignoring case.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "context_radius": {
+              "description": "Unsuppressed sentences on each side. Omit for the whole document.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "glossary": {
               "description": "Definitions and exceptions supplied by the project.",
               "type": "string"
@@ -1707,8 +1723,56 @@
       "type": "object"
     },
     "omnicaliber/unslop-decision-model": {
+      "$defs": {
+        "Context": {
+          "enum": [
+            "sentence",
+            "paragraph"
+          ],
+          "type": "string"
+        },
+        "DetectorOptions": {
+          "additionalProperties": false,
+          "properties": {
+            "candidate_contains": {
+              "default": [],
+              "description": "Select sentences containing any listed substring, ignoring case. Empty selects all.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "threshold": {
+              "description": "Count a match at or above this score. Omit to keep the detector default.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
+      "properties": {
+        "context": {
+          "$ref": "#/properties/omnicaliber~1unslop-decision-model/$defs/Context",
+          "default": "sentence",
+          "description": "Interpret the sentence alone or with unsuppressed prose in its block."
+        },
+        "detectors": {
+          "additionalProperties": {
+            "$ref": "#/properties/omnicaliber~1unslop-decision-model/$defs/DetectorOptions"
+          },
+          "description": "Omit to use all detectors. Otherwise only the named detectors run.",
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
       "title": "Options",
       "type": "object"
     },

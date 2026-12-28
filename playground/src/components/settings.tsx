@@ -1,63 +1,5 @@
-import { download } from '../files';
-import type { LintResult } from '../types';
 import type { Playground } from '../use-playground';
 import { LocalAIHelp } from './local-ai-status';
-export function ExportSettings({ model }: { model: Playground }) {
-  const filename = `'${model.file.name.replaceAll("'", String.raw`'\''`)}'`;
-  // The extension selects the reader, as it does in the page.
-  const cli = `omnicaliber check --config omnicaliber.json${model.baseline ? ' --baseline baseline.json' : ''} -- ${filename}`;
-  const remote = model.settings.enabled.some((id) =>
-    model.requiresProvider(id),
-  );
-  return (
-    <div>
-      <p class="hint">
-        Download native rule configuration for the active file. Findings exports
-        include all loaded files, errors, and extraction evidence.
-      </p>
-      {(model.file.kind === 'text' || model.file.kind === 'records') && (
-        <pre id="cli">
-          {cli}
-          {remote
-            ? '\n# Provide OPENROUTER_API_KEY separately in your environment.'
-            : ''}
-        </pre>
-      )}
-      <button
-        type="button"
-        id="download-config"
-        disabled={Object.values(model.config?.rules ?? {}).every(
-          (rule) => rule?.enabled === false,
-        )}
-        onClick={() => download('omnicaliber.json', model.config)}
-      >
-        Download configuration
-      </button>
-      <button
-        type="button"
-        id="download-findings"
-        onClick={() =>
-          download('findings.json', {
-            configuration: model.config,
-            files: model.files.map((file) => ({
-              name: file.name,
-              result: exportFindings(model.results[file.id]?.result),
-              error: model.results[file.id]?.error ?? null,
-              skipped_ai_checks: model.results[file.id]?.skipped ?? [],
-              evidence: model.results[file.id]?.media ?? null,
-            })),
-          })
-        }
-      >
-        Download findings
-      </button>
-      <details>
-        <summary>Effective configuration</summary>
-        <pre id="configuration">{JSON.stringify(model.config, null, 2)}</pre>
-      </details>
-    </div>
-  );
-}
 export function RemoteControls({ model }: { model: Playground }) {
   return (
     <div class="remote-settings">
@@ -136,29 +78,13 @@ export function RemoteControls({ model }: { model: Playground }) {
       <details>
         <summary>Usage and accounting</summary>
         <pre id="usage">
-          {model.usage ||
-            JSON.stringify(
-              model.results[model.file.id]?.result?.accounting ?? {},
-              null,
-              2,
-            )}
+          {JSON.stringify(
+            model.results[model.file.id]?.result?.accounting ?? {},
+            null,
+            2,
+          )}
         </pre>
       </details>
     </div>
   );
-}
-
-function exportFindings(result?: LintResult) {
-  if (!result) {
-    return null;
-  }
-  return {
-    engine_version: result.engine_version,
-    findings: result.findings,
-    errors: result.errors,
-    unresolved: result.unresolved,
-    coverage: result.coverage,
-    rules: result.rules,
-    accounting: result.accounting,
-  };
 }

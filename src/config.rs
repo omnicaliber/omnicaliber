@@ -188,12 +188,43 @@ pub enum CacheScope {
 }
 
 /// Project cache policy. Only the host can grant storage to workers.
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CachePolicy {
-    /// Select a local store for native checks.
-    #[serde(default)]
-    pub scope: CacheScope,
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum CachePolicy {
+    /// Select one local store.
+    Local {
+        /// Scope for local storage.
+        #[serde(default)]
+        scope: CacheScope,
+    },
+    /// Request a named cache from the host.
+    Remote {
+        /// An identifier the host must authorize.
+        #[serde(deserialize_with = "remote_name")]
+        remote: String,
+    },
+}
+
+impl Default for CachePolicy {
+    fn default() -> Self {
+        Self::Local {
+            scope: CacheScope::Worktree,
+        }
+    }
+}
+
+fn remote_name<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    if name
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphanumeric)
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        Ok(name)
+    } else {
+        Err(serde::de::Error::custom("invalid remote cache name"))
+    }
 }
 
 /// A rule configuration. The [default rules][`Metadata::on_by_default`] that it omits
@@ -1018,7 +1049,7 @@ impl Config {
             let sets = sets
                 .iter()
                 .map(|(name, set)| {
-                    CompiledSet::new(plugins.inventory(set)?, root)
+                    CompiledSet::new(plugins.inventory(name, set)?, root)
                         .map(|set| (name.clone(), set))
                         .map_err(|error| format!("{id}: sets.{name}: {error}"))
                 })

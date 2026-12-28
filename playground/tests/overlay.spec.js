@@ -2,6 +2,7 @@ import {test, expect} from '@playwright/test';
 
 async function openClaims(page, source) {
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await expect(page.locator('#version')).toContainText('Wasm');
   await page.getByRole('tab', {name:'Edit source',exact:true}).click();
   await page.locator('#editor').fill(source);
@@ -38,12 +39,6 @@ test('automatic extraction inspects real claims with zero findings, fragments, f
   await expect(page.locator('.concept').filter({hasText:'Claim ·'})).toContainText('Another fact.');
   await page.getByRole('button', {name:'Clear source selection filter'}).click();
   await expect(page.locator('.concept').filter({hasText:'Claim ·'})).toHaveCount(2);
-  await page.locator('#exports > summary').click();
-  const downloading = page.waitForEvent('download');
-  await page.locator('#download-findings').click();
-  const stream = await (await downloading).createReadStream(); const chunks=[];
-  for await (const chunk of stream) chunks.push(chunk);
-  expect(Buffer.concat(chunks).toString()).not.toContain('"overlay"');
   expect(remoteRequests).toBe(0);
   await page.locator('.check-picker > summary').click();
   await page.locator('input[value="omnicaliber/prose-placeholder"]').check();
@@ -175,6 +170,7 @@ test('overlay showcases parser structure, properties, parents and source without
   const external = [];
   await context.route('https://example.com/**', async route => { external.push(route.request().url()); await route.abort(); });
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.getByRole('tab', {name:'Edit source',exact:true}).click();
   await page.locator('#editor').fill('# 🦀 Heading\n\nRead [the guide](https://example.com/guide "Guide").\n\n![Diagram](https://example.com/diagram.png)\n\n- One item\n\n```rust\nlet x = 1;\n```');
   await page.locator('#run-checks').click();
@@ -218,6 +214,7 @@ test('overlay showcases parser structure, properties, parents and source without
 
 test('default overlay reports engine errors and recovers after editing', async ({page}) => {
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.getByRole('tab', {name:'Edit source',exact:true}).click();
   await page.locator('#editor').fill('x'.repeat(256 * 1024 + 1));
   await page.locator('#run-checks').click();
@@ -235,6 +232,7 @@ test('default overlay reports engine errors and recovers after editing', async (
 
 test('results and semantic overlay share the source beside one inspector', async ({page}) => {
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('#run-checks').click();
   await page.locator('.finding').first().click();
   await expect(page.locator('#source mark')).not.toHaveCount(0);

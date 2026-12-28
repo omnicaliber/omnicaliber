@@ -417,6 +417,84 @@ With CLI 0.18.0 or later, run `omnicaliber test --list suite.json` to see the ca
 The command checks the suite without loading the configuration or reading fixture files.
 Run a separate command to use `--case` or `--budget`. The CLI rejects either option with `--list`.
 
+### Isolate a comparison or repeat a model check
+
+<!-- TODO(release:0.20.0): Verify that project fixtures and fresh trials shipped. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks these features, [build the CLI from `main`](/how-to/build-cli/).
+
+Keep the case path and put both files in `files`.
+This case expects a policy comparing the setting names in the README and server.
+
+```json
+{
+  "name": "document each server setting",
+  "path": "README.md",
+  "files": [
+    { "path": "README.md", "text": "APP_PORT" },
+    { "path": "config.ts", "text": "env.APP_PORT" }
+  ],
+  "expect": [{ "rule": "omnicaliber/name-sets", "lines": [] }]
+}
+```
+
+A missing peer fails the comparison even if it exists on disk.
+Workers that open files directly still see the checkout.
+
+For model rules, run `omnicaliber test suite.json --fresh-trials 3 --budget prices.json5` only after approving repeated charges.
+Set `budget_usd` for the whole run.
+Each round bypasses the host cache.
+Add `"score_threshold": 0.8` to a glossary expectation to count scores meeting that cutoff.
+Compare false alarms and misses against judged samples.
+Check failures, abstentions and budget skips before trusting a low error count.
+
+### Compare score cutoffs offline
+
+<!-- TODO(release:0.20.0): Verify that the test command includes --trial-json. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks this option, [build the CLI from `main`](/how-to/build-cli/).
+
+The glossary in `examples/docs/trials/policy.json` distinguishes the app Orbit from planetary orbits.
+Each case asks one question about one sentence.
+Run the first command only after approving the charges and checking the example prices.
+Set `OPENROUTER_API_KEY` in your shell.
+
+```sh
+omnicaliber test examples/docs/trials/suite.json --budget examples/budget.json5 \
+  --fresh-trials 3 --trial-json > trials.json
+python3 examples/docs/trials/sweep.py trials.json \
+  omnicaliber/ubiquitous-language-decision-model terminology 0.5 0.8 0.95
+```
+
+Check the test exit code before running Python.
+A mismatch can still produce useful scores.
+The CLI writes test failures and the cost ledger to standard error.
+
+For each round, `--trial-json` writes one row per expectation with `lines` or `findings`.
+If the only expectation is `out_of_scope`, the test can pass with exit code 0 and an empty array (`[]`).
+Check that the array contains the cases and rules that you want to measure.
+
+Each JSON row gives the case, rule, round, expected label, outcome, decision count and scores.
+
+For batched reviews, inspect each entry in `decisions`.
+Its `answers` list pairs each question with a score.
+Match `request_id` to the ledger for that run.
+Glossary and Unslop decisions include the document word count and a byte range in extracted prose.
+The end offset is exclusive.
+Other decisions have a null `target`.
+
+The Python script compares cutoffs without calling the model.
+It counts each judged round once and lists excluded rounds by reason.
+Precision and recall use judged rounds only.
+The denominator for `share_of_all_positives` also includes excluded rounds labeled as violations.
+A zero denominator gives `null`.
+
+The script rejects judgments with multiple decisions or questions.
+Use a single target per case because a rule label covers the whole case.
+Repeated rounds measure variation on these examples. Use separate cases to evaluate a new cutoff.
+
 ### Preview configured references
 
 Run `omnicaliber reference preview post.md --project project.json` to inspect configured matches.
@@ -498,7 +576,8 @@ Keep the finding expectation. Both assertions must pass. Supply the title and th
 
 Use a stable error token or a distinctive part of the reason. The match is case-sensitive.
 For a named target, include both `input` and `target`. Use `inconclusive` for insufficient evidence.
-For a [file comparison](/how-to/python-rule/#test-an-incomplete-comparison), name the set and member.
+For a [collection error](/how-to/python-rule/#test-an-incomplete-comparison), use `incomplete` and name the set and member.
+See [comparison errors](/how-to/python-rule/#when-every-file-loads) for cases where every file loads.
 
 The command shows the error even when the case passes. A second error fails the case.
 
@@ -520,6 +599,26 @@ To save the files and check them, follow the [ticket example](/how-to/remote-con
 To inspect a collection, add `--enumerate` and supply the collection URL.
 The plugin must list the fetcher in `enumerators`.
 This command prints the inventory and leaves deferred resources for the batch command.
+
+## Inspect a semantic view
+
+<!-- TODO(release:0.20.0): Verify that semantic view bindings and preview shipped. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks these features, [build the CLI from `main`](/how-to/build-cli/).
+
+Run a trusted provider on one configured role with `plugin preview-view BINDING ROLE [--config FILE]`.
+Try the [route example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#inspect-a-collector-before-writing-a-comparison) in `examples/file-sets`.
+
+```sh
+printf '# endpoint PUT /users\n' > server.py
+omnicaliber plugin preview-view api python --config roles.json
+```
+
+The command runs collection without comparison. JSON lists the provider, role, member paths, occurrences and byte spans.
+Exit 0 includes a complete result with no occurrences.
+On exit 2, inspect both the top-level errors and each member's errors.
+Partial results retain valid occurrences. Configuration errors go to standard error.
 
 ## Find a case and inspect declarations
 
@@ -872,6 +971,31 @@ Use `--accounting-report` to save the details of each attempt, even if a rule fa
 ```sh
 omnicaliber check --budget budget.json5 --accounting-report costs.json docs
 ```
+
+### Sentence selection counts
+
+<!-- TODO(release:0.20.0): Verify that glossary and Unslop selection counts shipped. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks these fields, [build the CLI from `main`](/how-to/build-cli/).
+
+For [glossary checks](/how-to/configure-rules/#limit-a-glossary-check-to-specific-terms) and [Unslop](/how-to/configure-rules/#select-unslop-questions-for-release-notes),
+the plan and accounting report include `selections`.
+Each record identifies the input in `context.artifact` and the rule in `context.rule_id`.
+
+- `selected` counts sentences chosen before cache lookup and budget checks.
+- `excluded` counts sentences outside the filter. They can still supply context.
+- `suppressed` counts sentences removed from both judgment and context.
+- `filtered` indicates a substring filter or a restriction on the enabled detectors.
+- `context_kind` identifies the evidence scope.
+  Glossary checks use `document` or `window`. Unslop uses `sentence` or `paragraph`.
+- `context_radius` gives the number of neighbors per side for a window. Other scopes report `null`.
+- `question_counts` shows how often the rule selected each enabled question.
+  Several questions about the same sentence can share one request.
+
+For example, a cached judgment counts toward `selected` and adds no paid request.
+Check `entries` for attempts and `budget_skipped` for refusals.
+A plan with no matches tells you nothing about the excluded sentences.
 
 ## Text output
 

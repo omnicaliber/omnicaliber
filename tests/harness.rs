@@ -39,6 +39,12 @@ async fn file_set_examples_pass_in_one_suite() {
 }
 
 #[tokio::test]
+async fn file_set_consistency_examples_pass() {
+    let outcome = run_suite("../file-sets/consistency.cases.json").await;
+    assert!(outcome.passed(), "{:?}", outcome.cases);
+}
+
+#[tokio::test]
 async fn python_fix_suite_applies_safe_fixes() {
     // Exercises the full fix path (ADR 0018): the worker declares a safe fix, the
     // protocol carries it, the host remaps edits to source spans, and the engine
@@ -72,6 +78,13 @@ async fn javascript_and_typescript_suites_pass_every_case() {
         let outcome = run_suite(suite).await;
         assert!(outcome.passed(), "{suite}: {:?}", outcome.cases);
     }
+    let mut suite = Suite::load(&examples().join("../file-sets/consistency.cases.json")).unwrap();
+    suite.config = "typescript-consistency.json".into();
+    let outcome = suite
+        .run(common::registry(), None, &Cancellation::default())
+        .await
+        .unwrap();
+    assert!(outcome.passed(), "{:?}", outcome.cases);
 }
 
 #[tokio::test]

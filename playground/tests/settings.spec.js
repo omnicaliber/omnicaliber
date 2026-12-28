@@ -1,16 +1,10 @@
 import {test, expect} from '@playwright/test';
 
-async function exported(page,name){
-  const pending=page.waitForEvent('download');
-  await page.getByRole('button',{name,exact:true}).click();
-  const stream=await(await pending).createReadStream();const chunks=[];
-  for await(const chunk of stream)chunks.push(chunk);
-  return JSON.parse(Buffer.concat(chunks).toString());
-}
 const row=(page,id)=>page.locator(`[data-rule="omnicaliber/${id}"]`);
 
 test('shared catalog shows applicability and validates options before running',async({page})=>{
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('.check-picker > summary').click();
   await expect(row(page,'em-dash-frequency')).toContainText('Active');
   await expect(row(page,'no-em-dash').locator('input[type=checkbox]')).not.toBeChecked();
@@ -20,6 +14,8 @@ test('shared catalog shows applicability and validates options before running',a
   await expect(page.locator('.check-list')).toHaveCount(1);
   await expect(page.getByRole('heading',{name:/Not applicable/})).toHaveCount(0);
   await expect(row(page,'numeric-bound')).toBeVisible();
+  await expect(row(page,'unused-suppression')).toHaveCount(0);
+  await expect(row(page,'suppression-reason')).toHaveCount(0);
   await expect(row(page,'numeric-bound')).toHaveClass(/not-applicable/);
   await expect(row(page,'numeric-bound')).toContainText('Requires JSON');
   await expect(row(page,'numeric-bound').locator('.rule-scope')).toHaveText('Applies to: JSON, JSONL, YAML, CSV · records');
@@ -54,37 +50,11 @@ test('shared catalog shows applicability and validates options before running',a
   await page.getByRole('button',{name:'Close settings',exact:true}).click();
   await page.locator('#run-checks').click();
   await expect(page.locator('.finding .severity')).toHaveText('error');
-  await page.locator('#exports > summary').click();
-  const config=await exported(page,'Download configuration');
-  expect(config.rules['omnicaliber/preferred-terms']).toEqual({severity:'error',options:{terms:{legacy:'current'}}});
-});
-
-test('baselines round-trip and remain scoped to each file after explicit runs',async({page})=>{
-  await page.goto('./');
-  await page.locator('#files').setInputFiles(['first.md','second.md'].map(name=>({name,mimeType:'text/markdown',buffer:Buffer.from('one — two')})));
-  await page.locator('#run-checks').click();
-  await expect(page.locator('.finding')).toHaveCount(1);
-  await page.locator('#baseline-settings > summary').click();
-  await page.getByRole('button',{name:'Accept current findings',exact:true}).click();
-  await page.locator('#run-checks').click();
-  await expect(page.locator('.finding')).toContainText('Accepted by the baseline');
-  const baseline=await exported(page,'Download baseline');
-  expect(baseline.entries['first.md']).toBeDefined();
-  await page.getByRole('button',{name:/second.md/}).click();
-  await expect(page.locator('.finding')).not.toContainText('Accepted by the baseline');
-  await page.getByRole('button',{name:/first.md/}).click();
-  await page.locator('#baseline-settings > summary').click();
-  await page.getByRole('button',{name:'Clear baseline',exact:true}).click();
-  await page.locator('#run-checks').click();
-  await expect(page.locator('.finding')).not.toContainText('Accepted by the baseline');
-  await page.getByLabel('Import baseline JSON').fill(JSON.stringify(baseline));
-  await page.getByRole('button',{name:'Apply baseline',exact:true}).click();
-  await page.locator('#run-checks').click();
-  await expect(page.locator('.finding')).toContainText('Accepted by the baseline');
 });
 
 test('clearing credentials reports AI checks as not run',async({page})=>{
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('#openrouter-settings').click();
   await page.locator('#key').fill('fixture-key');
   await page.getByRole('button',{name:'Close settings',exact:true}).click();
@@ -95,8 +65,6 @@ test('clearing credentials reports AI checks as not run',async({page})=>{
   await page.getByRole('button',{name:'Close settings',exact:true}).click();
   await page.locator('#run-checks').click();
   await expect(page.locator('#coverage')).toContainText('not run · AI provider unavailable');
-  await page.locator('#baseline-settings > summary').click();
-  await expect(page.locator('#baseline-settings')).toContainText('executed checks only');
 });
 
 test('OpenRouter runs only on click and preserves low-confidence evidence',async({page,context})=>{
@@ -106,6 +74,7 @@ test('OpenRouter runs only on click and preserves low-confidence evidence',async
     await route.fulfill({json:{answers:Object.fromEntries(Object.keys(body.questions).map(id=>[id,{type:'noul',noul:0.95}]))}});
   });
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('#editor').fill('This sentence has several words for the glossary.');
   await page.locator('#openrouter-settings').click();
   await page.locator('#key').fill('fixture-key');
@@ -130,6 +99,8 @@ test('cancelling a remote batch retains local findings and marks remaining files
   const held=new Promise(resolve=>release=resolve);
   await context.route('https://openrouter.ai/**',async route=>{arrived();await held;await route.fulfill({status:401,body:'{}'}).catch(()=>{});});
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
+  await expect(page.locator('#files')).toBeEnabled();
   await page.locator('#files').setInputFiles(['first.md','second.md'].map(name=>({name,mimeType:'text/markdown',buffer:Buffer.from('A sentence — with several words.')})));
   await page.locator('#openrouter-settings').click();
   await page.locator('#key').fill('fixture-key');
@@ -152,6 +123,7 @@ for (const width of [1440,390]) {
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.setViewportSize({width,height:900});
     await page.goto('./');
+    await page.locator('#examples').selectOption('markdown');
     await page.locator('.check-picker > summary').click();
     const configure=row(page,'preferred-terms').locator('.configure-check');
     await configure.click();
@@ -193,6 +165,7 @@ for (const width of [1440,390]) {
 
 test('check filters change visibility without changing enabled checks',async({page})=>{
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('.check-picker > summary').click();
   const show=page.getByLabel('Show non-applicable',{exact:true});
   const search=page.getByLabel('Find a check',{exact:true});
@@ -217,8 +190,9 @@ test('check filters change visibility without changing enabled checks',async({pa
 
 test('example settings enable complementary local rules and preselect unavailable AI checks',async({page})=>{
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('.check-picker > summary').click();
-  for(const id of ['em-dash-frequency','preferred-terms','prose-placeholder','repeated-sentence','unused-suppression']) {
+  for(const id of ['em-dash-frequency','preferred-terms','prose-placeholder','repeated-sentence']) {
     await expect(row(page,id).locator('input[type=checkbox]')).toBeChecked();
   }
   await expect(row(page,'no-em-dash').locator('input[type=checkbox]')).not.toBeChecked();
@@ -238,7 +212,7 @@ test('example settings enable complementary local rules and preselect unavailabl
   await page.locator('#run-checks').click();
   await expect(page.locator('.finding')).toHaveCount(2);
   await expect(page.locator('#errors')).toBeEmpty();
-  await page.locator('#examples').selectOption('suppression');
+  await page.locator('#examples').selectOption('code');
   await expect(row(page,'no-em-dash').locator('input[type=checkbox]')).toBeChecked();
   await expect(row(page,'em-dash-frequency').locator('input[type=checkbox]')).not.toBeChecked();
 });

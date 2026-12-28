@@ -66,6 +66,45 @@ impl Backend {
     }
 }
 
+pub(crate) fn capture_stdin<I: serde::de::DeserializeOwned, T>(
+    #[cfg(not(target_arch = "wasm32"))] step: Option<&crate::view_cache::CommandStep>,
+    args: &[&str],
+    source: &[u8],
+    name: &str,
+    run: impl FnOnce() -> Result<String, String>,
+    validate: impl Fn(I) -> Result<T, String>,
+    complete: impl Fn(&T) -> bool,
+) -> Result<T, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let decode = |json| crate::view_cache::Captured::decode(json, name, &validate);
+        let build = || run().and_then(decode);
+        let output = match step {
+            Some(step) => step.run(args, source, build, |json| decode(json).ok(), complete)?,
+            None => build()?,
+        };
+        Ok(output.value)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (args, source, complete);
+        validate(
+            serde_json::from_str(&run()?)
+                .map_err(|error| format!("invalid {name} JSON: {error}"))?,
+        )
+    }
+}
+
+/// How a command identifies dependencies beyond the host's inputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CacheKey {
+    /// Ask the approved command for its current dependency fingerprint.
+    Provider,
+    /// Require a fresh observation on every invocation.
+    Disabled,
+}
+
 /// One derivation's declared backend.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -82,6 +121,9 @@ pub struct Extractor {
     /// Bound on retained extractor output, for text derivations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_limit_mib: Option<u32>,
+    /// Optional policy for command dependencies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_key: Option<CacheKey>,
     /// Recognition language, for OCR and transcription.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
@@ -201,6 +243,8 @@ pub struct Resolved {
     pub timeout: std::time::Duration,
     /// Bound on retained output in bytes, when configured.
     pub output_limit: Option<u64>,
+    /// Command dependency policy after host approval.
+    pub cache_key: Option<CacheKey>,
     /// Recognition language, when the derivation takes one.
     pub language: Option<String>,
 }
@@ -268,6 +312,7 @@ impl ExtractorConfig {
                         timeout_seconds: None,
                         output_limit_mib: None,
                         language: None,
+                        cache_key: None,
                     },
                     None => continue,
                 },
@@ -356,7 +401,11 @@ fn resolve_entry(
         Some(language) => Some(language.clone()),
         None => contract.default_language.map(str::to_owned),
     };
+    if extractor.cache_key.is_some() && backend != Backend::Command {
+        return Err("cache_key requires the command backend".into());
+    }
     Ok(Resolved {
+        cache_key: extractor.cache_key,
         #[cfg(not(target_arch = "wasm32"))]
         component_ocr: None,
         backend,
@@ -450,6 +499,7 @@ impl Resolved {
         serde_json::json!({
             "backend": self.backend,
             "program": program,
+            "cache_key": self.cache_key,
             "output_limit": self.output_limit,
             "language": self.language,
         })
@@ -527,6 +577,22 @@ mod backends {
                 .ok_or_else(|| self.unavailable(derivation).unwrap_or_default())
         }
 
+        fn command_step(
+            &self,
+            step: &'static str,
+            resolved: &Resolved,
+            cancel: &Cancellation,
+        ) -> Option<crate::view_cache::CommandStep> {
+            self.views
+                .as_ref()
+                .map(|cache| crate::view_cache::CommandStep {
+                    cache: cache.clone(),
+                    step,
+                    resolved: resolved.clone(),
+                    cancel: cancel.clone(),
+                })
+        }
+
         /// The `pdf-text` backend, bounded by `limit` as well as its own setting.
         ///
         /// # Errors
@@ -558,11 +624,13 @@ mod backends {
             let resolved = self.require(derivation.name)?;
             let timeout = resolved.timeout;
             Ok(match (derivation.name, resolved.backend) {
-                (_, Backend::Command) => Box::new(
-                    image_extraction::CommandBackend::new(executable(resolved)?)
+                (_, Backend::Command) => {
+                    let mut command = image_extraction::CommandBackend::new(executable(resolved)?)
                         .with_timeout(timeout)
-                        .with_cancellation(cancel.clone()),
-                ),
+                        .with_cancellation(cancel.clone());
+                    command.step = self.command_step(derivation.name, resolved, cancel);
+                    Box::new(command)
+                }
                 ("pdf-embedded-images", Backend::Poppler) => Box::new(
                     image_extraction::Poppler::new(executable(resolved)?)
                         .with_timeout(timeout)
@@ -590,25 +658,33 @@ mod backends {
         ) -> Result<(Box<dyn OcrBackend + Send + Sync>, String), String> {
             let resolved = self.require("image-ocr")?;
             if let Some(ocr) = &resolved.component_ocr {
-                return Ok((
-                    self.observe_ocr(Box::new(ocr.clone()), "unsupported"),
-                    "eng".into(),
-                ));
+                let backend = ocr.backend(self.views.clone(), cancel);
+                let backend = if self.views.is_some() {
+                    backend
+                } else {
+                    self.observe_ocr(backend, "bypass")
+                };
+                return Ok((backend, "eng".into()));
             }
             let language = resolved.language.clone().unwrap_or_else(|| "eng".into());
             let executable = executable(resolved)?;
-            let backend: Box<dyn OcrBackend + Send + Sync> = match resolved.backend {
-                Backend::Command => Box::new(
-                    crate::ocr::CommandBackend::new(executable)
-                        .with_timeout(resolved.timeout)
-                        .with_cancellation(cancel.clone()),
-                ),
-                _ => Box::new(
-                    crate::ocr::Tesseract::new(executable)
-                        .with_timeout(resolved.timeout)
-                        .with_cancellation(cancel.clone()),
-                ),
-            };
+            if resolved.backend == Backend::Command {
+                let mut command = crate::ocr::CommandBackend::new(executable)
+                    .with_timeout(resolved.timeout)
+                    .with_cancellation(cancel.clone());
+                command.step = self.command_step("image-ocr", resolved, cancel);
+                let backend: Box<dyn OcrBackend + Send + Sync> = if command.step.is_some() {
+                    Box::new(command)
+                } else {
+                    self.observe_ocr(Box::new(command), "bypass")
+                };
+                return Ok((backend, language));
+            }
+            let backend = Box::new(
+                crate::ocr::Tesseract::new(executable)
+                    .with_timeout(resolved.timeout)
+                    .with_cancellation(cancel.clone()),
+            );
             if let Some(cache) = &self.views
                 && let Some(settings) = crate::view_cache::settings("image-ocr", resolved)
             {
@@ -662,6 +738,39 @@ mod backends {
                 Some(limit) => backend.with_output_limit(limit),
                 None => backend,
             })
+        }
+
+        pub(crate) fn transcribe(
+            &self,
+            bytes: &[u8],
+            allowance: Option<u64>,
+            cancel: &Cancellation,
+        ) -> Result<(crate::artifacts::audio::Document, String), String> {
+            let step = "audio-transcript";
+            let (provider, language, limit) = self.transcripts(allowance)?;
+            let build = || provider.capture(bytes, language.as_deref(), limit, cancel);
+            let resolved = self.require(step)?;
+            let result = if let Some(command) = self.command_step(step, resolved, cancel) {
+                let args = language.as_deref().map(|language| ["--language", language]);
+                command.run(
+                    args.as_ref().map_or(&[], |args| args.as_slice()),
+                    bytes,
+                    build,
+                    |output| {
+                        if output.len() as u64 > limit {
+                            return None;
+                        }
+                        crate::audio::CommandTranscriptProvider::decode(bytes, output).ok()
+                    },
+                    crate::artifacts::audio::Document::coverage_complete,
+                )?
+            } else {
+                if let Some(d) = &self.diagnostics {
+                    d.view(step, "bypass", bytes, serde_json::Value::Null);
+                }
+                build()?
+            };
+            Ok((result.value, result.stdout))
         }
 
         /// The `audio-transcript` backend, its language, and its output bound:

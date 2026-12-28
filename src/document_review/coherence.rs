@@ -7,8 +7,11 @@ use serde_json::{Value, json};
 use super::{Evaluation, request_context};
 use crate::{
     Severity,
+    accounting::RequestContext,
     cancellation::Cancellation,
+    decision_cache::{Cached, DecisionCache, Sharing},
     decisions::{DecisionOutcome, NoulQuestion, OpenRouter},
+    execution::ExecutionError,
     generation,
     retrieval::{Evidence, Source},
 };
@@ -137,21 +140,40 @@ async fn localize(
         "document-review/coherence-localization",
     );
     let state = json!({"version": 1, "approved_evidence": evaluation.evidence});
-    let DecisionOutcome::Evaluated(generated) = generator
-        .generate(&context, PROMPT, state, schema(), cancel)
-        .await?
-    else {
-        return Err("conflict localization requires execution".into());
-    };
-    let result = resolve(&generated.value, &evaluation.evidence);
-    evaluation.trace.push(
-        json!({"stage": "coherence-localization", "model": generated.model,
-        "proposal": generated.value, "error": result.as_ref().err()}),
-    );
-    if result.is_err() {
-        generator.discard(&generated).await;
+    let body = generator.body(PROMPT, &state, &schema())?;
+    let cache = decisions
+        .cache
+        .as_ref()
+        .filter(|_| generator.reuse_enabled());
+    let diagnostics = decisions.diagnostics.as_ref();
+    if let Some(diagnostics) = diagnostics {
+        diagnostics.decision(
+            &context,
+            cache.map(|c| c.namespace.as_str()),
+            &generator.config().endpoint,
+            &body,
+        );
     }
-    let (explanation, fragments) = result?;
+    let (explanation, fragments) = if let Some(cache) = cache {
+        generator
+            .with_deadline(
+                cancel,
+                cached_localization(generator, cache, &context, &body, evaluation),
+            )
+            .await?
+    } else {
+        let DecisionOutcome::Evaluated(generated) = generator
+            .generate_body(&context, body, cancel, diagnostics)
+            .await?
+        else {
+            return Err("conflict localization requires execution".into());
+        };
+        let result = resolve_and_trace(evaluation, &generated.model, &generated.value);
+        if result.is_err() {
+            generator.discard(&generated).await;
+        }
+        result?
+    };
     warning.explanation = Some(explanation);
     warning.fragments = fragments;
     if warning.fragments.is_empty() {
@@ -185,11 +207,93 @@ async fn localize(
     Ok(())
 }
 
+async fn cached_localization(
+    generator: &generation::Client,
+    cache: &DecisionCache,
+    context: &RequestContext,
+    body: &Value,
+    evaluation: &mut Evaluation,
+) -> Result<(String, Vec<ReferenceFragment>), String> {
+    let config = generator.config();
+    let key = cache.key(
+        &config.endpoint,
+        &json!(["coherence-localization-v1", config.timeout_seconds, body]),
+    );
+    let account = generator.account();
+    let evidence = &evaluation.evidence;
+    let observation = cache
+        .trace
+        .as_ref()
+        .map(|trace| trace.begin(context, &key, Sharing::RemoteOnly))
+        .transpose()?;
+    let lookup = cache
+        .lookup(key, context, Sharing::RemoteOnly, Some(account), || async {
+            let generated = generator
+                .fetch(context, body, cache.diagnostics.as_ref())
+                .await
+                .map_err(|error| ExecutionError::from_request(error, context))?;
+            cache.price_miss(generated.cost_usd)?;
+            // Publish only after the quotes resolve. Never persist computed source locations.
+            let rejected = resolve(&generated.value, evidence).is_err();
+            Ok((
+                Cached::Localization {
+                    localization: generated.value,
+                    rejected,
+                    model: generated.model,
+                },
+                Some(generated.cost_usd),
+            ))
+        })
+        .await
+        .and_then(|(entry, hit)| {
+            let Cached::Localization {
+                localization,
+                model,
+                ..
+            } = entry
+            else {
+                return Err("invalid conflict localization cache entry".into());
+            };
+            let result = resolve_and_trace(evaluation, &model, &localization)?;
+            Ok((result, hit))
+        });
+    if let (Some(trace), Some(id)) = (&cache.trace, observation) {
+        let (outcome, cost) = match &lookup {
+            Ok((_, Some(_))) => ("hit", None),
+            Ok(_) => ("write", account.reported_cost(context.request_id)?),
+            Err(_) => ("failure", None),
+        };
+        if let Err(error) = trace.finish(id, outcome, cost) {
+            return Err(crate::decisions::trace_failure(lookup.err(), error).message);
+        }
+    }
+    let (result, hit) = lookup.map_err(|error| error.message)?;
+    if let Some(hit) = hit {
+        cache.record_hit(&hit)?;
+        account.cache_hit(context, hit.origin, hit.cost)?;
+    }
+    Ok(result)
+}
+
+fn resolve_and_trace(
+    evaluation: &mut Evaluation,
+    model: &str,
+    value: &Value,
+) -> Result<(String, Vec<ReferenceFragment>), String> {
+    let result = resolve(value, &evaluation.evidence);
+    evaluation
+        .trace
+        .push(json!({"stage": "coherence-localization", "model": model,
+        "proposal": value, "error": result.as_ref().err()}));
+    result
+}
+
 fn resolve(
     value: &Value,
     evidence: &[Evidence],
 ) -> Result<(String, Vec<ReferenceFragment>), String> {
-    let candidate: Candidate = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+    let candidate: Candidate = serde_json::from_value(value.clone())
+        .map_err(|_| "invalid conflict localization response")?;
     if candidate.explanation.trim().is_empty()
         || candidate.explanation.len() > 4096
         || candidate.fragments.len() == 1

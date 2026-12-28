@@ -909,6 +909,7 @@ Use the glossary's preferred term, or update the glossary if the usage is intend
 
 Limitations:
 
+- A candidate filter can miss unexpected synonyms. A context limit can hide distant definitions.
 - The model scores the whole passage quoted in the finding. The highlight marks its first source fragment. The model does not identify the exact word.
 - In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
@@ -930,7 +931,7 @@ Default severity: `error`. Required analysis: `structured`. Locality: `document`
 
 ## `omnicaliber/unslop-decision-model`
 
-A decision model judges each sentence against the unslop checks, flagging AI-writing patterns such as stacked nouns and hollow phrasing.
+A decision model judges selected sentences against the enabled unslop checks, flagging AI-writing patterns such as stacked nouns and hollow phrasing.
 
 These patterns leave prose vague and padded; catching them tightens writing in ways a deterministic rule cannot judge.
 
@@ -938,6 +939,7 @@ Rewrite the flagged sentence. Each sub-check has its own stable ID to target.
 
 Limitations:
 
+- Substring filters can miss unlisted wording. Rates use all eligible words, including words in excluded sentences.
 - In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
 Suite: `unslop`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.

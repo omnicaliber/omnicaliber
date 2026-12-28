@@ -38,8 +38,6 @@ export const initialSettings: Settings = {
     'omnicaliber/json-schema',
     'omnicaliber/unique-values',
     'omnicaliber/repeated-sentence',
-    'omnicaliber/suppression-reason',
-    'omnicaliber/unused-suppression',
     'omnicaliber/sync',
     'omnicaliber/version-pins',
     'omnicaliber/todo-date',
@@ -147,11 +145,6 @@ export const examples = {
     label: 'Markdown · A clean document',
     source:
       '# A clean document\n\nWrite a sentence. Check the evidence. Keep what works.\n',
-  },
-  suppression: {
-    label: 'Markdown · Scoped suppressions',
-    source:
-      '# A deliberate exception\n\n<!-- omnicaliber-disable omnicaliber/no-em-dash: shows a suppression -->\nThis wording — is intentional.\n<!-- omnicaliber-enable omnicaliber/no-em-dash -->\n\nThis wording — still needs review.\n',
   },
   acronyms: {
     label: 'Markdown · Acronyms used before they are expanded',

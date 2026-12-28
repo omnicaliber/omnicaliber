@@ -111,19 +111,10 @@ export function applicability(
   if (isCode(file.name) && !rule.supports_comment_bodies) {
     return 'Unsupported on source-code comments.';
   }
-  if (
-    rule.id === 'omnicaliber/unused-suppression' &&
-    (file.kind !== 'text' || /\.txt$/i.test(file.name))
-  ) {
-    return 'Requires suppression comments; plain and extracted text have none.';
-  }
   return undefined;
 }
 
 export function ruleScope(rule: CatalogRule): string {
-  if (rule.id === 'omnicaliber/unused-suppression') {
-    return 'Markdown, MDX · suppression comments';
-  }
   if (rule.analysis === 'prose') {
     return rule.supports_comment_bodies
       ? 'Markdown, MDX, text, extracted text, and code comments · prose'

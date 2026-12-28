@@ -33,6 +33,12 @@ Bundled adr@1 has no digest. Approve executable plugins separately with plugin a
         /// Run only the case with this exact name.
         #[arg(long)]
         case: Option<String>,
+        /// Repeat each case with uncached decisions (1 to 100). Requires a USD limit.
+        #[arg(long, requires = "budget", conflicts_with = "list", value_parser = clap::value_parser!(u8).range(1..=100))]
+        fresh_trials: Option<u8>,
+        /// Write individual labeled rounds and question scores as JSON on stdout.
+        #[arg(long, requires = "fresh_trials")]
+        trial_json: bool,
         /// Share a model budget across cases.
         #[arg(long)]
         budget: Option<PathBuf>,
@@ -113,6 +119,13 @@ pub(crate) enum PluginCommand {
         #[arg(required = true, value_name = "SUITE")]
         suites: Vec<PathBuf>,
     },
+    /// Collect a configured semantic view role with trusted workers. Print JSON even on partial coverage.
+    PreviewView {
+        binding: String,
+        role: String,
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
     /// Print declaration facts and UTF-8 byte ranges as JSON without running rules.
     ///
     /// Exit 0 for complete extraction, even with no declarations. Exit 2 on failure.
@@ -155,6 +168,23 @@ pub(crate) enum PluginCommand {
 pub(crate) async fn run(command: PluginCommand) -> Result<u8, String> {
     match command {
         PluginCommand::Component(command) => crate::sandbox::run(command).await,
+        PluginCommand::PreviewView {
+            binding,
+            role,
+            config,
+        } => {
+            let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+            let loaded = crate::read_config_from(config.as_deref(), &cwd)?;
+            if let Some(notice) = loaded.notice {
+                eprintln!("{notice}");
+            }
+            let (host, _) = crate::compile_policy(loaded.config, &loaded.root)?;
+            let preview = host
+                .preview_view(&binding, &role, &Cancellation::default())
+                .await?;
+            println!("{preview}");
+            Ok(if preview["complete"] == true { 0 } else { 2 })
+        }
         PluginCommand::PreviewDeclarations { file, config } => {
             let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
             let loaded = crate::read_config_from(config.as_deref(), &cwd)?;

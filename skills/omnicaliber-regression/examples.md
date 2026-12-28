@@ -1,4 +1,4 @@
-# Two regression tests to try
+# Regression tests to try
 
 Run the blocks in order in a fresh shell from an OmniCaliber source checkout.
 Put its matching CLI on `PATH` and use Python 3.10 or later. Review the
@@ -130,3 +130,69 @@ omnicaliber plugin test-suite rules.cases.json search.cases.json
 Expect both search cases to pass, the incomplete suite to fail on registry
 discovery and the combined suites to pass. Keep only the complete pair.
 Discard the temporary directory after inspecting the results.
+
+## Keep the server and README together
+
+A real README test started reporting unrelated names after a server edit.
+Here is a reduced version with synthetic settings. The review required
+the README and server to list the same settings. Keep the README override
+and the server path. Drop the rest of the server and all but one shared
+setting. Removing that last setting would leave the allowed case without
+a name to check.
+
+Run this example separately with a CLI that lists `test --fresh-trials`.
+The commands use local rules only.
+
+```sh
+trial=$(mktemp -d) || exit 1
+cd "$trial" || exit 1
+cat > policy.json <<'JSON'
+{
+  "overrides": [{
+    "files": ["README.md"],
+    "rules": {"omnicaliber/name-sets": {"options": {"comparisons": [{
+      "relation": "equal",
+      "left": {"file": "README.md", "select": {"pattern": "(APP_[A-Z]+)"}},
+      "right": {"file": "apps/server/src/config.ts", "select": {"pattern": "(APP_[A-Z]+)"}}
+    }]}}}
+  }]
+}
+JSON
+cat > suite.json <<'JSON'
+{
+  "config": "policy.json",
+  "cases": [
+    {
+      "name": "document every server setting",
+      "path": "README.md",
+      "files": [
+        {"path": "README.md", "text": "APP_PORT"},
+        {"path": "apps/server/src/config.ts", "text": "env.APP_PORT; env.APP_HOST;"}
+      ],
+      "expect": [{"rule": "omnicaliber/name-sets", "lines": [1]}]
+    },
+    {
+      "name": "allow exactly the documented settings",
+      "path": "README.md",
+      "files": [
+        {"path": "README.md", "text": "APP_PORT"},
+        {"path": "apps/server/src/config.ts", "text": "env.APP_PORT;"}
+      ],
+      "expect": [{"rule": "omnicaliber/name-sets", "lines": []}]
+    }
+  ]
+}
+JSON
+omnicaliber test suite.json
+sed 's/"equal"/"subset"/' policy.json > faulty.json
+sed 's/policy.json/faulty.json/' suite.json > challenge.json
+omnicaliber test challenge.json
+omnicaliber test suite.json
+```
+
+Expect both cases to pass under equality. The missing `APP_HOST` anchors on
+README line 1 with evidence at the server read. Inspect the message by
+temporarily expecting silence in a copy. The faulty policy checks only
+whether the server has every documented name. It misses `APP_HOST`, so
+only the first case should fail. If the reviewer allows private settings,
+ask which names qualify before adding an exception.

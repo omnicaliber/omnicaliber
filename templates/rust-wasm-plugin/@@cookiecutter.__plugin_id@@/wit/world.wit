@@ -1,0 +1,11 @@
+package omnicaliber:plugin@1.0.0;
+
+interface worker {
+  check: func(request: string) -> result<string, string>;
+
+  adapt: func(request: string) -> result<string, string>;
+}
+
+world plugin {
+  export worker;
+}

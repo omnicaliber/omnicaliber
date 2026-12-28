@@ -276,6 +276,18 @@ impl Host {
         self.file_sets_with_proposed(selected, &[])
     }
 
+    pub(crate) fn preview_inventory(
+        &self,
+        inventory: &crate::config::plugins::FileSet,
+    ) -> Result<(FileSet, Option<String>), String> {
+        let set = CompiledSet::new(inventory, &self.root)?;
+        let texts = self.texts();
+        let inline = texts.is_inline().then(|| texts.paths());
+        let listed = list(&self.root, &set, MAX_MEMBERS, inline.as_deref(), &[])
+            .map_err(|_| format!("role has more than {MAX_MEMBERS} files"))?;
+        Ok((listed.set, listed.unmatched))
+    }
+
     pub(crate) fn file_sets_with_proposed(
         &self,
         selected: &[String],

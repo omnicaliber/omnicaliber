@@ -15,6 +15,7 @@ test('runs the actual Wasm rule and navigates Unicode source', async ({page, con
   const requests = [];
   context.on('request', request => requests.push(request.url()));
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('.check-picker > summary').click();
   await page.locator('input[value="omnicaliber/em-dash-frequency"]').uncheck();
   await page.locator('input[value="omnicaliber/no-em-dash"]').check();
@@ -41,6 +42,7 @@ test('runs the actual Wasm rule and navigates Unicode source', async ({page, con
 });
 test('remote opt-in and key lifecycle', async ({page}) => {
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('#run-checks').click();
   await expect(page.locator('.finding')).toHaveCount(1);
   await page.locator('#openrouter-settings').click();
@@ -49,19 +51,13 @@ test('remote opt-in and key lifecycle', async ({page}) => {
   await page.locator('.check-picker > summary').click();
   await page.locator('input[value="omnicaliber/unslop-decision-model"]').check();
   expect(await page.evaluate(() => ({local: {...localStorage}, session: {...sessionStorage}, hash: location.hash}))).toEqual({local: {}, session: {}, hash: ''});
-  await page.locator('#exports > summary').click();
-  const downloadPromise = page.waitForEvent('download');
-  await page.locator('#download-config').click();
-  const download = await downloadPromise;
-  const stream = await download.createReadStream(); const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  expect(Buffer.concat(chunks).toString()).not.toContain('test-session-secret');
   await page.reload();
   await page.locator('#openrouter-settings').click();
   await expect(page.locator('#key')).toHaveValue('');
 });
 test('shared decisions preserve local coverage on failure, budgets, and plans', async ({page}) => {
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('#run-checks').click();
   await expect(page.locator('.finding')).toHaveCount(1);
   const results = await page.evaluate(async () => {
@@ -85,6 +81,7 @@ test('shared decisions preserve local coverage on failure, budgets, and plans', 
 });
 test('remote retries, glossary, malformed answers, and cancellation preserve findings', async ({page}) => {
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('#run-checks').click();
   const results = await page.evaluate(async () => {
     const engine = await import('./engine/engine.js'); await engine.default();
@@ -125,6 +122,7 @@ test('remote retries, glossary, malformed answers, and cancellation preserve fin
 });
 test('drag and drop rejects oversized and invalid UTF-8 files', async ({page}) => {
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('#run-checks').click();
   await expect(page.locator('.finding')).toHaveCount(1);
   const transfer = await page.evaluateHandle(() => {
@@ -151,6 +149,7 @@ test('Worker sends decisions only on request and retains findings on authenticat
     await route.fulfill({status: 401, contentType: 'application/json', body: '{"error":"unauthorized"}'});
   });
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('#run-checks').click();
   await expect(page.locator('.finding')).toHaveCount(1);
   await page.locator('#openrouter-settings').click();
@@ -170,6 +169,7 @@ test('Worker sends decisions only on request and retains findings on authenticat
 });
 test('deadlines abort each host attempt before admitting more work', async ({page}) => {
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('#run-checks').click();
   const result = await page.evaluate(async () => {
     const engine = await import('./engine/engine.js'); await engine.default();
@@ -196,6 +196,7 @@ test('deadlines abort each host attempt before admitting more work', async ({pag
 });
 test('retry headers pause queued work even when the response body stalls', async ({page}) => {
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('#run-checks').click();
   const result = await page.evaluate(async () => {
     const engine = await import('./engine/engine.js'); await engine.default();
@@ -224,6 +225,7 @@ test('retry headers pause queued work even when the response body stalls', async
 });
 test('an already aborted signal prevents dispatch and preserves local findings', async ({page}) => {
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('#run-checks').click();
   const result = await page.evaluate(async () => {
     const engine = await import('./engine/engine.js'); await engine.default();
@@ -241,6 +243,7 @@ test('an already aborted signal prevents dispatch and preserves local findings',
 });
 test('completed executions detach their abort listener before the run is freed', async ({page}) => {
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('#run-checks').click();
   const result = await page.evaluate(async () => {
     const engine = await import('./engine/engine.js'); await engine.default();
@@ -261,6 +264,7 @@ test('completed executions detach their abort listener before the run is freed',
 
 test('signal cancellation aborts a pending body read and retains its charge', async ({page}) => {
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('#run-checks').click();
   const result = await page.evaluate(async () => {
     const engine = await import('./engine/engine.js'); await engine.default();

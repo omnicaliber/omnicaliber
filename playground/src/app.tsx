@@ -1,19 +1,53 @@
 import { render } from 'preact';
-import { BaselineSettings } from './components/baseline-settings';
 import { CapabilityWalkthrough } from './components/capability-explorer';
 import { ChecksPanel } from './components/checks-panel';
 import { DocumentPanel } from './components/document-panel';
 import { InspectionPanel } from './components/inspection-panel';
 import { MediaPanel } from './components/media-panel';
-import { ExportSettings } from './components/settings';
 import { statusText } from './results';
-import { exampleWalkthroughs, samples } from './samples';
+import { exampleWalkthroughs, experiments, samples } from './samples';
 import { documentation, githubUrl } from './showcase';
 import { usePlayground } from './use-playground';
 import '../style.css';
 
 function App() {
   const model = usePlayground();
+  if (!model.file) {
+    return model.notices ? (
+      <main>
+        <p role="alert">{model.notices}</p>
+        <button
+          type="button"
+          disabled={model.busy}
+          onClick={() => void model.reset('markdown')}
+        >
+          Open the Markdown example
+        </button>
+      </main>
+    ) : (
+      <main>
+        <p role="status">Loading example…</p>
+      </main>
+    );
+  }
+  const experiment = experiments.find(({ id }) => id === model.example);
+  const hint =
+    model.example === 'clean'
+      ? 'Run checks on the clean draft. Add {{customer_name}} and run again to catch the placeholder.'
+      : (experiment?.hint ??
+        'Run checks, then select a finding to see the evidence.');
+  let progress = model.progress;
+  if (model.validating) {
+    progress = 'Validating check configuration…';
+  } else if (
+    !model.canRun &&
+    !model.busy &&
+    !model.catalogError &&
+    Object.keys(model.validation).length === 0
+  ) {
+    progress =
+      'No selected check can run on these files. Open “Choose and configure checks” to enable an applicable check.';
+  }
   const entry = model.results[model.file.id];
   const kind = model.file.kind;
   let execution = 'Runs on this device · no OpenRouter requests';
@@ -43,11 +77,20 @@ function App() {
       </header>
       <main>
         <section class="intro">
-          <h1>Check your content</h1>
-          <p>
-            Choose an example or upload files. Select checks, run them, and
-            inspect the evidence.
-          </p>
+          <h1>What can you check?</h1>
+          <section class="experiments" aria-label="Quick examples">
+            {experiments.map(({ id, title }) => (
+              <button
+                type="button"
+                key={id}
+                aria-pressed={model.example === id}
+                disabled={model.busy}
+                onClick={() => void model.reset(id)}
+              >
+                {title}
+              </button>
+            ))}
+          </section>
         </section>
         <section
           class="input-toolbar"
@@ -84,6 +127,7 @@ function App() {
             Upload files
             <input
               id="files"
+              aria-describedby="upload-limits"
               type="file"
               multiple
               disabled={model.busy}
@@ -96,10 +140,15 @@ function App() {
               }}
             />
           </label>
-          <p class="hint">
-            Drop files here. Up to 10 files: text and records ≤256 KiB each;
-            documents, images, and audio ≤10 MiB each.
+          <p id="upload-limits" class="hint">
+            Drop up to 10 files here. Text and records up to 256 KiB each, other
+            files up to 10 MiB each.
           </p>
+          {model.example && (
+            <p class="hint" aria-live="polite">
+              {hint}
+            </p>
+          )}
         </section>
         <div id="notices" role="alert">
           {model.catalogError || model.notices}
@@ -123,9 +172,7 @@ function App() {
           <div>
             <p>{execution}</p>
             <p class="hint" role="status">
-              {model.validating
-                ? 'Validating check configuration…'
-                : model.progress}
+              {progress}
             </p>
           </div>
         </div>
@@ -160,14 +207,13 @@ function App() {
           </nav>
         )}
         <div class="workspace-heading">
-          <div>
-            <h2>{model.file.name}</h2>
-            <p class="hint">
-              {kind === 'documents'
+          <h2>{model.file.name}</h2>
+          <p class="hint">
+            {model.file.viewHint ??
+              (kind === 'documents'
                 ? 'Document review · extracted text checks'
-                : 'File review'}
-            </p>
-          </div>
+                : 'File review')}
+          </p>
         </div>
         <div class="workspace">
           {kind === 'text' ? (
@@ -178,11 +224,6 @@ function App() {
           <InspectionPanel key={model.file.id} model={model} />
         </div>
         <div class="advanced-details">
-          <BaselineSettings key={model.file.id} model={model} />
-          <details class="settings-section" id="exports">
-            <summary>Export findings and configuration</summary>
-            <ExportSettings model={model} />
-          </details>
           <details class="native-examples">
             <summary>Native workflow reference</summary>
             <CapabilityWalkthrough

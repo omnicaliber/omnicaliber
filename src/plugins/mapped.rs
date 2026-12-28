@@ -186,11 +186,10 @@ impl Host {
                 }
                 "audio-transcript" => {
                     let captured = Arc::clone(source);
-                    let (provider, language, limit) =
-                        self.extractors.transcripts(Some(output_limit))?;
+                    let extractors = self.extractors.clone();
                     let cancel = cancellation.clone();
                     tokio::task::spawn_blocking(move || {
-                        extract_audio(&provider, &captured, language.as_deref(), limit, &cancel)
+                        extract_audio(&extractors, &captured, output_limit, &cancel)
                     })
                     .await
                     .map_err(|e| e.to_string())??
@@ -223,14 +222,13 @@ fn from_docx(extraction: crate::docx::Extraction, maximum: usize) -> Result<Extr
 
 #[cfg(not(target_arch = "wasm32"))]
 fn extract_audio(
-    provider: &crate::audio::CommandTranscriptProvider,
+    extractors: &crate::extractors::Extractors,
     source: &CapturedSource,
-    language: Option<&str>,
     output_limit: u64,
     cancellation: &Cancellation,
 ) -> Result<Extracted, String> {
     let (document, output) =
-        provider.transcribe_captured(&source.bytes, language, output_limit, cancellation)?;
+        extractors.transcribe(&source.bytes, Some(output_limit), cancellation)?;
     let outcomes = document.gaps().iter().map(outcome).collect();
     let segments = document
         .cues()

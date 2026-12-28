@@ -36,7 +36,7 @@ def number(value: object) -> bool:
 def load(path: Path) -> tuple[Row, list[Row]]:
     with path.open(encoding="utf-8") as stream:
         header = json.loads(next(stream))
-        require(header["version"] == 1 and number(header["start"]))
+        require(header["version"] == 2 and number(header["start"]))
         require(number(header["ttl"]) and 0 < header["ttl"] <= 31536000)
         requests: dict[int, Row] = {}
         for line in stream:
@@ -45,9 +45,10 @@ def load(path: Path) -> tuple[Row, list[Row]]:
             require(number(rid))
             if "start" in row:
                 require(rid not in requests and number(row["start"]))
-                require(set(row) == {"id", "start", "key", "eligible", "document"})
+                require(set(row) == {"id", "start", "key", "sharing", "document"})
                 require(
-                    row["start"] >= header["start"] and type(row["eligible"]) is bool
+                    row["start"] >= header["start"]
+                    and row["sharing"] in ("none", "remote_only", "snapshot_and_remote")
                 )
                 require(
                     all(isinstance(row[k], str) and row[k] for k in ("key", "document"))
@@ -166,13 +167,16 @@ def replay(
                 remote[scope] = bundles.pop(index)
             continue
         key = row["key"]
+        eligible = row["sharing"] == "snapshot_and_remote" or (
+            policy == "shared" and row["sharing"] == "remote_only"
+        )
         rid = (index, row["id"])
         if kind == Event.WRITE:
             if rid in misses:
                 misses.remove(rid)
                 entry = (now, now + job["ttl"])
                 cache[key] = entry
-                if scope and job["writer"] and row["eligible"]:
+                if scope and job["writer"] and eligible:
                     if policy == "snapshot" and "snapshot" in job:
                         published_rows[index][key] = entry
                     if policy == "shared" and not valid(
@@ -190,7 +194,7 @@ def replay(
         elif valid(cache.get(key), now, job["ttl"]):
             result = "local_hits"
         else:
-            allowed = bool(scope and job["reader"] and row["eligible"])
+            allowed = bool(scope and job["reader"] and eligible)
             if policy == "shared" and allowed:
                 groups[index, row["document"]].add(key)
             source = remote[scope] if policy == "shared" else restored.get(index, {})

@@ -70,7 +70,8 @@ impl Texts {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn inline(files: impl IntoIterator<Item = (PathBuf, Vec<u8>)>) -> Self {
+    /// Supply all file set members and linked sources without checkout fallback.
+    pub fn inline(files: impl IntoIterator<Item = (PathBuf, Vec<u8>)>) -> Self {
         let texts = Self {
             inline: true,
             ..Self::default()

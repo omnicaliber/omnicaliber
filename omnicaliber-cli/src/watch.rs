@@ -332,9 +332,7 @@ impl Session {
     /// is raised.
     async fn prepare(&mut self, cancel: &Cancellation) -> Result<Prepared, String> {
         let loaded = super::read_config(&self.args)?;
-        if let Some(options) =
-            super::worktree_cache::change(&self.args, loaded.0.cache.scope).await?
-        {
+        if let Some(options) = super::worktree_cache::change(&self.args, &loaded.0.cache).await? {
             self.network = super::network_at(&options, &self.cwd)?;
             self.cache = super::model_services::SharedCache::default();
             self.args.host.cache.network = options;
@@ -908,6 +906,159 @@ mod tests {
         event::{Flag, RemoveKind},
     };
     use std::future::Future;
+
+    #[derive(Debug, Default)]
+    struct CountingOcr(std::sync::atomic::AtomicUsize);
+
+    impl omnicaliber_core::plugins::Component for CountingOcr {
+        fn ocr_cache_dependencies(
+            &self,
+            _: &Cancellation,
+        ) -> Result<Option<serde_json::Value>, String> {
+            Ok(Some(serde_json::json!("embedded")))
+        }
+
+        fn invoke(
+            &self,
+            request: serde_json::Value,
+            _: &Cancellation,
+        ) -> Result<serde_json::Value, String> {
+            assert_eq!(request["operation"], "image-ocr");
+            assert_eq!(request["language"], "eng");
+            assert!(self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 2);
+            Ok(serde_json::json!({
+                "id":"ocr","version":"1.0.0","protocol":2,"request":1,"export":"glyph",
+                "result":{"snapshot":request["snapshot"],"complete":true,"schema":"recognition@1",
+                    "view":{"width":10,"height":10,"words":[
+                        {"text":"one—two","line":1,"confidence":94,
+                         "bounds":{"x":1,"y":2,"width":7,"height":5}}
+                    ]}}
+            }))
+        }
+    }
+
+    async fn ocr_cycle(session: &mut Session) -> anyhow::Result<Finished> {
+        let prepared = session
+            .prepare(&Cancellation::default())
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let finished = drive(prepared).await.map_err(anyhow::Error::msg)?;
+        assert_eq!(
+            finished.outcome.report.exit_code(),
+            1,
+            "{:?}",
+            finished.outcome.report
+        );
+        Ok(finished)
+    }
+
+    fn ocr_finding(run: &Finished) -> serde_json::Value {
+        let found = run
+            .outcome
+            .report
+            .artifacts()
+            .iter()
+            .flat_map(omnicaliber_core::execution::run_results::ArtifactReport::findings)
+            .next()
+            .expect("OCR finding");
+        serde_json::json!(found)
+    }
+
+    #[tokio::test]
+    async fn component_ocr_survives_watch_edits() -> anyhow::Result<()> {
+        use clap::Parser as _;
+        use std::sync::{Arc, atomic::Ordering::Relaxed};
+        let dir = tempfile::tempdir()?;
+        let cwd = dir.path().canonicalize()?;
+        let doc = cwd.join("paper.docx");
+        let note = cwd.join("note.md");
+        let config = cwd.join("omnicaliber.json");
+        let mut bytes = include_bytes!("../../examples/embedded-images/pie-chart.docx").to_vec();
+        std::fs::write(&doc, &bytes)?;
+        std::fs::write(&note, "before")?;
+        std::fs::write(
+            &config,
+            r#"{"rules":{"omnicaliber/no-em-dash":{"severity":"error","derivations":["docx-embedded-images","image-ocr"]}}}"#,
+        )?;
+        let mut args = Arguments::try_parse_from([
+            "check",
+            "--watch",
+            "--no-env-file",
+            "--rule",
+            "omnicaliber/no-em-dash",
+            "paper.docx",
+            "note.md",
+        ])?;
+
+        args.config = Some(config);
+        args.host.cache.network.cache_dir = Some(cwd.join("cache"));
+        let counter = Arc::new(CountingOcr::default());
+        args.installation = Some(crate::sandbox::test_ocr(counter.clone()));
+        let inputs = vec![
+            RunInput::file(&cwd, Path::new("paper.docx")),
+            RunInput::file(&cwd, Path::new("note.md")),
+        ];
+        let mut session = Session {
+            network: crate::network(&args).map_err(anyhow::Error::msg)?,
+            active: args.config.clone(),
+            named_keys: crate::named_input_keys(&args, &inputs),
+            args,
+            inputs,
+            cwd,
+            discovery: None,
+            interrupt: interrupt(),
+            budget: None,
+            cache: Arc::default(),
+            skips: vec![],
+            reads: ReadLog::recording(),
+            refreshes: false,
+            reporter_noted: false,
+            reported: String::new(),
+        };
+        let first = ocr_cycle(&mut session).await?;
+        std::fs::write(&note, "after")?;
+        let warm = ocr_cycle(&mut session).await?;
+        assert_eq!(warm.output, first.output);
+        assert_eq!(
+            warm.outcome
+                .host
+                .view_cache()
+                .map(omnicaliber_core::view_cache::ViewCache::statistics),
+            Some((2, 1, 0))
+        );
+        bytes.extend_from_slice(b"edited");
+        std::fs::write(&doc, &bytes)?;
+        let edited = ocr_cycle(&mut session).await?;
+        let current = ocr_finding(&edited);
+        assert_eq!(
+            current["origin"]["parent"]["digest"],
+            crate::sandbox::digest(&bytes)
+        );
+        assert_ne!(
+            current["origin"]["parent"],
+            ocr_finding(&first)["origin"]["parent"]
+        );
+        assert_eq!(current["fragments"], ocr_finding(&first)["fragments"]);
+        assert_eq!(current["fragments"][0]["context"], "one—two");
+        assert_eq!(
+            current["fragments"][0]["evidence"]["locations"][0]["Pixels"]["bounds"]["width"],
+            7
+        );
+        assert_eq!(
+            edited
+                .outcome
+                .host
+                .view_cache()
+                .map(omnicaliber_core::view_cache::ViewCache::statistics),
+            Some((2, 1, 0))
+        );
+        assert_eq!(counter.0.load(Relaxed), 1);
+        session.args.host.cache.network.no_cache = true;
+        let fresh = ocr_cycle(&mut session).await?;
+        assert_eq!(ocr_finding(&fresh), current);
+        assert_eq!(counter.0.load(Relaxed), 2);
+        Ok(())
+    }
 
     type Sender = tokio::sync::mpsc::UnboundedSender<notify::Result<Event>>;
 

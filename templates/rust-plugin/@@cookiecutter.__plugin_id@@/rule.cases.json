@@ -1,0 +1,28 @@
+{
+  "config": "omnicaliber.json",
+  "cases": [
+    {
+      "rule": "@@cookiecutter.__plugin_id@@/no-todo",
+      "name": "ignore inline code",
+      "path": "notes.md",
+      "text": "Use `TODO` in a comment.",
+      "expect": []
+    },
+    {
+      "rule": "@@cookiecutter.__plugin_id@@/no-todo",
+      "name": "report both markers",
+      "path": "notes.md",
+      "text": "Café. TODO one. TODO two.",
+      "expect": [
+        {
+          "finding": "@@cookiecutter.__plugin_id@@/no-todo",
+          "substring": "TODO"
+        },
+        {
+          "finding": "@@cookiecutter.__plugin_id@@/no-todo",
+          "substring": "TODO"
+        }
+      ]
+    }
+  ]
+}

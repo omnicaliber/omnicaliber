@@ -14,6 +14,7 @@ use omnicaliber_core::reporting::{escape_line, escape_lines};
 
 mod composition;
 mod config_file;
+mod remote_cache;
 mod worktree_cache;
 use config_file::{Loaded, read_config_from};
 
@@ -289,6 +290,8 @@ struct NetworkArguments {
 
 #[derive(Clone, clap::Args)]
 struct CacheArguments {
+    #[arg(skip)]
+    remote: Option<remote_cache::Lookup>,
     #[command(flatten)]
     network: NetworkArguments,
     /// Maximum age of cached views and decisions in seconds, up to one year.
@@ -467,9 +470,18 @@ async fn run(command: plugin_cli::Command) -> Result<u8, String> {
             budget,
             case,
             list,
-        } => project_tests::run(&suite, budget, case.as_deref(), list)
-            .await
-            .map_err(|error| escape_lines(&error)),
+            fresh_trials,
+            trial_json,
+        } => project_tests::run(
+            &suite,
+            budget,
+            case.as_deref(),
+            list,
+            fresh_trials,
+            trial_json,
+        )
+        .await
+        .map_err(|error| escape_lines(&error)),
         Command::Pack(command) => packs::run(command).await,
         Command::Check(args) => check(*args, None).await,
         Command::Plugin(PluginCommand::Component(sandbox::Command::TestComponent {
@@ -535,8 +547,8 @@ async fn check(mut args: Arguments, test: Option<PathBuf>) -> Result<u8, String>
         sandbox::external_only()? || args.local_test || args.plugin_override.is_some();
     args.installation = sandbox::resolve(test.as_deref(), args.plugin_override.as_deref())
         .map_err(|e| format!("{e:#}"))?;
-    if args.installation.is_some() && args.watch.enabled {
-        return Err("restart the CLI to reload a sandboxed component".into());
+    if args.watch.enabled && args.installation.as_ref().is_some_and(|i| !i.ocr_only()) {
+        return Err("watch mode supports only the image-ocr component export".into());
     }
     Box::pin(lint(args)).await
 }
@@ -565,11 +577,25 @@ async fn lint_prepared(
     if selected.loaded.is_none() {
         selected.loaded = Some(read_config(&args)?);
     }
-    if let Some((config, _)) = &selected.loaded
-        && let Some(options) = worktree_cache::change(&args, config.cache.scope).await?
-    {
+    let (config, _) = selected.loaded.as_ref().ok_or("missing configuration")?;
+    if let Some(options) = worktree_cache::change(&args, &config.cache).await? {
         args.host.cache.network = options;
     }
+    let remote = remote_cache::prepare(&mut args, &config.cache).await?;
+    let status = Box::pin(lint_cached(args, selected, cwd)).await?;
+    if let Some(remote) = remote
+        && matches!(status, 0 | 1)
+    {
+        remote.finish().await?;
+    }
+    Ok(status)
+}
+
+async fn lint_cached(
+    mut args: Arguments,
+    selected: PreparedInputs,
+    cwd: PathBuf,
+) -> Result<u8, String> {
     let network = network(&args)?;
     let Some(path) = &args.cache_diagnostics else {
         return Box::pin(lint_once(args, selected, cwd, network)).await;
@@ -971,7 +997,7 @@ async fn interruptible<T>(
         result = &mut work => result,
         _ = tokio::signal::ctrl_c() => {
             omnicaliber_core::process_groups::stop_all();
-            std::process::exit(2)
+            remote_cache::exit(2)
         }
     }
 }
@@ -1088,10 +1114,25 @@ fn named_input_keys(args: &Arguments, inputs: &[RunInput]) -> HashSet<String> {
 }
 
 fn coverage_warnings(named_keys: &HashSet<String>, report: &RunReport) -> Vec<Notification> {
+    if named_keys.is_empty() {
+        return Vec::new();
+    }
+    let mut unchecked: HashSet<_> = named_keys.iter().collect();
+    for artifact in report.artifacts() {
+        if !artifact.is_complete()
+            || artifact.selected().iter().any(|id| {
+                !matches!(
+                    id.as_str(),
+                    "omnicaliber/unused-suppression" | "omnicaliber/suppression-reason"
+                )
+            })
+        {
+            unchecked.remove(artifact.path());
+        }
+    }
+
     report.artifacts().iter()
-        .filter(|artifact| named_keys.contains(artifact.path()) && artifact.is_complete())
-        .filter(|artifact| artifact.selected().iter().all(|id| matches!(id.as_str(),
-            "omnicaliber/unused-suppression" | "omnicaliber/suppression-reason")))
+        .filter(|artifact| unchecked.remove(artifact.path()))
         .map(|artifact| {
             let path = artifact.path().clone();
             Notification {
@@ -2806,6 +2847,43 @@ fn read_config(args: &Arguments) -> Result<(Config, PathBuf), String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn coverage_uses_all_artifacts_for_the_named_input() {
+        use omnicaliber_core::{execution::capture, rules::CheckResult};
+
+        let names = super::HashSet::from(["<input>".to_owned()]);
+        let warnings = |report| super::coverage_warnings(&names, &report).len();
+        let suppression = || {
+            capture::checks(
+                "text",
+                &["omnicaliber/unused-suppression"],
+                CheckResult::default(),
+                false,
+            )
+        };
+        let content = || {
+            capture::checks(
+                "text",
+                &["omnicaliber/no-em-dash"],
+                CheckResult::default(),
+                false,
+            )
+        };
+        let failed = capture::checks(
+            "text",
+            &[],
+            CheckResult {
+                errors: vec!["input failed".into()],
+                ..CheckResult::default()
+            },
+            false,
+        );
+        assert_eq!(warnings(suppression().merge(suppression())), 1);
+        assert_eq!(warnings(suppression().merge(content())), 0);
+        assert_eq!(warnings(content().merge(suppression())), 0);
+        assert_eq!(warnings(suppression().merge(failed)), 0);
+    }
+
+    #[test]
     fn cache_summary_distinguishes_missing_prices_from_free_results() {
         use omnicaliber_core::accounting::CacheSavings;
         let mut stats = CacheSavings::default();
@@ -2930,6 +3008,7 @@ omnicaliber plugin browser-plan <capture> config rule
 omnicaliber plugin fetch from locked
 omnicaliber plugin inspect
 omnicaliber plugin preview-declarations <file> config
+omnicaliber plugin preview-view <binding> <role> config
 omnicaliber plugin read-source <fetcher> <url> config enumerate
 omnicaliber plugin test-component <manifest> <files> output-format=text|json|sarif
 omnicaliber plugin test-suite <suites> cache-dir case list no-cache
@@ -2942,7 +3021,7 @@ omnicaliber rule list
 omnicaliber run-diff <old> <new> output-format=text|json
 omnicaliber server allow-config-commands root
 omnicaliber suggest <files> budget cache cache-namespace config env-file generation-config max-candidates model no-env-file no-ignore output-format=text|json plan rule
-omnicaliber test <suite> budget case list"
+omnicaliber test <suite> budget case fresh-trials list trial-json"
         );
     }
 

@@ -165,6 +165,41 @@ pub struct Entry {
     /// Planning only: this request belongs to a file eligible for hypothetical reuse.
     pub reuse_candidate: bool,
 }
+/// Prose supplied to interpret each selected sentence.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectionContext {
+    /// The selected sentence alone.
+    Sentence,
+    /// All eligible sentences in the same prose block.
+    Paragraph,
+    /// A bounded number of neighbors on either side.
+    Window,
+    /// All eligible prose in the document.
+    Document,
+}
+
+/// Candidate counts before cache lookup and admission, without source text.
+#[derive(Clone, Debug, Serialize)]
+pub struct Selection {
+    /// Input label and rule that selected the candidates.
+    pub context: RequestContext,
+    /// Candidates submitted for judgment, including cache hits.
+    pub selected: usize,
+    /// Unsuppressed candidates outside the configured scope.
+    pub excluded: usize,
+    /// Candidates removed from both selection and context.
+    pub suppressed: usize,
+    /// Whether a candidate filter was configured, even if all matched.
+    pub filtered: bool,
+    /// Evidence scope for each selected sentence.
+    pub context_kind: SelectionContext,
+    /// Selected sentences per enabled question, including zero matches.
+    pub question_counts: BTreeMap<String, usize>,
+    /// Number of neighbors per side for a glossary window.
+    pub context_radius: Option<usize>,
+}
+
 /// Snapshot suitable for JSON reporting and later comparison with assumptions.
 #[derive(Serialize)]
 pub struct Report {
@@ -172,6 +207,9 @@ pub struct Report {
     pub assumptions: Assumptions,
     /// True for a no-network planning run.
     pub planning: bool,
+    /// Selection counts from rules that report their scope.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub selections: Vec<Selection>,
     /// Per-request or per-attempt ledger.
     pub entries: Vec<Entry>,
     /// Attributed reuse events, carrying no charges.
@@ -211,11 +249,20 @@ pub struct Optimization {
 }
 #[derive(Default)]
 struct Ledger {
+    selections: Vec<Selection>,
     entries: Vec<Entry>,
     skipped: usize,
     cache_misses: usize,
     reuse: Vec<Reuse>,
 }
+/// Evidence from uncached decisions, separate from the ledger of HTTP attempts.
+pub enum TrialObservation {
+    /// Request identity and scalar answers from one validated response.
+    Decision(RequestContext, Vec<(String, f64)>),
+    /// Rule ID of a request refused by the shared budget.
+    BudgetSkip(String),
+}
+
 /// A run account shared across provider clones and file workers.
 #[derive(Clone)]
 pub struct Account {
@@ -223,6 +270,7 @@ pub struct Account {
     planning: bool,
     reuse_candidate: bool,
     ledger: Arc<Mutex<Ledger>>,
+    observations: Option<std::sync::mpsc::Sender<TrialObservation>>,
 }
 impl Account {
     /// Create an account; planning records requests without enforcing the limit.
@@ -235,8 +283,41 @@ impl Account {
             planning,
             reuse_candidate: false,
             ledger: Arc::default(),
+            observations: None,
         })
     }
+    /// Observe one trial on a clone that still charges the same ledger.
+    #[must_use]
+    pub fn trial(&self) -> (Self, std::sync::mpsc::Receiver<TrialObservation>) {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut trial = self.clone();
+        trial.observations = Some(sender);
+        (trial, receiver)
+    }
+
+    pub(crate) fn record_decision(
+        &self,
+        context: &RequestContext,
+        answers: impl FnOnce() -> Vec<(String, f64)>,
+    ) {
+        self.observe(|| TrialObservation::Decision(context.clone(), answers()));
+    }
+
+    pub(crate) fn record_selection(&self, selection: Selection) -> Result<(), String> {
+        self.ledger
+            .lock()
+            .map_err(|_| "accounting lock poisoned")?
+            .selections
+            .push(selection);
+        Ok(())
+    }
+
+    fn observe(&self, event: impl FnOnce() -> TrialObservation) {
+        if let Some(sender) = &self.observations {
+            let _ = sender.send(event());
+        }
+    }
+
     /// Clone this account with requests marked as hypothetical reuse candidates.
     /// The ledger stays shared. This does not enable caching or skip live requests.
     /// # Errors
@@ -343,6 +424,7 @@ impl Account {
                 .is_some_and(|limit| spent + estimated > limit)
         {
             ledger.skipped += 1;
+            self.observe(|| TrialObservation::BudgetSkip(context.rule_id.clone()));
             return Err("budget exhausted; remote coverage incomplete".into());
         }
         let id = ledger.entries.len();
@@ -416,6 +498,7 @@ impl Account {
             reported_usd: sum_usd(ledger.entries.iter().filter_map(|e| e.reported_usd)),
             accounted_usd,
             estimated_usd,
+            selections: ledger.selections.clone(),
             entries: ledger.entries.clone(),
             budget_skipped: ledger.skipped,
             cached_decisions: ledger.reuse.len(),

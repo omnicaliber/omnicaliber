@@ -1,5 +1,6 @@
 """Local rules that compare files. Providers can share facts among rules."""
 
+import json
 import re
 import sys
 from collections import Counter, defaultdict
@@ -19,6 +20,66 @@ from omnicaliber_worker import (
     SetFinding,
     Worker,
 )
+
+
+def compare_routes(sets: CollectedSets, _options: dict) -> Iterator[SetFinding]:
+    sets.declare_dependencies({})
+    for source, target in (("server", "specs"), ("specs", "server")):
+        operations = {(f.value["method"], f.value["path"]) for f in sets[target].facts}
+        by_path = defaultdict(list)
+        for other in sets[target].facts:
+            by_path[other.value["path"]].append(other)
+        for fact in sets[source].facts:
+            method, path = fact.value["method"], fact.value["path"]
+            if (method, path) not in operations:
+                yield fact.finding(
+                    f"{method} {path} missing from {target}",
+                    related=by_path[path][:1],
+                    requires_complete=[target],
+                )
+
+
+def collect_names(member: Member, _options: dict) -> Iterator[Fact | Incomplete]:
+    member.declare_dependencies({})
+    data = member.data
+    if member.set == "hooks":
+        for key in ("jobs", "docs", "hooks"):
+            data = data.get(key) if isinstance(data, dict) else None
+        if not isinstance(data, list):
+            yield Incomplete("Expected a list at /jobs/docs/hooks")
+            return
+        for index, name in enumerate(data):
+            pointer = f"/jobs/docs/hooks/{index}"
+            if isinstance(name, str) and name:
+                yield member.field_fact(pointer, name)
+            else:
+                yield Incomplete(f"Expected a hook name at {pointer}")
+    else:
+        scripts = data.get("scripts") if isinstance(data, dict) else None
+        if not isinstance(scripts, dict):
+            yield Incomplete("Expected an object at /scripts")
+            return
+        for name, command in scripts.items():
+            if not name or not isinstance(command, str):
+                yield Incomplete(
+                    f"Invalid script entry for {json.dumps(name, ensure_ascii=False)}"
+                )
+            if not name:
+                continue
+            pointer = name.replace("~", "~0").replace("/", "~1")
+            yield member.key_fact(f"/scripts/{pointer}", name)
+
+
+def compare_names(sets: CollectedSets, _options: dict) -> Iterator[SetFinding]:
+    sets.declare_dependencies({})
+    for source, target in (("hooks", "scripts"), ("scripts", "hooks")):
+        names = {fact.value for fact in sets[target].facts}
+        for fact in sets[source].facts:
+            if fact.value not in names:
+                yield fact.finding(
+                    f"{fact.value} missing from {target}", requires_complete=[target]
+                )
+
 
 FLAG = re.compile(r"""\bisEnabled\(\s*["']([^"']+)["']""")
 
@@ -257,6 +318,8 @@ if __name__ == "__main__":
         "project",
         "1.0.0",
         {
+            "routes": FileSetRule(compare=compare_routes),
+            "hook-scripts": FileSetRule(collect_names, compare_names),
             "dependencies": FileSetRule(collect=collect_tools),
             "catalog": FileSetRule(collect=collect_catalog),
             "pin-browser-tools": FileSetRule(compare=check_pins),

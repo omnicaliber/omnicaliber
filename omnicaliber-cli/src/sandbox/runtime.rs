@@ -1,6 +1,7 @@
 //! The CLI supervises compilation and calls in a copy of itself. Only portable
 //! bytes cross the pipe. Compiled code lives for one lint invocation.
 use super::Limits;
+use crate::Cancellation;
 use anyhow::{Context, Result, ensure};
 use omnicaliber_core::plugins::Component;
 #[cfg(feature = "wasmtime")]
@@ -83,7 +84,12 @@ impl Drop for Process {
 }
 
 impl Process {
-    fn exchange(&mut self, frames: Vec<Vec<u8>>, timeout: Duration) -> Result<Vec<u8>> {
+    fn exchange(
+        &mut self,
+        frames: Vec<Vec<u8>>,
+        timeout: Duration,
+        cancel: &Cancellation,
+    ) -> Result<Vec<u8>> {
         let (mut input, mut output) = self.pipes.take().context("sandbox stopped")?;
         let (send, receive) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
@@ -93,15 +99,22 @@ impl Process {
                 .and_then(|()| read(&mut output, RESPONSE * 2 + 1024));
             let _ = send.send(((input, output), result));
         });
-        let Ok((pipes, answer)) = receive.recv_timeout(timeout) else {
-            let _ = self.child.kill();
-            anyhow::bail!("sandbox deadline exceeded");
+        let started = std::time::Instant::now();
+        let (pipes, answer) = loop {
+            ensure!(!cancel.cancelled(), "sandbox cancelled");
+            let remaining = timeout.saturating_sub(started.elapsed());
+            ensure!(!remaining.is_zero(), "sandbox deadline exceeded");
+            match receive.recv_timeout(remaining.min(Duration::from_millis(20))) {
+                Ok(reply) => break reply,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => anyhow::bail!("sandbox stopped"),
+            }
         };
         self.pipes = Some(pipes);
         answer.context("sandbox stopped during compilation or execution")
     }
 
-    fn start(bytes: Vec<u8>, limits: Limits) -> Result<Self> {
+    fn start(bytes: Vec<u8>, limits: Limits, cancel: &Cancellation) -> Result<Self> {
         let mut child = Command::new(std::env::current_exe()?)
             .arg("component-host")
             .env_clear()
@@ -116,7 +129,8 @@ impl Process {
         ensure!(
             process.exchange(
                 vec![serde_json::to_vec(&limits)?, bytes],
-                Duration::from_secs(240)
+                Duration::from_secs(240),
+                cancel
             )? == b"ready",
             "incompatible component"
         );
@@ -124,14 +138,33 @@ impl Process {
     }
 }
 
-enum State {
-    Pending(Vec<u8>),
-    Ready(Process),
-    Failed(String),
+#[derive(Default)]
+struct Session {
+    child: Option<Process>,
+    startup_error: Option<String>,
+}
+
+impl Session {
+    fn ready(&mut self, start: impl FnOnce() -> Result<Process>) -> Result<&mut Process> {
+        if let Some(error) = &self.startup_error {
+            anyhow::bail!("{error}");
+        }
+        if let Some(process) = self.child.as_mut()
+            && process.child.try_wait()?.is_some()
+        {
+            self.child = None;
+        }
+        if self.child.is_none() {
+            self.child =
+                Some(start().inspect_err(|e| self.startup_error = Some(format!("{e:#}")))?);
+        }
+        self.child.as_mut().context("sandbox unavailable")
+    }
 }
 
 pub(super) struct Runtime {
-    state: Mutex<State>,
+    bytes: Result<Vec<u8>, String>,
+    process: Mutex<Session>,
     limits: Limits,
 }
 impl std::fmt::Debug for Runtime {
@@ -143,43 +176,49 @@ impl std::fmt::Debug for Runtime {
 impl Runtime {
     pub(super) fn new(bytes: Result<Vec<u8>>, limits: Limits) -> Self {
         Self {
-            state: Mutex::new(
-                bytes.map_or_else(|e| State::Failed(format!("{e:#}")), State::Pending),
-            ),
+            bytes: bytes.map_err(|e| format!("{e:#}")),
+            process: Mutex::default(),
             limits,
         }
     }
 
     pub(super) fn prepare(&self) -> Result<()> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| anyhow::anyhow!("sandbox stopped"))?;
-        if let State::Pending(bytes) = &mut *state {
-            *state = Process::start(std::mem::take(bytes), self.limits)
-                .map_or_else(|e| State::Failed(format!("{e:#}")), State::Ready);
-        }
-        if let State::Failed(error) = &*state {
-            anyhow::bail!("{error}");
-        }
-        Ok(())
+        self.with_process(&Cancellation::default(), |_| Ok(()))
     }
 
-    fn call(&self, request: &Value) -> Result<Value> {
-        let bytes = serde_json::to_vec(request)?;
-        ensure!(bytes.len() <= REQUEST, "sandbox request exceeds 16 MiB");
-        self.prepare()?;
-        let mut state = self
-            .state
+    fn with_process<T>(
+        &self,
+        cancel: &Cancellation,
+        action: impl FnOnce(&mut Process) -> Result<T>,
+    ) -> Result<T> {
+        let bytes = self
+            .bytes
+            .as_ref()
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        let mut slot = self
+            .process
             .lock()
             .map_err(|_| anyhow::anyhow!("sandbox stopped"))?;
-        let State::Ready(process) = &mut *state else {
-            anyhow::bail!("sandbox unavailable")
-        };
-        let data = process.exchange(
-            vec![bytes],
-            Duration::from_millis(self.limits.deadline_ms + 1000),
-        )?;
+        ensure!(!cancel.cancelled(), "sandbox cancelled");
+        let process = slot.ready(|| Process::start(bytes.clone(), self.limits, cancel))?;
+        let result = action(process);
+        if result.is_err() {
+            // Dropping the child interrupts blocked pipe I/O. Keep the approved bytes for retry.
+            slot.child = None;
+        }
+        result
+    }
+
+    fn call(&self, request: &Value, cancel: &Cancellation) -> Result<Value> {
+        let bytes = serde_json::to_vec(request)?;
+        ensure!(bytes.len() <= REQUEST, "sandbox request exceeds 16 MiB");
+        let data = self.with_process(cancel, |process| {
+            process.exchange(
+                vec![bytes],
+                Duration::from_millis(self.limits.deadline_ms + 1000),
+                cancel,
+            )
+        })?;
         let response =
             serde_json::from_slice::<Result<String, String>>(&data)?.map_err(anyhow::Error::msg)?;
         Ok(serde_json::from_str(&response)?)
@@ -187,7 +226,119 @@ impl Runtime {
 }
 
 impl Component for Runtime {
-    fn invoke(&self, request: Value) -> Result<Value, String> {
-        self.call(&request).map_err(|e| format!("{e:#}"))
+    fn begin_check(&self) {
+        if let Ok(mut session) = self.process.lock() {
+            session.startup_error = None;
+        }
+    }
+
+    fn ocr_cache_dependencies(&self, cancel: &Cancellation) -> Result<Option<Value>, String> {
+        self.with_process(cancel, |_| Ok(()))
+            .map_err(|e| format!("{e:#}"))?;
+        Ok(Some(serde_json::json!(["wasmtime", self.limits])))
+    }
+
+    fn invoke(&self, request: Value, cancel: &Cancellation) -> Result<Value, String> {
+        self.call(&request, cancel).map_err(|e| format!("{e:#}"))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn component_ocr_retries_failed_startup_once_per_check() -> Result<()> {
+        let runtime = Runtime::new(
+            Ok(vec![]),
+            Limits {
+                memory_mib: 1,
+                fuel: 100,
+                deadline_ms: 100,
+            },
+        );
+        let mut attempts = 0;
+        for expected in 1..=2 {
+            runtime.begin_check();
+            let mut session = runtime
+                .process
+                .lock()
+                .map_err(|_| anyhow::anyhow!("mutex poisoned"))?;
+            for _ in 0..3 {
+                assert!(
+                    session
+                        .ready(|| {
+                            attempts += 1;
+                            anyhow::bail!("failed compilation")
+                        })
+                        .is_err()
+                );
+            }
+            assert_eq!(attempts, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn component_ocr_discards_a_blocked_child_on_cancellation_or_timeout() -> Result<()> {
+        let runtime = Runtime::new(
+            Ok(vec![42]),
+            Limits {
+                memory_mib: 1,
+                fuel: 100,
+                deadline_ms: 100,
+            },
+        );
+        for interrupt in [true, false] {
+            let mut child = Command::new("sleep")
+                .arg("10")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()?;
+            let pipes = Some((
+                child.stdin.take().context("stdin")?,
+                child.stdout.take().context("stdout")?,
+            ));
+            runtime
+                .process
+                .lock()
+                .map_err(|_| anyhow::anyhow!("mutex poisoned"))?
+                .child = Some(Process { child, pipes });
+            let cancel = Cancellation::default();
+            let error = runtime
+                .with_process(&cancel, |process| {
+                    if interrupt {
+                        let signal = cancel.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(30));
+                            signal.cancel();
+                        });
+                    }
+                    process.exchange(
+                        vec![vec![1]],
+                        if interrupt {
+                            Duration::from_secs(3)
+                        } else {
+                            Duration::from_millis(50)
+                        },
+                        &cancel,
+                    )
+                })
+                .err()
+                .context("blocked call succeeded")?;
+            assert!(
+                error
+                    .to_string()
+                    .contains(if interrupt { "cancelled" } else { "deadline" })
+            );
+            assert!(
+                runtime
+                    .process
+                    .lock()
+                    .is_ok_and(|slot| slot.child.is_none())
+            );
+            assert_eq!(runtime.bytes.as_deref(), Ok([42].as_slice()));
+        }
+        Ok(())
     }
 }

@@ -1,0 +1,5 @@
+[project]
+name = "@@cookiecutter.__plugin_id@@"
+version = "1.0.0"
+requires-python = ">=3.14"
+dependencies = ["omnicaliber-worker==0.19.0"]

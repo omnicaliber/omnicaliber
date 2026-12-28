@@ -1,0 +1,17 @@
+{
+  "rules": {
+    "omnicaliber/unslop-decision-model": {
+      "options": {
+        "context": "paragraph",
+        "detectors": {
+          "goal_as_object": {
+            "candidate_contains": ["added", "launched", "released", "shipped"]
+          },
+          "puffery": {
+            "candidate_contains": ["pivotal", "revolutionary"]
+          }
+        }
+      }
+    }
+  }
+}

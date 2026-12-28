@@ -11,7 +11,10 @@ With `OPENROUTER_API_KEY` set, run from the repository root:
 cargo run --locked --example logical-fallacies -- argument.md
 ```
 
-This sends the file's eligible prose to OpenRouter and incurs provider charges.
+The example reuses exact decisions for 30 days in
+`.omnicaliber-cache/example-decisions.sqlite3` under the working directory.
+Each miss sends the eligible prose to OpenRouter and can incur a charge.
+Use a separate working directory for an independent evaluation.
 Front matter, inline code, and code blocks are excluded by the Markdown prose
 adapter. Quotations remain available as context; the prompt asks the model to
 exclude arguments that the author merely quotes or explains.

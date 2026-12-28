@@ -87,6 +87,10 @@ export default defineConfig({
               label: 'Install a sandboxed plugin',
               slug: 'how-to/sandboxed-plugin',
             },
+            {
+              label: 'Create a rule plugin with Cookiecutter',
+              slug: 'how-to/plugin-template',
+            },
             { label: 'Write a rule in Python', slug: 'how-to/python-rule' },
             {
               label: 'Write a rule in JavaScript',

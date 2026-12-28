@@ -114,9 +114,6 @@ test('an unsure model is shown as not determined instead of an error', async ({p
   await expect(page.locator('.model-note')).toContainText('may not be able to decide it');
   await item.click();
   await expect(page.locator('#source mark')).toContainText('archived');
-  // An undecided check isn't a completed one, so there's nothing to accept.
-  await page.locator('#baseline-settings > summary').click();
-  await expect(page.getByRole('button', {name: 'Accept current findings'})).toBeDisabled();
   await page.locator('.run-details > summary').click();
   await expect(page.locator('#coverage')).toContainText('violation 0.300, sufficiency 0.300');
 });

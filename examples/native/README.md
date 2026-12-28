@@ -138,8 +138,11 @@ cargo run --example native-compare-prose -- policy.json statement.txt prices.jso
 Set `OPENROUTER_API_KEY` and provide price assumptions for the default
 `typesafe/jev-1.14` model. Use the existing
 [budget assumptions format](../../docs/requirements/accounting.md). The command
-prints the shared JSON report and exits with its gate status. The offline tests
-require no credentials or paid calls:
+prints the shared JSON report and exits with its gate status. It reuses exact
+provider decisions for 30 days in `.omnicaliber-cache/example-decisions.sqlite3`
+under the working directory. Each check still maps evidence to the current files.
+
+The offline tests require no credentials or paid calls:
 
 ```sh
 cargo test --test native_prose

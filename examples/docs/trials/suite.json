@@ -1,0 +1,23 @@
+{
+  "config": "policy.json",
+  "cases": [
+    {
+      "name": "app name",
+      "path": "guide.md",
+      "text": "Install Orbit on your laptop.",
+      "expect": [{ "rule": "omnicaliber/ubiquitous-language-decision-model", "lines": [] }]
+    },
+    {
+      "name": "wrong app name",
+      "path": "guide.md",
+      "text": "Install Orbits on your laptop.",
+      "expect": [{ "rule": "omnicaliber/ubiquitous-language-decision-model", "lines": [1] }]
+    },
+    {
+      "name": "ordinary plural",
+      "path": "guide.md",
+      "text": "The planets follow elliptical orbits.",
+      "expect": [{ "rule": "omnicaliber/ubiquitous-language-decision-model", "lines": [] }]
+    }
+  ]
+}

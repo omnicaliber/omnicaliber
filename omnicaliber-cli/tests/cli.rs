@@ -79,6 +79,103 @@ fn invoke_cli(args: &[&str], input: &[u8]) -> Output {
 }
 
 #[test]
+fn remote_cache_requires_host_permission_unless_bypassed() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("omnicaliber.json5"),
+        r#"{cache:{remote:"docs-1"},rules:{}}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("note.md"), "Plain text.").unwrap();
+    let check = |options: &[&str]| {
+        run_with_input(
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(dir.path())
+                .env_remove("OMNICALIBER_CACHE_DIR")
+                .env_remove("OMNICALIBER_CACHE_NAMESPACE")
+                .env_remove("OMNICALIBER_CACHE_ADAPTER")
+                .arg("check")
+                .args(options)
+                .arg("note.md"),
+            b"",
+        )
+    };
+    let failed = check(&[]);
+    assert_eq!(failed.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("OMNICALIBER_CACHE_ADAPTER"));
+    assert!(check(&["--no-cache"]).status.success());
+    let budget = workspace_root().join("examples/budget.json5");
+    let plan = check(&["--plan", "--budget", budget.to_str().unwrap()]);
+    assert!(
+        plan.status.success(),
+        "{}",
+        String::from_utf8_lossy(&plan.stderr)
+    );
+    assert!(check(&["--cache-dir", "local"]).status.success());
+    assert!(!dir.path().join(".omnicaliber-cache").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn remote_cache_publishes_only_with_permission_and_preserves_findings_on_failure() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("omnicaliber.json"),
+        r#"{"cache":{"remote":"docs-1"},"rules":{"omnicaliber/no-em-dash":{}}}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("note.md"), "One\u{2014}two.").unwrap();
+    let adapter = root.join("adapter");
+    std::fs::write(
+        &adapter,
+        r#"#!/bin/sh
+set -eu
+echo "$1 $2" >> calls
+if [ "$1" = pull ]; then
+  mkdir "$3/cache"
+  echo ready
+  cat >/dev/null
+else
+  exit 1
+fi
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&adapter, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let check = |publish: bool| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command
+            .current_dir(root)
+            .env_remove("OMNICALIBER_CACHE_DIR")
+            .env_remove("OMNICALIBER_CACHE_NAMESPACE")
+            .env_remove("OMNICALIBER_CACHE_PUBLISH")
+            .env("OMNICALIBER_CACHE_ADAPTER", &adapter)
+            .args(["check", "--output-format", "json", "note.md"]);
+        if publish {
+            command.env("OMNICALIBER_CACHE_PUBLISH", "1");
+        }
+        run_with_input(&mut command, b"")
+    };
+    let reader = check(false);
+    assert!(
+        reader.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reader.stderr)
+    );
+    let writer = check(true);
+    assert_eq!(writer.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&writer.stdout).contains("omnicaliber/no-em-dash"));
+    assert!(String::from_utf8_lossy(&writer.stderr).contains("remote cache publish failed"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("calls")).unwrap(),
+        "pull docs-1\npull docs-1\npublish docs-1\n"
+    );
+    assert!(!root.join(".omnicaliber-cache").exists());
+}
+
+#[test]
 fn piped_input_drains_output_while_writing() {
     let input = vec![b'x'; 1024 * 1024];
     let output = run_with_input(
@@ -4908,10 +5005,36 @@ fn preferred_terms_fixes_markdown_and_html_and_rechecks() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
+async fn decision_request(
+    listener: &tokio::net::TcpListener,
+) -> tokio::io::BufReader<tokio::net::TcpStream> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+    let (socket, _) = listener.accept().await.unwrap();
+    let mut stream = BufReader::new(socket);
+    let mut size = None;
+    loop {
+        let mut line = String::new();
+        assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+        if let Some(length) = line.to_ascii_lowercase().strip_prefix("content-length: ") {
+            size = Some(length.trim().parse::<usize>().unwrap());
+        }
+    }
+    let mut body = vec![0; size.unwrap()];
+    stream.read_exact(&mut body).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap()["model"],
+        "typesafe/jev-latest"
+    );
+    stream
+}
+
 #[tokio::test]
 async fn decision_http_error_in_check_and_policy_tests() {
     use serde_json::json;
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use tokio::io::AsyncWriteExt;
 
     let root = tempfile::tempdir().unwrap();
     let listener = std::sync::Arc::new(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
@@ -4935,25 +5058,7 @@ async fn decision_http_error_in_check_and_policy_tests() {
     ] {
         let stub = listener.clone();
         let server = tokio::spawn(async move {
-            let (socket, _) = stub.accept().await.unwrap();
-            let mut stream = BufReader::new(socket);
-            let mut size = None;
-            loop {
-                let mut line = String::new();
-                assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
-                if line == "\r\n" {
-                    break;
-                }
-                if let Some(length) = line.to_ascii_lowercase().strip_prefix("content-length: ") {
-                    size = Some(length.trim().parse::<usize>().unwrap());
-                }
-            }
-            let mut body = vec![0; size.unwrap()];
-            stream.read_exact(&mut body).await.unwrap();
-            assert_eq!(
-                serde_json::from_slice::<serde_json::Value>(&body).unwrap()["model"],
-                "typesafe/jev-latest"
-            );
+            let mut stream = decision_request(&stub).await;
             stream.write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\nmalformed-private\x1b[2J").await.unwrap();
         });
         let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
@@ -5289,6 +5394,263 @@ fn fix_writes_nothing_when_the_project_inputs_are_invalid() {
     );
 }
 
+#[cfg(unix)]
+fn audio_fixture(root: &std::path::Path, language: &str) {
+    let config = serde_json::json!({
+        "extractors":{"audio-transcript":{"backend":"command","command":root.join("transcribe"),"language":language}},
+        "rules":{"omnicaliber/no-em-dash":{}}
+    });
+    std::fs::write(root.join("omnicaliber.json"), config.to_string()).unwrap();
+    common::write_executable(
+        &root.join("transcribe"),
+        r"#!/bin/sh
+echo call >> calls
+if [ -f warning ]; then cat warning >&2; fi
+cat response
+",
+    );
+    std::fs::write(root.join("episode.mp3"), b"ID3 audio").unwrap();
+    std::fs::write(root.join("response"), r#"{"complete":true,"duration":4,"provider":"fixture","cues":[{"text":"wait—what","start":1.25,"end":2.5}]}"#).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn audio_view_survives_watch_edits_and_restart() {
+    use tokio::io::AsyncBufReadExt;
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    audio_fixture(root, "en");
+    std::fs::write(root.join("other.txt"), "clean").unwrap();
+    let args = [
+        "check",
+        "--no-env-file",
+        "--cache-dir",
+        "local",
+        "episode.mp3",
+    ];
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .current_dir(root)
+        .args(args)
+        .args(["--watch", "other.txt"])
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut lines = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        let mut recordings = 0;
+        let mut edited = false;
+        while let Some(line) = lines.next_line().await.unwrap() {
+            if !line.contains("omnicaliber/no-em-dash") {
+                continue;
+            }
+            if line.contains("episode.mp3") {
+                recordings += 1;
+                if recordings == 1 {
+                    std::fs::write(root.join("other.txt"), "new—finding").unwrap();
+                }
+            }
+            edited |= line.contains("other.txt");
+            if recordings >= 2 && edited {
+                child.kill().await.unwrap();
+                return;
+            }
+        }
+        panic!("watch exited before reporting both inputs");
+    })
+    .await
+    .unwrap_or_else(|_| panic!("watch did not report the unrelated edit"));
+    let run = |extra: &[&str]| {
+        let result = run_with_input(
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(root)
+                .args(args)
+                .args(["--output-format", "json"])
+                .args(extra),
+            b"",
+        );
+        assert!(result.status.success(), "{result:?}");
+        let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        report["artifacts"][0]["findings"][0].clone()
+    };
+    let warm = run(&[]);
+    assert_eq!(
+        std::fs::read_to_string(root.join("calls")).unwrap(),
+        "call\n"
+    );
+    assert_eq!(
+        warm["fragments"][0]["evidence"]["locations"][0]["Audio"]["start"],
+        1.25
+    );
+    assert_eq!(warm, run(&["--no-cache"]));
+    assert_eq!(
+        std::fs::read_to_string(root.join("calls"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn audio_view_uses_provider_key_and_output_limits() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    audio_fixture(root, "en");
+    let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+    let config = std::fs::read_to_string(root.join("omnicaliber.json")).unwrap();
+    let configure = |mode: &str| {
+        let mut value: serde_json::Value = serde_json::from_str(&config).unwrap();
+        value["extractors"]["audio-transcript"]["cache_key"] = mode.into();
+        write("omnicaliber.json", &value.to_string());
+    };
+    configure("provider");
+    common::write_executable(
+        &root.join("transcribe"),
+        r#"#!/bin/sh
+if [ "$1" = --cache-key ]; then
+    test "$2" = --language && test "$3" = en && test "$#" = 3 || exit 1
+    echo probe >> probes
+    cat revision
+    if [ -f during ]; then mv during revision; fi
+    exit
+fi
+echo call >> calls
+if [ -f next ]; then mv next revision; fi
+cat response
+"#,
+    );
+    std::fs::write(root.join("salt"), [42; 32]).unwrap();
+    let check = |expected: &str, flags: &[&str]| {
+        let mut args = vec![
+            "check",
+            "--no-env-file",
+            "--cache-dir",
+            "local",
+            "--trace-salt",
+            "salt",
+            "--cache-diagnostics",
+            "trace",
+            "episode.mp3",
+        ];
+        args.extend_from_slice(flags);
+        let output = command_output(root, &args, 0);
+        assert!(String::from_utf8_lossy(&output.stdout).contains("omnicaliber/no-em-dash"));
+        let trace = root.join("trace");
+        let data = std::fs::read_to_string(&trace).unwrap();
+        std::fs::remove_file(trace).unwrap();
+        assert!(!data.contains("private-model"));
+        let report: serde_json::Value = serde_json::from_str(&data).unwrap();
+        assert!(
+            report["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["step"] == "audio-transcript" && e["outcome"] == expected),
+            "{data}"
+        );
+    };
+    let count = |name: &str| {
+        std::fs::read_to_string(root.join(name))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    write("revision", r#""private-model-a""#);
+    check("absent", &[]);
+    check("hit", &[]);
+    assert_eq!(count("calls"), 1);
+    // The first probe sees A, the hit check sees B and extraction restores A.
+    let before = count("probes");
+    write("during", r#""private-model-b""#);
+    write("next", r#""private-model-a""#);
+    check("dependency_changed", &[]);
+    assert_eq!(count("probes"), before + 2);
+    check("hit", &[]);
+    assert_eq!(count("calls"), 2);
+    write("revision", r#""private-model-b""#);
+    check("absent", &[]);
+    assert_eq!(count("calls"), 3);
+    write("revision", "null");
+    check("unknown_dependency", &[]);
+    write("revision", "bad");
+    check("unknown_dependency", &[]);
+    write("revision", r#""private-model-c""#);
+    write("next", r#""private-model-d""#);
+    check("dependency_changed", &[]);
+    write("revision", r#""private-model-c""#);
+    let response = std::fs::read_to_string(root.join("response")).unwrap();
+    write(
+        "response",
+        &response.replacen('{', r#"{"cache":{"no_store":true},"#, 1),
+    );
+    check("no_store", &[]);
+    check("no_store", &[]);
+    assert_eq!(count("calls"), 8);
+    let probes = count("probes");
+    check("bypass", &["--no-cache"]);
+    configure("disabled");
+    check("disabled", &[]);
+    assert_eq!(count("probes"), probes);
+    assert_eq!(count("calls"), 10);
+}
+
+#[cfg(unix)]
+#[test]
+fn audio_view_retries_gaps_and_invalidates_changed_inputs() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    audio_fixture(root, "en");
+    let response = root.join("response");
+    let complete = std::fs::read_to_string(&response).unwrap();
+    let check = |extra: &[&str], status, expected: &str| {
+        let mut args = vec![
+            "check",
+            "--no-env-file",
+            "--verbose",
+            "--cache-dir",
+            "local",
+            "episode.mp3",
+        ];
+        args.extend_from_slice(extra);
+        let output = command_output(root, &args, status);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "{stderr}");
+    };
+    std::fs::write(&response, "invalid").unwrap();
+    check(&[], 2, "invalid transcript JSON");
+    std::fs::write(&response, complete.replace("true", "false")).unwrap();
+    check(&[], 2, "1 skipped");
+    check(&[], 2, "inconclusive audio-transcript coverage");
+    let omitted = complete.replace(
+        r#""complete":true"#,
+        r#""complete":true,"omissions":[{"start":0,"end":1,"reason":"missing intro"}]"#,
+    );
+    std::fs::write(&response, omitted).unwrap();
+    check(&[], 2, "missing intro");
+    std::fs::write(&response, complete).unwrap();
+    std::fs::write(root.join("warning"), "provider warning").unwrap();
+    check(&[], 2, "provider warning");
+    std::fs::remove_file(root.join("warning")).unwrap();
+    let miss = "0 hits, 1 misses";
+    check(&[], 0, miss);
+    check(&[], 0, "1 hits, 0 misses");
+    check(&["--cache-namespace", "second"], 0, miss);
+    std::fs::write(root.join("episode.mp3"), b"changed").unwrap();
+    check(&[], 0, miss);
+    audio_fixture(root, "fr");
+    check(&[], 0, miss);
+    let command = root.join("transcribe");
+    let replace = "#!/bin/sh\nmv replacement transcribe\ncat response\n";
+    common::write_executable(&command, replace);
+    common::write_executable(&root.join("replacement"), "#!/bin/sh\ncat response\n");
+    check(&[], 0, "1 skipped");
+    common::write_executable(&command, replace);
+    common::write_executable(&root.join("replacement"), "#!/bin/sh\ncat response\n");
+    check(&[], 0, miss);
+}
+
 /// `check` reads an audio file through the configured `audio-transcript`
 /// extractor, and directory discovery includes audio. A transcript without
 /// declared complete coverage keeps its finding beside an inconclusive
@@ -5556,18 +5918,135 @@ fn skip_details_are_independent_of_finding_severity() {
     assert!(error.contains("unknown/rule"), "{error}");
 }
 
+async fn respond_to_visual_check(listener: &tokio::net::TcpListener) {
+    use serde_json::json;
+    use tokio::io::AsyncWriteExt;
+
+    let mut stream = decision_request(listener).await;
+    let no = json!({"type":"noul","noul":0.01});
+    let body = json!({"answers":{"overlapping_text":no,"clipped_text":no,"malformed_anatomy":no}})
+        .to_string();
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(response.as_bytes()).await.unwrap();
+}
+
+fn test_card_png() -> Vec<u8> {
+    resvg::tiny_skia::Pixmap::new(8, 4)
+        .unwrap()
+        .encode_png()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn named_image_coverage_tracks_selection_across_requests_and_cache_hits() {
+    use serde_json::{Value, json};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let png = test_card_png();
+    for path in ["checked.png", "other.png"] {
+        std::fs::write(root.join(path), &png).unwrap();
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = json!({
+        "rules": {"omnicaliber/image-visual-decision-model": {"enabled": false}},
+        "overrides": [{"files":["checked.png"], "rules":{"omnicaliber/image-visual-decision-model":{"enabled":true}}}],
+        "decisions":{"endpoint":format!("http://{}/decisions", listener.local_addr().unwrap()),"model":"typesafe/jev-latest","max_retries":0}
+    });
+    std::fs::write(root.join("omnicaliber.json"), config.to_string()).unwrap();
+    let budget = |limit: u8| {
+        let prices = json!({"source":"test","budget_usd":limit,"models":{"typesafe/jev-latest":{
+            "per_request":0.01,"input_per_million":0,"output_per_million":0,"bytes_per_token":4,"output_tokens":0
+        }}});
+        std::fs::write(root.join("budget.json"), prices.to_string()).unwrap();
+    };
+    let check = async |format: &str, mixed: bool, code: i32| {
+        let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        cmd.current_dir(root)
+            .env("OPENROUTER_API_KEY", "stub-key")
+            .kill_on_drop(true)
+            .args([
+                "check",
+                "--no-env-file",
+                "--cache-dir",
+                format,
+                "--budget",
+                "budget.json",
+                "--accounting-report",
+                "ledger.json",
+                "--output-format",
+                format,
+                "checked.png",
+            ]);
+        if mixed {
+            cmd.arg("other.png");
+        }
+        let result = tokio::time::timeout(std::time::Duration::from_secs(20), cmd.output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(code), "{result:?}");
+        let output = format!(
+            "{}{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            output.matches("no content rule applies").count(),
+            usize::from(mixed),
+            "{output}"
+        );
+        assert_eq!(
+            output.matches("no_applicable_rule").count(),
+            usize::from(mixed && format != "text"),
+            "{output}"
+        );
+        if mixed {
+            assert!(
+                output.contains("other.png: no content rule applies"),
+                "{output}"
+            );
+        }
+        let ledger: Value =
+            serde_json::from_slice(&std::fs::read(root.join("ledger.json")).unwrap()).unwrap();
+        (output, ledger)
+    };
+    budget(0);
+    let (output, ledger) = check("json", false, 2).await;
+    assert!(
+        output.contains("budget exhausted") && output.contains("incomplete"),
+        "{output}"
+    );
+    assert_eq!(ledger["budget_skipped"], 1);
+    assert_eq!(ledger["entries"], json!([]));
+
+    budget(1);
+    for format in ["text", "json", "sarif"] {
+        let ((_, fresh), ()) = tokio::time::timeout(std::time::Duration::from_secs(25), async {
+            tokio::join!(check(format, false, 0), respond_to_visual_check(&listener))
+        })
+        .await
+        .unwrap();
+        assert_eq!(fresh["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(fresh["accounted_usd"], 0.01);
+        assert_eq!(fresh["cached_decisions"], 0);
+        for mixed in [false, true] {
+            let (_, cached) = check(format, mixed, 0).await;
+            assert_eq!(cached["entries"], json!([]));
+            assert_eq!(cached["accounted_usd"], 0.0);
+            assert_eq!(cached["cached_decisions"], 1);
+        }
+    }
+}
+
 #[test]
 fn named_image_without_a_content_rule_warns_once_without_a_finding() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    std::fs::write(
-        root.join("card.png"),
-        resvg::tiny_skia::Pixmap::new(8, 4)
-            .unwrap()
-            .encode_png()
-            .unwrap(),
-    )
-    .unwrap();
+    std::fs::write(root.join("card.png"), test_card_png()).unwrap();
     std::fs::write(root.join("note.md"), "# Title\n\n### Details\n").unwrap();
     let config = root.join("card.json");
     let settings = r#"{
@@ -7440,6 +7919,57 @@ result = {'findings':[finding] if r['export'].endswith('internal-links') else []
 }
 
 #[test]
+fn unslop_guide_shares_a_request_between_matching_questions() {
+    let output = run(
+        &[
+            "--config",
+            "examples/docs/unslop/policy.json",
+            "--budget",
+            "examples/budget.json5",
+            "--no-env-file",
+            "--plan",
+            "examples/docs/unslop/article.md",
+        ],
+        b"",
+    );
+    assert!(output.status.success(), "{output:?}");
+    let plan: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let scope = &plan["selections"][0];
+    assert_eq!(scope["selected"], 2);
+    assert_eq!(scope["excluded"], 1);
+    assert_eq!(scope["context_kind"], "paragraph");
+    assert_eq!(
+        scope["question_counts"],
+        serde_json::json!({"goal_as_object": 2, "puffery": 1})
+    );
+    assert_eq!(plan["entries"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn glossary_guide_plans_one_judgment_and_keeps_the_scope_visible() {
+    let output = run(
+        &[
+            "--config",
+            "examples/docs/glossary/policy.json",
+            "--budget",
+            "examples/budget.json5",
+            "--no-env-file",
+            "--plan",
+            "examples/docs/glossary/article.md",
+        ],
+        b"",
+    );
+    assert!(output.status.success(), "{output:?}");
+    let plan: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let scope = &plan["selections"][0];
+    assert_eq!(scope["selected"], 1);
+    assert_eq!(scope["excluded"], 3);
+    assert_eq!(scope["suppressed"], 0);
+    assert_eq!(scope["context_radius"], 1);
+    assert_eq!(plan["entries"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn pangram_plans_decoded_prose_and_png_without_credentials() {
     let plan = |format: &str, input: &[u8], rule: &str| {
         let output = run(
@@ -8366,4 +8896,249 @@ fn reference_preview_discovers_config_and_prefers_explicit_project() {
         0,
     );
     assert_eq!(explicit.stdout, discovered.stdout);
+}
+
+#[test]
+fn project_policy_isolates_name_sets() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = "omnicaliber/name-sets";
+    let policy = json!({"overrides":[{"files":["README.md"],"rules":{(id):{
+        "severity":"error","options":{"comparisons":[{"relation":"equal",
+        "left":{"file":"README.md","select":{"pattern":"(APP_[A-Z]+)"}},
+        "right":{"file":"config.ts","select":{"pattern":"(APP_[A-Z]+)"}}}]}
+    }}}]});
+    std::fs::write(root.join("omnicaliber.json"), policy.to_string()).unwrap();
+    let run = |files: serde_json::Value, status| {
+        let suite = json!({"config":"omnicaliber.json","cases":[{
+            "name":"settings","path":"README.md","files":files,
+            "expect":[{"rule":id,"lines":[]}]
+        }]});
+        std::fs::write(root.join("cases.json"), suite.to_string()).unwrap();
+        let output = command_output(root, &["test", "cases.json"], status);
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let readme = json!({"path":"README.md","text":"APP_PORT"});
+    let files = json!([readme,{"path":"config.ts","fixture":"peer.txt"}]);
+    std::fs::write(root.join("peer.txt"), "APP_PORT").unwrap();
+    for name in ["APP_PORT", "APP_HOST"] {
+        std::fs::write(root.join("config.ts"), name).unwrap();
+        run(files.clone(), 0);
+        let error = run(json!([readme]), 2);
+        assert!(error.contains("missing fixture for config.ts"), "{error}");
+    }
+    std::fs::remove_file(root.join("config.ts")).unwrap();
+    run(files.clone(), 0);
+    std::fs::create_dir(root.join("child")).unwrap();
+    command_output(&root.join("child"), &["test", "../cases.json"], 0);
+    std::fs::write(root.join("peer.txt"), "APP_PORT APP_HOST").unwrap();
+    let error = run(files, 1);
+    assert!(
+        error.contains("APP_HOST") && error.contains("config.ts:1") && error.contains("README.md"),
+        "{error}"
+    );
+    assert!(run(json!([readme, readme]), 2).contains("duplicate fixture"));
+}
+
+#[tokio::test]
+async fn project_policy_fresh_trials() {
+    use serde_json::json;
+    use tokio::io::AsyncWriteExt;
+    use tokio::time::{Duration, timeout};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/decisions", listener.local_addr().unwrap());
+    let id = "omnicaliber/ubiquitous-language-decision-model";
+    let policy = json!({"decisions":{"endpoint":endpoint,"model":"typesafe/jev-latest"},
+        "rules":{"omnicaliber/no-em-dash":{},(id):{"options":{"language":{"glossary":"Call the app Orbit.","threshold":0.8}}}}});
+    let budget = json!({"source":"mock","budget_usd":4,"models":{"typesafe/jev-latest":{
+        "per_request":1,"input_per_million":0,"output_per_million":0,"bytes_per_token":4,"output_tokens":0}}});
+    let suite = json!({"config":"omnicaliber.json","cases":[
+        {"name":"allowed","path":"a.md","text":"Use Orbit.","expect":[{"rule":id,"lines":[],"score_threshold":0.8},{"rule":"omnicaliber/no-em-dash","lines":[]}]},
+        {"name":"violation","path":"a.md","text":"Use Orbits.","expect":[{"rule":id,"lines":[1]}]}
+    ]});
+    for (file, data) in [
+        ("cases.json", suite),
+        ("omnicaliber.json", policy),
+        ("budget.json", budget),
+    ] {
+        std::fs::write(root.join(file), data.to_string()).unwrap();
+    }
+    let server = tokio::spawn(async move {
+        for score in [0.1, 0.8, 0.2, 0.7, -1.0, 0.8, 0.2, 0.7, -1.0] {
+            let mut stream = decision_request(&listener).await;
+            let body = json!({"answers":{"terminology":{"type":"noul","noul":score}}}).to_string();
+            let status = if score < 0.0 {
+                "400 Bad Request"
+            } else {
+                "200 OK"
+            };
+            stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+        }
+    });
+    let run = |args: &[&str]| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command
+            .current_dir(root)
+            .args(["test", "cases.json", "--budget", "budget.json"])
+            .args(args)
+            .env("OPENROUTER_API_KEY", "mock")
+            .kill_on_drop(true);
+        async move {
+            let result = timeout(Duration::from_secs(20), command.output())
+                .await
+                .unwrap()
+                .unwrap();
+            let output = format!(
+                "{}{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            (result.status.code(), output)
+        }
+    };
+    for hits in [0, 1] {
+        let (status, out) = run(&["--case", "allowed"]).await;
+        assert_eq!(status, Some(0), "{out}");
+        assert!(
+            out.contains(&format!(r#""cached_decisions": {hits}"#)),
+            "{out}"
+        );
+    }
+    let (status, out) = run(&["--fresh-trials", "3"]).await;
+    assert_eq!(status, Some(2), "{out}");
+    for evidence in [
+        "expected=clean correct=1 judged=2 false_positives=1",
+        "fresh_decisions=0 failures=0 abstentions=3 budget_skips=0",
+        "judged=1 false_positives=0 missed_violations=1",
+        "fresh_decisions=1 failures=1 abstentions=0 budget_skips=1",
+        "n=2 min=0.7 max=0.8 threshold=0.8 at_or_above=1 crosses=true",
+        r#""cached_decisions": 0"#,
+        r#""accounted_usd": 4.0"#,
+        r#""budget_skipped": 2"#,
+    ] {
+        assert!(out.contains(evidence), "{evidence}: {out}");
+    }
+    assert_trial_json(root, id).await;
+    timeout(Duration::from_secs(2), server)
+        .await
+        .unwrap()
+        .unwrap();
+    let (status, out) = run(&["--case", "allowed"]).await;
+    assert_eq!(status, Some(0), "{out}");
+}
+
+async fn assert_trial_json(root: &std::path::Path, id: &str) {
+    use tokio::time::{Duration, timeout};
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+    command
+        .current_dir(root)
+        .args([
+            "test",
+            "cases.json",
+            "--budget",
+            "budget.json",
+            "--fresh-trials",
+            "3",
+            "--trial-json",
+        ])
+        .env("OPENROUTER_API_KEY", "mock")
+        .kill_on_drop(true);
+    let output = timeout(Duration::from_secs(20), command.output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(rows.len(), 9);
+    let row = |name: &str, round: u8, rule: &str| {
+        rows.iter()
+            .find(|r| r["case"] == name && r["round"] == round && r["rule"] == rule)
+            .unwrap()
+    };
+    assert_eq!(row("allowed", 1, id)["outcome"], "violation");
+    assert_eq!(row("allowed", 1, id)["expected"], "clean");
+    assert_eq!(
+        row("allowed", 2, id)["scores"]["terminology"],
+        serde_json::json!([0.7])
+    );
+    assert_eq!(
+        row("allowed", 2, "omnicaliber/no-em-dash")["outcome"],
+        "abstained"
+    );
+    let decision = &row("allowed", 2, id)["decisions"][0];
+    assert_eq!(
+        decision["target"],
+        serde_json::json!({"start":0,"end":10,"words":2})
+    );
+    assert_eq!(
+        decision["answers"],
+        serde_json::json!([["terminology", 0.7]])
+    );
+    assert!(decision["request_id"].is_u64());
+    assert_eq!(row("violation", 1, id)["outcome"], "clean");
+    assert_eq!(row("violation", 2, id)["outcome"], "failed");
+    assert_eq!(row("violation", 3, id)["outcome"], "budget_skipped");
+    assert!(String::from_utf8_lossy(&output.stderr).contains(r#""accounted_usd": 4.0"#));
+}
+
+#[test]
+fn project_policy_requires_bounded_consent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for args in [
+        vec!["test", "cases.json", "--trial-json"],
+        vec!["test", "cases.json", "--fresh-trials", "3"],
+        vec![
+            "test",
+            "cases.json",
+            "--budget",
+            "budget.json",
+            "--fresh-trials",
+            "0",
+        ],
+        vec![
+            "test",
+            "cases.json",
+            "--budget",
+            "budget.json",
+            "--fresh-trials",
+            "101",
+        ],
+        vec![
+            "test",
+            "cases.json",
+            "--budget",
+            "budget.json",
+            "--fresh-trials",
+            "1",
+            "--list",
+        ],
+    ] {
+        let result = command_output(root, &args, 2);
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("--fresh-trials"),
+            "{result:?}"
+        );
+    }
+    std::fs::write(root.join("cases.json"),r#"{"config":"missing.json","cases":[{"name":"check","path":"a.md","text":"ok","expect":[{"rule":"omnicaliber/no-em-dash","lines":[]}]}]}"#).unwrap();
+    std::fs::write(root.join("prices.json"),r#"{"source":"mock","models":{"model":{"per_request":1,"input_per_million":0,"output_per_million":0,"bytes_per_token":4,"output_tokens":0}}}"#).unwrap();
+    let result = command_output(
+        root,
+        &[
+            "test",
+            "cases.json",
+            "--fresh-trials",
+            "1",
+            "--budget",
+            "prices.json",
+        ],
+        2,
+    );
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("budget_usd"),
+        "{result:?}"
+    );
 }

@@ -154,6 +154,7 @@ impl FileSetResult {
 /// One file to collect from, for one set of one rule.
 #[derive(Clone, Copy)]
 struct Job<'a> {
+    view: Option<&'a crate::plugins::semantic_views::ResolvedView>,
     rule: usize,
     set: &'a str,
     member: usize,
@@ -408,6 +409,7 @@ impl Place {
 
 /// A rule while it runs.
 struct Evaluation<'a> {
+    comparison_errors: Vec<String>,
     comparison: Option<serde_json::Value>,
     withheld: usize,
     suppressed: usize,
@@ -435,6 +437,101 @@ impl MemberResult {
 }
 
 impl Host {
+    /// Collect one configured role and return located occurrences without comparison.
+    ///
+    /// # Errors
+    /// Rejects unknown bindings, blocked programs and inventories too large to list.
+    pub async fn preview_view(
+        &self,
+        name: &str,
+        role: &str,
+        cancel: &Cancellation,
+    ) -> Result<serde_json::Value, String> {
+        use serde_json::json;
+        let view = self.configuration().plugins().view(name, role)?;
+        if let ConfiguredPrograms::Blocked { hint } = self.programs() {
+            return Err(self.blocked_rule(&view.binding.provider, hint)?);
+        }
+        let id = RuleId::new(&view.binding.provider)?;
+        let mut report = self.view_info(view).ok_or("missing provider identity")?;
+        report["role"] = role.into();
+        let (set, unmatched) = self.preview_inventory(&view.binding.inventory)?;
+        let mut errors = Vec::new();
+        if let Some(pattern) = unmatched {
+            errors.push(format!("{pattern:?} matches no file"));
+        }
+        for gap in set.gaps {
+            errors.push(format!("{}: {}", gap.absolute.display(), gap.reason));
+        }
+        let texts = self.texts();
+        let references = self.configuration().project_inputs().map(|path| {
+            ReferenceInputs::read(
+                &path,
+                self.configuration(),
+                &super::run::read_log::ReadLog::default(),
+                &texts,
+            )
+        });
+        let options = FileSetOptions {
+            references: references.as_ref(),
+            texts: &texts,
+            display: &|path| path.display().to_string(),
+            planning: false,
+        };
+        let before = self.file_set_revision(&id, cancel);
+        let mut members = Vec::new();
+        let mut complete = true;
+        for member in set.members {
+            let job = Job {
+                view: Some(view),
+                rule: 0,
+                member: 0,
+                set: role,
+                path: &member.path,
+            };
+            let (snapshot, result) = if let Some(problem) = member.problem {
+                (None, Err(problem))
+            } else {
+                let mut read = self
+                    .read_member(&[&id], &member.absolute, &[job], &options, cancel)
+                    .await;
+                (
+                    read.snapshot,
+                    read.results.pop().ok_or("missing collection result")?,
+                )
+            };
+            let (facts, problems) = match result {
+                Err(error) => (Vec::new(), vec![error]),
+                Ok(collection) => (
+                    collection
+                        .facts
+                        .into_iter()
+                        .map(|fact| {
+                            json!({
+                                "value":fact.value, "spans":fact.spans
+                            })
+                        })
+                        .collect(),
+                    collection.errors,
+                ),
+            };
+            complete &= problems.is_empty();
+            members.push(
+                json!({"path":member.path, "snapshot":snapshot,"occurrences":facts,
+                "complete":problems.is_empty(), "errors":problems}),
+            );
+        }
+        match (before, self.file_set_revision(&id, cancel)) {
+            (Err(error), _) | (_, Err(error)) => errors.push(error),
+            (Ok(a), Ok(b)) if a != b => errors.push("provider changed during collection".into()),
+            _ => {}
+        }
+        report["complete"] = (complete && errors.is_empty()).into();
+        report["errors"] = json!(errors);
+        report["members"] = members.into();
+        Ok(report)
+    }
+
     /// List the files of the enabled file-set rules, and find the rules that a run on
     /// `requested` needs. `selected` holds the rules that the caller named.
     ///
@@ -492,6 +589,7 @@ impl Host {
             .iter()
             .map(|rule| Evaluation {
                 comparison: None,
+                comparison_errors: Vec::new(),
                 withheld: 0,
                 suppressed: 0,
                 worker_targets: None,
@@ -586,6 +684,7 @@ impl Host {
             for (set, listed) in &rule.sets {
                 for (position, member) in listed.members.iter().enumerate() {
                     let job = Job {
+                        view: self.bound_view(rule.id.as_str(), set),
                         rule: index,
                         set,
                         member: position,
@@ -692,9 +791,7 @@ impl Host {
         let policy = self.file_settings(Some(path));
         for job in jobs {
             let id = ids[job.rule];
-            let key = self
-                .view_key(id.as_str(), job.set)
-                .map(|view| (view, job.set, job.path));
+            let key = job.view.map(|view| (&view.key, job.set, job.path));
             let existing = key.and_then(|k| shared.get(&k));
             let reused = existing.is_some();
             let result = if let Some(result) = existing {
@@ -708,6 +805,14 @@ impl Host {
                 }
                 result
             };
+            if job
+                .view
+                .is_some_and(|view| view.binding.provider == id.as_str())
+            {
+                // A provider preview has no consumer policy.
+                results.push(result);
+                continue;
+            }
             results.push(result.and_then(|mut collected| {
                 let settings = policy
                     .as_ref()
@@ -720,7 +825,7 @@ impl Host {
                     "allow_inline_suppression":settings.allow_inline_suppression,
                     "confidence_threshold":settings.confidence_threshold
                 });
-                if let Some(mut info) = self.view_info(id.as_str(), job.set) {
+                if let Some(mut info) = job.view.and_then(|v| self.view_info(v)) {
                     info["reused"] = reused.into();
                     let spans: Vec<_> = collected.facts.iter().map(|fact| &fact.spans).collect();
                     info["spans"] = serde_json::json!(spans);
@@ -790,6 +895,7 @@ impl Host {
         };
         let (fields, data) = parsed.get(self, inputs, path, source)?;
         let input = CollectInput {
+            view: job.view,
             declarations: projection.map(|(_, view)| view),
             references,
             set: job.set,
@@ -923,7 +1029,9 @@ impl Host {
                         }
                     }
                     withheld = withholding.difference(&reported).count();
-                    failures.extend(comparison.errors);
+                    failures.extend(comparison.validation_errors);
+                    failures.extend(comparison.errors.iter().cloned());
+                    evaluation.comparison_errors = comparison.errors;
                 }
             }
         }
@@ -1268,6 +1376,7 @@ impl Host {
         FileSetRecord {
             identity,
             comparison: evaluation.comparison,
+            comparison_errors: evaluation.comparison_errors,
             suppressed: evaluation.suppressed,
             withheld: evaluation.withheld,
             worker_targets: evaluation.worker_targets,
@@ -1316,7 +1425,9 @@ impl Host {
                         files: set.patterns(),
                         exclude: configured
                             .and_then(|sets| sets.0.get(name))
-                            .and_then(|set| self.configuration().plugins().inventory(set).ok())
+                            .and_then(|set| {
+                                self.configuration().plugins().inventory(name, set).ok()
+                            })
                             .map_or_else(Vec::new, |set| set.exclude.clone()),
                         complete: rule.problem.is_none()
                             && read

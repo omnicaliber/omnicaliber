@@ -1,0 +1,317 @@
+{
+  "config": "consistency.json",
+  "reuse_workers": [
+    "project"
+  ],
+  "cases": [
+    {
+      "name": "one spec per operation",
+      "rule": "project/routes",
+      "files": [
+        {
+          "path": "server.txt",
+          "text": "route GET /api/projects\nroute POST /users\n"
+        },
+        {
+          "path": "specs/a.md",
+          "text": "route GET /api/projects\n"
+        },
+        {
+          "path": "specs/b.md",
+          "text": "route POST /users\n"
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "same path with another method",
+      "rule": "project/routes",
+      "files": [
+        {
+          "path": "server.txt",
+          "text": "route GET /api/projects\n"
+        },
+        {
+          "path": "specs/a.md",
+          "text": "route PUT /api/projects\n"
+        }
+      ],
+      "expect": [
+        {
+          "finding": "project/routes",
+          "path": "server.txt",
+          "substring": "GET /api/projects"
+        },
+        {
+          "finding": "project/routes",
+          "path": "specs/a.md",
+          "substring": "PUT /api/projects"
+        }
+      ]
+    },
+    {
+      "name": "only the stale operation is certain",
+      "rule": "project/routes",
+      "files": [
+        {
+          "path": "server.txt",
+          "text": "route GET /api/projects\n"
+        },
+        {
+          "path": "specs/a.md",
+          "text": "route PUT /api/projects\n"
+        },
+        {
+          "path": "specs/b.md",
+          "text": "route dynamic"
+        }
+      ],
+      "expect": [
+        {
+          "finding": "project/routes",
+          "path": "specs/a.md",
+          "substring": "PUT /api/projects"
+        }
+      ],
+      "stop": {
+        "rule": "project/routes",
+        "status": "incomplete",
+        "set": "specs",
+        "member": "specs/b.md",
+        "reason_contains": "Malformed route"
+      }
+    },
+    {
+      "name": "valid empty spec",
+      "rule": "project/routes",
+      "files": [
+        {
+          "path": "server.txt",
+          "text": "route GET /api/projects\n"
+        },
+        {
+          "path": "specs/a.md",
+          "text": "Prose"
+        }
+      ],
+      "expect": [
+        {
+          "finding": "project/routes",
+          "path": "server.txt",
+          "substring": "GET /api/projects"
+        }
+      ]
+    },
+    {
+      "name": "other job cannot supply a missing hook",
+      "rule": "project/hook-scripts",
+      "files": [
+        {
+          "path": "ci.yml",
+          "text": "jobs: {docs: {hooks: []}, other: {hooks: [check]}}"
+        },
+        {
+          "path": "package.json",
+          "text": "{\"scripts\":{\"check\":\"run\"}}"
+        }
+      ],
+      "expect": [
+        {
+          "finding": "project/hook-scripts",
+          "path": "package.json",
+          "substring": "check"
+        }
+      ]
+    },
+    {
+      "name": "same script in compact JSON",
+      "rule": "project/hook-scripts",
+      "files": [
+        {
+          "path": "ci.yml",
+          "text": "jobs: {docs: {hooks: [check]}}"
+        },
+        {
+          "path": "package.json",
+          "text": "{\"scripts\":{\"check\":\"run\"}}"
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "formatted manifest and escaped name",
+      "rule": "project/hook-scripts",
+      "files": [
+        {
+          "path": "ci.yml",
+          "text": "jobs: {docs: {hooks: [check, a~/b]}}"
+        },
+        {
+          "path": "package.json",
+          "text": "{\n  \"scripts\": {\n    \"check\": \"run\",\n    \"a~/b\": \"test\"\n  }\n}"
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "empty sections",
+      "rule": "project/hook-scripts",
+      "files": [
+        {
+          "path": "ci.yml",
+          "text": "jobs: {docs: {hooks: []}}"
+        },
+        {
+          "path": "package.json",
+          "text": "{\"scripts\":{}}"
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "missing list",
+      "rule": "project/hook-scripts",
+      "files": [
+        {
+          "path": "ci.yml",
+          "text": "jobs: {}"
+        },
+        {
+          "path": "package.json",
+          "text": "{\"scripts\":{\"check\":\"run\"}}"
+        }
+      ],
+      "stop": {
+        "rule": "project/hook-scripts",
+        "status": "incomplete",
+        "set": "hooks",
+        "member": "ci.yml",
+        "reason_contains": "Expected a list"
+      }
+    },
+    {
+      "name": "wrong scripts type",
+      "rule": "project/hook-scripts",
+      "files": [
+        {
+          "path": "ci.yml",
+          "text": "jobs: {docs: {hooks: [check]}}"
+        },
+        {
+          "path": "package.json",
+          "text": "{\"scripts\":[]}"
+        }
+      ],
+      "stop": {
+        "rule": "project/hook-scripts",
+        "status": "incomplete",
+        "set": "scripts",
+        "member": "package.json",
+        "reason_contains": "Expected an object"
+      }
+    },
+    {
+      "name": "bad hook beside a stale hook",
+      "rule": "project/hook-scripts",
+      "files": [
+        {
+          "path": "ci.yml",
+          "text": "jobs: {docs: {hooks: [old, 42]}}"
+        },
+        {
+          "path": "package.json",
+          "text": "{\"scripts\":{\"check\":\"run\"}}"
+        }
+      ],
+      "expect": [
+        {
+          "finding": "project/hook-scripts",
+          "path": "ci.yml",
+          "substring": "old"
+        }
+      ],
+      "stop": {
+        "rule": "project/hook-scripts",
+        "status": "incomplete",
+        "set": "hooks",
+        "member": "ci.yml",
+        "reason_contains": "Expected a hook name"
+      }
+    },
+    {
+      "name": "a malformed command still has a known key",
+      "rule": "project/hook-scripts",
+      "files": [
+        {
+          "path": "ci.yml",
+          "text": "jobs: {docs: {hooks: []}}"
+        },
+        {
+          "path": "package.json",
+          "text": "{\"scripts\":{\"a~/b\":42}}"
+        }
+      ],
+      "expect": [
+        {
+          "finding": "project/hook-scripts",
+          "path": "package.json",
+          "substring": "a~/b"
+        }
+      ],
+      "stop": {
+        "rule": "project/hook-scripts",
+        "status": "incomplete",
+        "set": "scripts",
+        "member": "package.json",
+        "reason_contains": "Invalid script entry"
+      }
+    },
+    {
+      "name": "Unicode before a CRLF route and multiple methods at one path",
+      "rule": "project/routes",
+      "files": [
+        {
+          "path": "server.txt",
+          "text": "Café 🚀\r\nroute GET /café\r\nroute POST /café\r\n"
+        },
+        {
+          "path": "specs/a.md",
+          "text": "route POST /café\r\nroute PUT /café"
+        }
+      ],
+      "expect": [
+        {
+          "finding": "project/routes",
+          "path": "server.txt",
+          "substring": "GET /café"
+        },
+        {
+          "finding": "project/routes",
+          "path": "specs/a.md",
+          "substring": "PUT /café"
+        }
+      ]
+    },
+    {
+      "name": "an information separator breaks a route path",
+      "rule": "project/routes",
+      "files": [
+        {
+          "path": "server.txt",
+          "text": "route GET /a\u001cb"
+        },
+        {
+          "path": "specs/a.md",
+          "text": "route GET /a"
+        }
+      ],
+      "stop": {
+        "rule": "project/routes",
+        "status": "incomplete",
+        "set": "server",
+        "member": "server.txt",
+        "reason_contains": "Malformed route at line 1"
+      }
+    }
+  ]
+}

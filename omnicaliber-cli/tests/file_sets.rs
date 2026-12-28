@@ -2303,6 +2303,89 @@ else:
 }
 
 #[test]
+fn suites_require_one_worker_error_from_comparison() {
+    let project = Project::with_worker(
+        &["source"],
+        &["*.md"],
+        r"
+reason = 'unknown route mapping'
+if r['operation'] == 'collect':
+    mode = r['source'].strip()
+    result = {'facts': [{'value': mode, 'location': {'kind':'source','span':{'start':0,'end':1}}}]}
+    if mode == 'collect':
+        result['errors'] = [reason]
+else:
+    mode = r['sets']['all']['files'][0]['facts'][0]
+    result = {'findings': []}
+    if mode == 'compare':
+        result['errors'] = [reason]
+    elif mode == 'two':
+        result['errors'] = [reason, 'second error']
+    elif mode == 'invalid':
+        result['targets_examined'] = -1
+",
+    );
+    let stop = json!({"rule":"project/check","status":"incomplete","reason_contains":"unknown route mapping"});
+    let run = |mode: &str, expected: &Value| {
+        project.write("cases.json", json!({"config":"omnicaliber.json","cases":[
+            {"name":"control","rule":"project/check","files":[{"path":"a.md","text":"clean"}]},
+            {"name":"mapping","rule":"project/check","files":[{"path":"a.md","text":mode}],"stop":expected}
+        ]}).to_string());
+        project.invoke_with_timeout(&["plugin", "test-suite", "cases.json", "--case", "mapping"])
+    };
+    let matched = run("compare", &stop);
+    assert_eq!(
+        matched.code,
+        Some(0),
+        "{} {}",
+        matched.stdout,
+        matched.stderr
+    );
+    assert!(matched.stdout.contains("expected stop"));
+    assert!(matched.stdout.contains("unknown route mapping"));
+    project.write("a.md", "compare");
+    let check = project.invoke_with_timeout(&["check", "--output-format", "json", "a.md"]);
+    assert_eq!(check.code, Some(2));
+    assert_eq!(check.failures(), ["unknown route mapping"]);
+    assert_eq!(run("clean", &stop).code, Some(1));
+    let two = run("two", &stop);
+    assert_eq!(two.code, Some(1));
+    assert!(two.stdout.contains("second error"));
+    let collection = run("collect", &stop);
+    assert_eq!(collection.code, Some(1));
+    assert!(collection.stdout.contains("Incomplete set all member a.md"));
+    let mut changed = stop.clone();
+    changed["reason_contains"] = json!("other");
+    let wrong = run("compare", &changed);
+    assert_eq!(wrong.code, Some(1));
+    assert!(
+        wrong
+            .stdout
+            .contains("Incomplete comparison with reason \"unknown route mapping\"")
+    );
+    changed["reason_contains"] = json!("targets_examined");
+    assert_eq!(run("invalid", &changed).code, Some(1));
+    let mut member = stop.clone();
+    member["set"] = json!("all");
+    assert_eq!(run("compare", &member).code, Some(2));
+    member["member"] = json!("a.md");
+    assert_eq!(run("compare", &member).code, Some(1));
+    assert_eq!(run("collect", &member).code, Some(0));
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(project.0.path().join("project.json")).unwrap()).unwrap();
+    manifest["command"] = json!(["./unknown route mapping"]);
+    project.write("project.json", manifest.to_string());
+    let startup = run("compare", &stop);
+    assert_eq!(
+        startup.code,
+        Some(1),
+        "{} {}",
+        startup.stdout,
+        startup.stderr
+    );
+}
+
+#[test]
 fn suites_require_one_incomplete_member_and_report_withheld_findings() {
     let project = Project::example();
     let invoke = |args: &[&str]| project.invoke_with_timeout(args);
@@ -3785,7 +3868,8 @@ async fn watch_lists_all_failed_worker_paths_only_when_verbose() {
 fn operation_project() -> (Project, Value, String) {
     let project = Project(tempfile::tempdir().unwrap());
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let contract = json!({"capability":"site/operation@1","schema":{
+    let contract = "site/operation@1";
+    let schemas = json!({contract:{
         "type":"object","required":["method","path","role"],
         "properties":{"method":{"enum":["GET","PUT"]},"path":{"type":"string"},
                       "role":{"enum":["definition","reference"]}}
@@ -3799,7 +3883,7 @@ fn operation_project() -> (Project, Value, String) {
         "routes.json",
         json!({
             "id":"routes","protocol":2,"version":"1.0.0","command":["node","./routes.mts"],
-            "rules":{"read":provider,"check":consumer}
+            "view_schemas":schemas, "rules":{"read":provider,"check":consumer}
         })
         .to_string(),
     );
@@ -3807,7 +3891,7 @@ fn operation_project() -> (Project, Value, String) {
         "docs.json",
         json!({
             "id":"docs","protocol":2,"version":"1.0.0","command":["python3","./docs.py"],
-            "rules":{"check":consumer}
+            "view_schemas":schemas, "rules":{"check":consumer}
         })
         .to_string(),
     );
@@ -3849,16 +3933,117 @@ Worker("docs","1.0.0",{{"check":FileSetRule(compare=compare)}}).serve()
             json!(root.join("python"))
         ),
     );
-    let binding = |pattern: &str| json!({"provider":"routes/read","options":{"prefix":"/api"},"inventory":{"files":[pattern]}});
-    let sets = json!({"definition":{"view":"server"},"reference":{"view":"guides"}});
-    let config = common::only(json!({
+    let binding = |pattern: &str| json!({"provider":"routes/read","options":{"prefix":"/api"},"roles":{"definition":{"files":[pattern]}}});
+    let sets = json!({"definition":{"view":"server"},"reference":{"view":"server"}});
+    let mut config = common::only(json!({
         "plugins":[{"manifest":"routes.json","version":"1.0.0"},{"manifest":"docs.json","version":"1.0.0"}],
-        "semantic_views":{"server":binding("app.txt"),"guides":binding("guide*.txt")},
+        "semantic_views":{"server":binding("app.txt")},
         "rules":{"routes/check":{"sets":sets},"docs/check":{"sets":sets}}
     }));
+    config["semantic_views"]["server"]["roles"]["reference"] = json!({"files":["guide*.txt"]});
     project.write("app.txt", "GET /a\n");
     project.write("guide.txt", "PUT /a\n");
     (project, config, script)
+}
+
+#[test]
+fn semantic_view_example_uses_the_same_options_for_three_roles() {
+    let project = Project(tempfile::tempdir().unwrap());
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/file-sets");
+    let mut config: Value =
+        serde_json::from_str(include_str!("../../examples/file-sets/roles.json")).unwrap();
+    config["plugins"][0]["manifest"] = json!(examples.join("inventory.json"));
+    project.write("omnicaliber.json", common::only(config).to_string());
+    project.write("client.ts", "// endpoint GET /users\n");
+    project.write("server.py", "# endpoint PUT /users\n");
+    project.write("api.md", "endpoint GET /users\n");
+    let check = || project.invoke_with_timeout(&["check", "--output-format", "json", "api.md"]);
+    assert_eq!(check().findings(), ["server.py: Document PUT /users"]);
+    let preview = || project.invoke_with_timeout(&["plugin", "preview-view", "api", "markdown"]);
+    project.write("api.md", "endpoint GET /users\nendpoint dynamic\n");
+    let partial = preview();
+    assert_eq!(partial.code, Some(2));
+    let member = &partial.report()["members"][0];
+    assert_eq!(member["errors"], json!(["Malformed route at line 2"]));
+    assert_eq!(member["occurrences"][0]["value"]["method"], "GET");
+    project.write("api.md", "endpoint GET /users\nendpoint PUT /users\n");
+    assert_eq!(check().code, Some(0));
+    fs::remove_file(project.0.path().join("api.md")).unwrap();
+    let missing = preview();
+    assert_eq!(missing.code, Some(2));
+    assert_eq!(missing.report()["complete"], false);
+}
+
+#[test]
+fn semantic_view_preview_without_consumers_retains_partial_facts() {
+    let (project, mut config, _) = operation_project();
+    config["rules"] = json!({});
+    project.write("omnicaliber.json", config.to_string());
+    let preview =
+        || project.invoke_with_timeout(&["plugin", "preview-view", "server", "definition"]);
+    project.write("app.txt", "");
+    let empty = preview();
+    assert_eq!(empty.code, Some(0), "{}", empty.stderr);
+    assert_eq!(empty.report()["members"][0]["occurrences"], json!([]));
+    project.write("app.txt", "GET /a\nBAD /b\ndynamic");
+    let partial = preview();
+    assert_eq!(partial.code, Some(2));
+    let report = partial.report();
+    assert_eq!(report["complete"], false);
+    assert_eq!(report["provider"], "routes/read");
+    assert_eq!(report["role"], "definition");
+    assert_eq!(report["capability"], "site/operation@1");
+    assert_eq!(
+        report["members"][0]["occurrences"],
+        json!([{
+            "value":{"method":"GET","path":"/api/a","role":"definition"},
+            "spans":[{"start":0,"end":6}]
+        }])
+    );
+    assert!(partial.stdout.contains("dynamic route"));
+    assert!(partial.stdout.contains("invalid occurrence"));
+    assert_eq!(
+        fs::read_to_string(project.0.path().join("calls")).unwrap(),
+        "definition app.txt\ndefinition app.txt\n"
+    );
+}
+
+#[test]
+fn semantic_view_contracts_and_roles_fail_before_collection() {
+    let (project, config, _) = operation_project();
+    let reject = |settings: &Value, message: &str| {
+        project.write("omnicaliber.json", settings.to_string());
+        let run = project.invoke_with_timeout(&["check", "app.txt"]);
+        assert_eq!(run.code, Some(2));
+        assert!(run.stderr.contains(message), "{}", run.stderr);
+        assert!(!project.0.path().join("calls").exists());
+    };
+    let mut invalid = config.clone();
+    invalid["semantic_views"]["server"]["roles"]
+        .as_object_mut()
+        .unwrap()
+        .remove("reference");
+    reject(&invalid, "has no role reference");
+    invalid["semantic_views"]["server"]["roles"]["other"] = json!({"files":["app.txt"]});
+    reject(&invalid, "declared provider role");
+    let docs = fs::read_to_string(project.0.path().join("docs.json")).unwrap();
+    project.write(
+        "docs.json",
+        docs.replace(
+            r#""view_schemas":{"#,
+            r#""view_schemas":{"site/operation@1":{},"#,
+        ),
+    );
+    reject(&config, "duplicate key");
+    project.write(
+        "docs.json",
+        docs.replace("site/operation@1", "site/operation@2"),
+    );
+    reject(&config, "incompatible provider");
+    let mut manifest: Value = serde_json::from_str(&docs).unwrap();
+    manifest["view_schemas"] = json!({});
+    project.write("docs.json", manifest.to_string());
+    reject(&config, "missing view_schemas");
 }
 
 #[test]
@@ -3930,7 +4115,7 @@ fn semantic_view_crosses_processes_and_keeps_partial_evidence() {
         report["file_sets"][0]["identity"],
         changed.report()["file_sets"][0]["identity"]
     );
-    let binding = |pattern: &str| json!({"provider":"routes/read","options":{"prefix":"/api"},"inventory":{"files":[pattern]}});
+    let binding = |pattern: &str| json!({"provider":"routes/read","options":{"prefix":"/api"},"roles":{"definition":{"files":[pattern]}}});
     config["semantic_views"]["alternate"] = binding("app.txt");
     config["semantic_views"]["alternate"]["options"]["prefix"] = json!("/other");
     config["rules"]["routes/check"]["sets"]["definition"]["view"] = json!("alternate");
@@ -3944,7 +4129,7 @@ fn semantic_view_crosses_processes_and_keeps_partial_evidence() {
     assert_eq!(additional_calls(&config), 3);
     config["semantic_views"]["alternate"] = binding("app*.txt");
     assert_eq!(additional_calls(&config), 4);
-    config["semantic_views"]["guides"] = binding("app.txt");
+    config["semantic_views"]["server"]["roles"]["reference"] = json!({"files":["app.txt"]});
     assert_eq!(additional_calls(&config), 3);
 }
 
@@ -3956,7 +4141,7 @@ fn semantic_view_rejects_stale_and_out_of_bounds_occurrences_individually() {
     let contract = manifest["rules"]["catalog"]["provides"].clone();
     project.write("read.json",json!({
         "id":"read","protocol":2,"version":"1.0.0","command":["python3","./read.py"],
-        "rules":{"catalog":{"sets":{"manifests":{"requires":["source"]}},"provides":contract,"options_schema":{}}}
+        "view_schemas":manifest["view_schemas"],"rules":{"catalog":{"sets":{"manifests":{"requires":["source"]}},"provides":contract,"options_schema":{}}}
     }).to_string());
     project.write("read.py",common::worker("read",r#"def fact(snapshot,end):
     value = dict(ecosystem="npm",package="typescript",section="catalog",family="TS",constraint="*",version=None,pin_kind="other")
@@ -3965,7 +4150,7 @@ s = r['snapshot']
 result = dict(facts=[fact(dict(s,digest='stale'),1),fact(s,99),fact(s,1)],errors=[])"#));
     let config = common::only(json!({
         "plugins":[{"manifest":"project.json","version":"1.0.0"},{"manifest":"read.json","version":"1.0.0"}],
-        "semantic_views":{"tools":{"provider":"read/catalog","options":{},"inventory":{"files":["deps.txt"]}}},
+        "semantic_views":{"tools":{"provider":"read/catalog","options":{},"roles":{"manifests":{"files":["deps.txt"]}}}},
         "rules":{"project/pin-browser-tools":{"sets":{"manifests":{"view":"tools"}}}}
     }));
     project.write("omnicaliber.json", config.to_string());
@@ -3976,7 +4161,7 @@ result = dict(facts=[fact(dict(s,digest='stale'),1),fact(s,99),fact(s,1)],errors
     assert_eq!(run.findings().len(), 1);
     assert!(run.stdout.contains("stale occurrence snapshot"));
     assert!(run.stdout.contains("source span"));
-    manifest["rules"]["pin-browser-tools"]["sets"]["manifests"]["view"]["schema"] = json!({});
+    manifest["view_schemas"]["npm/dependencies@1"] = json!({});
     project.write("project.json", manifest.to_string());
     assert!(check().stderr.contains("incompatible provider"));
 }
@@ -3988,7 +4173,7 @@ fn semantic_view_catalog_feeds_both_package_rules() {
     project.configure_all(&json!({
         "semantic_views":{"tools":{"provider":"project/catalog","options":{"families":{
             "typescript":"TypeScript","playwright":"Playwright","@playwright/test":"Playwright"
-        }},"inventory":{"files":["tools.pins"]}}},
+        }},"roles":{"manifests":{"files":["tools.pins"]}}}},
         "rules":{
             "project/pin-browser-tools":{"sets":{"manifests":binding}},
             "project/align-browser-tools":{"sets":{"manifests":binding}}
@@ -4012,7 +4197,7 @@ fn semantic_view_verifies_a_longer_pin_on_a_focused_rerun() {
     project.configure_all(&json!({
         "semantic_views":{"tools":{"provider":"project/dependencies","options":{
             "families":{"typescript":"TypeScript"}
-        },"inventory":{"files":["package.json"]}}},
+        },"roles":{"manifests":{"files":["package.json"]}}}},
         "rules":{"project/align-browser-tools":settings,"project/pin-browser-tools":settings}
     }));
     project.write("package.json", r#"{"dependencies":{"typescript":"^7"}}"#);

@@ -2,24 +2,34 @@
 use super::manifests::Plugins;
 use crate::config::{
     CompiledSet, Config,
-    plugins::{self, FileSet, Rule, SetInput, ViewBinding, ViewContract},
+    plugins::{self, FileSet, Manifest, SetInput},
 };
 use std::path::Path;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
+#[derive(Clone, serde::Serialize)]
+pub(crate) struct RoleBinding {
+    pub provider: String,
+    pub inventory: FileSet,
+    pub options: serde_json::Value,
+}
+
 #[derive(Clone)]
-pub(super) struct ResolvedView {
-    pub binding: ViewBinding,
+pub(crate) struct ResolvedView {
+    pub binding: RoleBinding,
     #[cfg(not(target_arch = "wasm32"))]
     pub key: String,
     #[cfg(not(target_arch = "wasm32"))]
     pub validator: Arc<jsonschema::Validator>,
 }
 
-fn validator(contract: &ViewContract) -> Result<jsonschema::Validator, String> {
-    let invalid = || format!("expected namespace/name@major, got {}", contract.capability);
-    let (name, version) = contract.capability.split_once('@').ok_or_else(invalid)?;
+fn validator(
+    capability: &str,
+    schema: &serde_json::Value,
+) -> Result<jsonschema::Validator, String> {
+    let invalid = || format!("expected namespace/name@major, got {capability}");
+    let (name, version) = capability.split_once('@').ok_or_else(invalid)?;
     let (namespace, name) = name.split_once('/').ok_or_else(invalid)?;
     plugins::identity(namespace)?;
     plugins::identity(name)?;
@@ -29,21 +39,32 @@ fn validator(contract: &ViewContract) -> Result<jsonschema::Validator, String> {
     {
         return Err(invalid());
     }
-    jsonschema::validator_for(&contract.schema)
-        .map_err(|e| format!("invalid occurrence schema: {e}"))
+    jsonschema::validator_for(schema).map_err(|e| format!("invalid occurrence schema: {e}"))
 }
 
-pub(super) fn validate_export(name: &str, rule: &Rule) -> Result<(), String> {
-    if let Some(contract) = &rule.provides {
-        if rule.sets.is_empty() || rule.sets.values().any(|s| s.view.is_some()) {
+pub(super) fn validate_contracts(manifest: &Manifest) -> Result<(), String> {
+    for (capability, schema) in &manifest.view_schemas {
+        validator(capability, schema)?;
+    }
+    for (name, rule) in &manifest.rules {
+        if rule.provides.is_some()
+            && (rule.sets.is_empty() || rule.sets.values().any(|s| s.view.is_some()))
+        {
             return Err(format!(
                 "{name}: providers require document inputs for each set"
             ));
         }
-        validator(contract)?;
-    }
-    for contract in rule.sets.values().filter_map(|s| s.view.as_ref()) {
-        validator(contract)?;
+        for capability in rule
+            .provides
+            .iter()
+            .chain(rule.sets.values().filter_map(|s| s.view.as_ref()))
+        {
+            if !manifest.view_schemas.contains_key(capability) {
+                return Err(format!(
+                    "{name}: missing view_schemas declaration for {capability}"
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -52,44 +73,72 @@ impl Plugins {
     pub(super) fn bind_views(&mut self, config: &Config, root: &Path) -> Result<(), String> {
         for (name, binding) in &config.semantic_views {
             plugins::identity(name)?;
-            let rule = self.rule(&binding.provider)?;
-            let contract = rule
-                .provides
-                .as_ref()
-                .ok_or_else(|| format!("{} is not a semantic provider", binding.provider))?;
-            let schema = validator(contract)?;
+            let provider = &binding.provider;
+            let rule = self.rule(provider)?;
+            let Some(capability) = rule.provides.as_ref() else {
+                return Err(format!("{provider} is not a semantic provider"));
+            };
+            let occurrence = &self.rule_worker(provider)?.manifest.view_schemas[capability];
+            let schema = validator(capability, occurrence)?;
             #[cfg(target_arch = "wasm32")]
             drop(schema);
-            if binding.inventory.view.is_some() || !binding.options.is_object() {
+            if binding.roles.is_empty() || !binding.options.is_object() {
                 return Err(format!(
-                    "{name}: expected a file inventory and options object"
+                    "{name}: expected nonempty roles and an options object"
                 ));
             }
-            CompiledSet::new(&binding.inventory, root)?;
             plugins::schema(&rule.options_schema, &binding.options, name)?;
-            let view = ResolvedView {
-                #[cfg(not(target_arch = "wasm32"))]
-                key: crate::execution::identity::digest(
-                    "semantic-view-v1",
-                    &serde_json::json!(binding),
-                ),
-                binding: binding.clone(),
-                #[cfg(not(target_arch = "wasm32"))]
-                validator: Arc::new(schema),
-            };
-            self.views.insert(name.clone(), view);
+            #[cfg(not(target_arch = "wasm32"))]
+            let schema = Arc::new(schema);
+            let mut roles = std::collections::BTreeMap::new();
+            for (role, inventory) in &binding.roles {
+                if !rule.sets.contains_key(role) || inventory.view.is_some() {
+                    return Err(format!(
+                        "{name}: expected a file inventory for a declared provider role, got {role}"
+                    ));
+                }
+                CompiledSet::new(inventory, root)
+                    .map_err(|error| format!("{name}.roles.{role}: {error}"))?;
+                let request = RoleBinding {
+                    provider: provider.clone(),
+                    inventory: inventory.clone(),
+                    options: binding.options.clone(),
+                };
+                roles.insert(
+                    role.clone(),
+                    ResolvedView {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        key: crate::execution::identity::digest(
+                            "semantic-view-v1",
+                            &serde_json::json!(request),
+                        ),
+                        binding: request,
+                        #[cfg(not(target_arch = "wasm32"))]
+                        validator: schema.clone(),
+                    },
+                );
+            }
+            self.views.insert(name.clone(), roles);
         }
         Ok(())
     }
 
-    pub(crate) fn inventory<'a>(&'a self, set: &'a FileSet) -> Result<&'a FileSet, String> {
+    pub(crate) fn view(&self, name: &str, role: &str) -> Result<&ResolvedView, String> {
+        self.views
+            .get(name)
+            .ok_or_else(|| format!("unknown semantic view {name}"))?
+            .get(role)
+            .ok_or_else(|| format!("semantic view {name} has no role {role}"))
+    }
+
+    pub(crate) fn inventory<'a>(
+        &'a self,
+        role: &str,
+        set: &'a FileSet,
+    ) -> Result<&'a FileSet, String> {
         match &set.view {
             None => Ok(set),
-            Some(name) => self
-                .views
-                .get(name)
-                .map(|v| &v.binding.inventory)
-                .ok_or_else(|| format!("unknown semantic view {name}")),
+            Some(name) => Ok(&self.view(name, role)?.binding.inventory),
         }
     }
 
@@ -103,10 +152,7 @@ impl Plugins {
         match (&input.view, &set.view) {
             (None, None) => Ok(()),
             (Some(contract), Some(name)) => {
-                let view = self
-                    .views
-                    .get(name)
-                    .ok_or_else(|| format!("{id}: unknown semantic view {name}"))?;
+                let view = self.view(name, role)?;
                 let provider = self.rule(&view.binding.provider)?;
                 if !set.files.is_empty()
                     || !set.optional_files.is_empty()
@@ -116,11 +162,16 @@ impl Plugins {
                         "{id}: sets.{role}: view already supplies the inventory"
                     ));
                 }
-                if provider.provides.as_ref() != Some(contract) || !provider.sets.contains_key(role)
+                if provider.provides.as_ref() != Some(contract)
+                    || self.rule_worker(id)?.manifest.view_schemas.get(contract)
+                        != self
+                            .rule_worker(&view.binding.provider)?
+                            .manifest
+                            .view_schemas
+                            .get(contract)
                 {
                     return Err(format!(
-                        "{id}: incompatible provider for {} in sets.{role}",
-                        contract.capability
+                        "{id}: incompatible provider for {contract} in sets.{role}"
                     ));
                 }
                 Ok(())
@@ -140,29 +191,27 @@ impl super::Host {
             .into_iter()
             .flat_map(|sets| &sets.0)
             .filter_map(|(role, set)| {
-                Some((role.as_str(), self.plugins.views.get(set.view.as_ref()?)?))
+                Some((
+                    role.as_str(),
+                    self.plugins.view(set.view.as_ref()?, role).ok()?,
+                ))
             })
     }
 
-    pub(super) fn bound_view(&self, id: &str, role: &str) -> Option<&ResolvedView> {
+    pub(crate) fn bound_view(&self, id: &str, role: &str) -> Option<&ResolvedView> {
         self.bound_views(id)
             .find(|(name, _)| *name == role)
             .map(|(_, view)| view)
     }
 
-    pub(crate) fn view_info(&self, id: &str, role: &str) -> Option<serde_json::Value> {
-        let view = self.bound_view(id, role)?;
+    pub(crate) fn view_info(&self, view: &ResolvedView) -> Option<serde_json::Value> {
         let provider = &view.binding.provider;
         let worker = self.plugins.rule_worker(provider).ok()?;
         let contract = self.rule_definition(provider).ok()?.provides.as_ref()?;
         Some(serde_json::json!({
-            "provider": provider, "version":worker.manifest.version, "capability":contract.capability,
+            "provider": provider, "version":worker.manifest.version, "capability":contract,
             "binding":view.key,
         }))
-    }
-
-    pub(crate) fn view_key(&self, id: &str, role: &str) -> Option<&str> {
-        self.bound_view(id, role).map(|v| v.key.as_str())
     }
 }
 

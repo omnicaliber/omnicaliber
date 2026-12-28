@@ -3,6 +3,23 @@
 Open the [documentation](https://www.omnicaliber.com/) and
 select **Browser playground**.
 
+The playground opens on **One rule, three views**. Choose **Run checks**
+to try it locally. The example picker starts with the same experiments as
+the buttons above it.
+
+- **One rule, three views** checks “guarantees” in Markdown prose, a Rust comment
+  and a picture of an ad. Select a finding in each file. The same rule points
+  to a word in the source or a box in the image. Inline code and string literals
+  stay outside the prose view.
+- **Inspect a claim** opens a travel guide with a mistake. Open **Semantic
+  overlay** after the run and select **Properties** for the claim. You can see
+  what the engine extracted without a key. With a provider ready, run again to
+  see the model’s assessment. The model has no web evidence.
+- **Read a scanned PDF** shows how one rule finds words on both a native text
+  page and a scanned page. Compare the extraction steps under the findings.
+- **Try a local model** compares two refund policies. Give them the same
+  deadline and run again to see how the scores change.
+
 The playground uses the shared Rust engine in a Web Worker. OpenRouter decisions
 are optional and use a visitor's session-only key. It supports UTF-8 text,
 Markdown, MDX, code, structured records, and TOML, plus the binary formats below.
@@ -110,15 +127,11 @@ Select the finding for `ownre` to highlight just the misspelled key. Rename it
 to `owner` and run the checks again. The schema still flags `in review` because
 the status must be `draft` or `approved`.
 
-## MDX and suppression mistakes
+## MDX
 
 "MDX · Prose inside components" checks paragraphs nested in JSX elements, which
 Markdown would read as code. It also checks a TODO in a JavaScript comment.
 Malformed MDX fails the file with a line and column.
-
-"Markdown · Misspelled suppression comment" shows a typo that would otherwise hide
-findings to the end of the file. The page reports the unknown directive under
-Couldn't finish.
 
 Some malformed MDX can crash the parser, which stops the engine. The page reports
 that file as failed and starts the engine again for the next one.
@@ -139,7 +152,7 @@ charges. Neither provider supplies web evidence for claims in this demo.
 
 ## Shared checks
 
-The Checks panel lists rules from the engine catalog. Active and disabled checks
+The Checks panel lists content checks from the engine catalog. Active and disabled checks
 appear beside checks requiring OpenRouter. Expanding Checks shows applicable rules. Turn on Show non-applicable to include
 other rules with muted styling and an explanation of their file-type or browser
 limitations. Each rule shows its file types and analysis scope in an
@@ -147,9 +160,9 @@ Applies to line. Search by name, purpose, or file type, or turn on Show
 non-applicable to include the rest of the catalog. Filters do not change enabled checks. For multiple files, each
 rule shows which files it can check.
 
-Supported local checks start enabled with editable example settings. Em Dash
+General examples enable local checks with editable settings. Em Dash
 Frequency uses a limit of one per 1,000 words; the overlapping No Em Dash check
-starts off. The scoped-suppression example uses No Em Dash instead. Front Matter Schema
+starts off. Front Matter Schema
 and Email Address Policy start off because their settings depend on your project. Record checks
 start with example selectors for `id`, `lower`, `upper`, `start`, and `end`;
 change those selectors for your own data. AI checks start checked and run when the
@@ -192,8 +205,7 @@ Candidates remain unverified until an enabled check evaluates them. Extraction
 omissions and failures remain visible in the overlay.
 
 The brand-ad image example checks configured preferred terms and exposes its
-claims for inspection. AI checks start checked and become runnable when the
-selected provider is ready. Unavailable checks are greyed out and listed as not
+claims for inspection. Enable an AI check to evaluate them with a provider. Unavailable checks are greyed out and listed as not
 run in results.
 These checks review extracted wording, not visual branding or tone of voice.
 
@@ -210,13 +222,6 @@ OpenRouter checks.
 
 See the workflow research for the
 competitor patterns adopted and rejected in this design.
-
-Accept existing findings creates a baseline for the active file after all
-selected checks complete. Download the baseline to reuse it, paste a baseline
-up to 256 KiB, or clear it to remove acceptance. Accepted findings stay visible.
-Each file uses its filename as its artifact path. Changes to the source or
-selected checks can invalidate acceptance. Baselines stay in memory for this
-session; no baseline is saved automatically.
 
 ## Local models and downloads
 

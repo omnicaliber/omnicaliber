@@ -1,6 +1,8 @@
 //! Run a native comparison with explicit price assumptions and a shared account.
 #[path = "native/compare.rs"]
 mod comparison;
+#[path = "support/decision_cache.rs"]
+mod decision_cache;
 mod support;
 use omnicaliber_core::{
     accounting::{Account, Assumptions},
@@ -23,7 +25,8 @@ async fn main() -> Result<(), String> {
         &std::env::var("OPENROUTER_API_KEY").map_err(|e| e.to_string())?,
         OpenRouterConfig::default(),
     )?
-    .with_account(account)?;
+    .with_account(account)?
+    .with_cache(decision_cache::open("native-compare-prose-v1").await?);
     let host = Host::load(&support::registry()?, Path::new(policy))?
         .with_models(ModelService::new(provider)?);
     let mut check = host

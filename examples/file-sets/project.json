@@ -6,56 +6,74 @@
     "python3",
     "./rules.py"
   ],
+  "view_schemas": {
+    "npm/dependencies@1": {
+      "type": "object",
+      "required": [
+        "package",
+        "family",
+        "constraint",
+        "section",
+        "ecosystem",
+        "version",
+        "pin_kind"
+      ],
+      "properties": {
+        "package": {
+          "type": "string"
+        },
+        "family": {
+          "type": "string"
+        },
+        "constraint": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "ecosystem": {
+          "const": "npm"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pin_kind": {
+          "enum": [
+            "stable",
+            "other"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "api/operation@1": {
+      "type": "object",
+      "required": [
+        "method",
+        "path"
+      ],
+      "properties": {
+        "method": {
+          "type": "string",
+          "pattern": "^[A-Z]+$"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
   "rules": {
     "pin-browser-tools": {
       "guidance": "Use stable x.y.z pins for TypeScript, playwright and @playwright/test.",
       "sets": {
         "manifests": {
-          "view": {
-            "capability": "npm/dependencies@1",
-            "schema": {
-              "type": "object",
-              "required": [
-                "package",
-                "family",
-                "constraint",
-                "section",
-                "ecosystem",
-                "version",
-                "pin_kind"
-              ],
-              "properties": {
-                "package": {
-                  "type": "string"
-                },
-                "family": {
-                  "type": "string"
-                },
-                "constraint": {
-                  "type": "string"
-                },
-                "section": {
-                  "type": "string"
-                },
-                "ecosystem": {
-                  "const": "npm"
-                },
-                "version": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "pin_kind": {
-                  "enum": [
-                    "stable",
-                    "other"
-                  ]
-                }
-              },
-              "additionalProperties": false
-            }
-          }
+          "view": "npm/dependencies@1"
         }
       },
       "options_schema": {
@@ -67,51 +85,7 @@
       "guidance": "Keep TypeScript pins aligned and use one release for playwright and @playwright/test.",
       "sets": {
         "manifests": {
-          "view": {
-            "capability": "npm/dependencies@1",
-            "schema": {
-              "type": "object",
-              "required": [
-                "package",
-                "family",
-                "constraint",
-                "section",
-                "ecosystem",
-                "version",
-                "pin_kind"
-              ],
-              "properties": {
-                "package": {
-                  "type": "string"
-                },
-                "family": {
-                  "type": "string"
-                },
-                "constraint": {
-                  "type": "string"
-                },
-                "section": {
-                  "type": "string"
-                },
-                "ecosystem": {
-                  "const": "npm"
-                },
-                "version": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "pin_kind": {
-                  "enum": [
-                    "stable",
-                    "other"
-                  ]
-                }
-              },
-              "additionalProperties": false
-            }
-          }
+          "view": "npm/dependencies@1"
         }
       },
       "options_schema": {
@@ -172,51 +146,7 @@
       }
     },
     "dependencies": {
-      "provides": {
-        "capability": "npm/dependencies@1",
-        "schema": {
-          "type": "object",
-          "required": [
-            "package",
-            "family",
-            "constraint",
-            "section",
-            "ecosystem",
-            "version",
-            "pin_kind"
-          ],
-          "properties": {
-            "package": {
-              "type": "string"
-            },
-            "family": {
-              "type": "string"
-            },
-            "constraint": {
-              "type": "string"
-            },
-            "section": {
-              "type": "string"
-            },
-            "ecosystem": {
-              "const": "npm"
-            },
-            "version": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "pin_kind": {
-              "enum": [
-                "stable",
-                "other"
-              ]
-            }
-          },
-          "additionalProperties": false
-        }
-      },
+      "provides": "npm/dependencies@1",
       "sets": {
         "manifests": {
           "requires": [
@@ -243,51 +173,7 @@
       }
     },
     "catalog": {
-      "provides": {
-        "capability": "npm/dependencies@1",
-        "schema": {
-          "type": "object",
-          "required": [
-            "package",
-            "family",
-            "constraint",
-            "section",
-            "ecosystem",
-            "version",
-            "pin_kind"
-          ],
-          "properties": {
-            "package": {
-              "type": "string"
-            },
-            "family": {
-              "type": "string"
-            },
-            "constraint": {
-              "type": "string"
-            },
-            "section": {
-              "type": "string"
-            },
-            "ecosystem": {
-              "const": "npm"
-            },
-            "version": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "pin_kind": {
-              "enum": [
-                "stable",
-                "other"
-              ]
-            }
-          },
-          "additionalProperties": false
-        }
-      },
+      "provides": "npm/dependencies@1",
       "sets": {
         "manifests": {
           "requires": [
@@ -311,6 +197,40 @@
             }
           }
         }
+      }
+    },
+    "routes": {
+      "guidance": "Document every server operation and remove stale operations.",
+      "sets": {
+        "server": {
+          "view": "api/operation@1"
+        },
+        "specs": {
+          "view": "api/operation@1"
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "hook-scripts": {
+      "guidance": "List every package script in the docs job hooks and omit other names.",
+      "sets": {
+        "hooks": {
+          "requires": [
+            "data"
+          ]
+        },
+        "scripts": {
+          "requires": [
+            "data"
+          ]
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
       }
     }
   }

@@ -20,7 +20,7 @@ export function outcome(entry?: FileResult): Outcome {
   const stopped = new Map<string, Stopped>();
   const unresolved = entry?.result?.unresolved ?? [];
   for (const { rule_id: rule, ...failure } of unresolved) {
-    // Request IDs help match accounting records; exports keep them.
+    // Omit request IDs when grouping failures from the same check.
     const item = {
       ...failure,
       message: failure.message.replaceAll(

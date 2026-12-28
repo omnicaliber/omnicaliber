@@ -16,10 +16,13 @@
 //! request is made. The report shows each selected claim as `planned`. The cost
 //! estimate covers only the first stage, which judges whether each claim is
 //! worth reviewing, because later requests depend on its answers. Pass `--execute` to
-//! run the review with `OPENROUTER_API_KEY` from the environment, which incurs
-//! model charges up to the budget below.
+//! run the review with `OPENROUTER_API_KEY` from the environment, which can incur
+//! model charges up to the budget below. Live runs reuse exact decisions for
+//! 30 days. Generation requests can still incur charges on each run.
 //!
 //! Run with `cargo run --example approved-document-review [-- --execute]`.
+#[path = "support/decision_cache.rs"]
+mod decision_cache;
 use std::collections::BTreeMap;
 
 use omnicaliber_core::{
@@ -123,6 +126,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     )?
     .with_account(account.clone())?;
+    let decisions = if execute {
+        decisions.with_cache(decision_cache::open("approved-document-review-v1").await?)
+    } else {
+        decisions
+    };
 
     let target = source("overview.md", TARGET, "review target");
     let corpus = Corpus::new(vec![

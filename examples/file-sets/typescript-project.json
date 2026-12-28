@@ -1,0 +1,84 @@
+{
+  "protocol": 2,
+  "id": "project",
+  "version": "1.0.0",
+  "command": [
+    "node",
+    "./../../javascript/examples/consistency.ts"
+  ],
+  "view_schemas": {
+    "api/operation@1": {
+      "type": "object",
+      "required": [
+        "method",
+        "path"
+      ],
+      "properties": {
+        "method": {
+          "type": "string",
+          "pattern": "^[A-Z]+$"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "rules": {
+    "routes": {
+      "guidance": "Document every server operation and remove stale operations.",
+      "sets": {
+        "server": {
+          "view": "api/operation@1"
+        },
+        "specs": {
+          "view": "api/operation@1"
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "hook-scripts": {
+      "guidance": "List every package script in the docs job hooks and omit other names.",
+      "sets": {
+        "hooks": {
+          "requires": [
+            "data"
+          ]
+        },
+        "scripts": {
+          "requires": [
+            "data"
+          ]
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "operations": {
+      "provides": "api/operation@1",
+      "sets": {
+        "server": {
+          "requires": [
+            "source"
+          ]
+        },
+        "specs": {
+          "requires": [
+            "source"
+          ]
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  }
+}

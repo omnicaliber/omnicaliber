@@ -148,6 +148,17 @@ impl CommandTranscriptProvider {
         limit: u64,
         cancellation: &crate::cancellation::Cancellation,
     ) -> Result<(Document, String), String> {
+        self.capture(bytes, language, limit, cancellation)
+            .map(|output| (output.value, output.stdout))
+    }
+
+    pub(crate) fn capture(
+        &self,
+        bytes: &[u8],
+        language: Option<&str>,
+        limit: u64,
+        cancellation: &crate::cancellation::Cancellation,
+    ) -> Result<crate::view_cache::Captured<Document>, String> {
         use std::io::Write as _;
         let mut file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
         file.write_all(bytes).map_err(|e| e.to_string())?;
@@ -166,13 +177,20 @@ impl CommandTranscriptProvider {
             Some(limit),
         )?;
         verify_temporary_input(file.path(), bytes)?;
-        let input: crate::artifacts::audio::Transcription = serde_json::from_str(&output.stdout)
-            .map_err(|e| format!("invalid transcript JSON: {e}"))?;
-        let mut document = Document::from_snapshot(bytes, input)?;
+        let mut result = Self::decode(bytes, output.stdout)?;
         if !output.stderr.trim().is_empty() {
-            document.record_warning(output.stderr);
+            result.value.record_warning(output.stderr);
         }
-        Ok((document, output.stdout))
+        Ok(result)
+    }
+
+    pub(crate) fn decode(
+        bytes: &[u8],
+        stdout: String,
+    ) -> Result<crate::view_cache::Captured<Document>, String> {
+        crate::view_cache::Captured::decode(stdout, "transcript", |input| {
+            Document::from_snapshot(bytes, input)
+        })
     }
 }
 #[cfg(not(target_arch = "wasm32"))]

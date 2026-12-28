@@ -7,6 +7,7 @@ use tokio::sync::Mutex;
 
 use crate::{
     accounting::{Account, RequestContext},
+    cache_diagnostics::Diagnostics,
     cancellation::Cancellation,
     decisions::DecisionOutcome,
 };
@@ -110,13 +111,17 @@ impl Client {
         schema: Value,
         cancel: &Cancellation,
     ) -> Result<DecisionOutcome<Generated>, String> {
-        let body = json!({"model": self.config.model, "max_tokens": self.config.max_tokens,
-            "temperature": 0,  "provider": {"require_parameters": true},
-            "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": state.to_string()}],
-            "response_format": {"type": "json_schema", "json_schema": {"name": "retrieval_action", "strict": true, "schema": schema}}});
-        if body.to_string().len() > 262_144 {
-            return Err("generation context exceeds 262144 bytes; nothing truncated".into());
-        }
+        let body = self.body(prompt, &state, &schema)?;
+        self.generate_body(context, body, cancel, None).await
+    }
+
+    pub(crate) async fn generate_body(
+        &self,
+        context: &RequestContext,
+        body: Value,
+        cancel: &Cancellation,
+        diagnostics: Option<&Diagnostics>,
+    ) -> Result<DecisionOutcome<Generated>, String> {
         let work = async {
             if self.account.planning() {
                 self.account
@@ -136,20 +141,7 @@ impl Client {
             } else {
                 None
             };
-            let mut value = complete(
-                &self.http,
-                &self.config.endpoint,
-                &self.key,
-                &self.account,
-                &self.config.model,
-                context,
-                &body,
-            )
-            .await?;
-            jsonschema::validator_for(&body["response_format"]["json_schema"]["schema"])
-                .map_err(|e| e.to_string())?
-                .validate(&value.value)
-                .map_err(|_| "generation violated action schema")?;
+            let mut value = self.fetch(context, &body, diagnostics).await?;
             if let Some((mut cache, key)) = pending {
                 if cache.len() >= 256 {
                     cache.clear();
@@ -159,6 +151,60 @@ impl Client {
             }
             Ok(DecisionOutcome::Evaluated(value))
         };
+        self.with_deadline(cancel, work).await
+    }
+
+    pub(crate) fn reuse_enabled(&self) -> bool {
+        self.cache.is_some() && !self.account.planning()
+    }
+
+    pub(crate) fn body(
+        &self,
+        prompt: &str,
+        state: &Value,
+        schema: &Value,
+    ) -> Result<Value, String> {
+        let body = json!({"model": self.config.model, "max_tokens": self.config.max_tokens,
+            "temperature": 0,  "provider": {"require_parameters": true},
+            "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": state.to_string()}],
+            "response_format": {"type": "json_schema", "json_schema": {"name": "retrieval_action", "strict": true, "schema": schema}}});
+        if body.to_string().len() > 262_144 {
+            return Err("generation context exceeds 262144 bytes; nothing truncated".into());
+        }
+        Ok(body)
+    }
+
+    pub(crate) async fn fetch(
+        &self,
+        context: &RequestContext,
+        body: &Value,
+        diagnostics: Option<&Diagnostics>,
+    ) -> Result<Generated, String> {
+        let reservation = self.account.reserve(&self.config.model, body, 0, context)?;
+        if let Some(diagnostics) = diagnostics {
+            diagnostics.record(json!({"kind":"attempt","id":context.request_id,"attempt":0}));
+        }
+        let value = complete(
+            &self.http,
+            &self.config.endpoint,
+            &self.key,
+            &self.account,
+            reservation,
+            body,
+        )
+        .await?;
+        jsonschema::validator_for(&body["response_format"]["json_schema"]["schema"])
+            .map_err(|e| e.to_string())?
+            .validate(&value.value)
+            .map_err(|_| "generation violated action schema")?;
+        Ok(value)
+    }
+
+    pub(crate) async fn with_deadline<T>(
+        &self,
+        cancel: &Cancellation,
+        work: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
         tokio::select! {
             biased;
             () = cancel.wait() => Err("generation cancelled".into()),
@@ -172,11 +218,9 @@ pub(crate) async fn complete(
     endpoint: &str,
     key: &str,
     account: &Account,
-    model: &str,
-    context: &RequestContext,
+    reservation: usize,
     body: &Value,
 ) -> Result<Generated, String> {
-    let reservation = account.reserve(model, body, 0, context)?;
     let mut response = http
         .post(endpoint)
         .bearer_auth(key)

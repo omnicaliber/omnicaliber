@@ -31,7 +31,8 @@ evidence. The host rejects a provider that changes its temporary input.
 
 `CommandTranscriptProvider` shall invoke a selected executable directly with
 `--input ABSOLUTE_PATH` and, when supplied, `--language LANGUAGE`. It shall parse
-stdout as a JSON `Transcription`. Logs belong on stderr. Failed processes, invalid
+stdout as a JSON `Transcription` with optional
+[step metadata](cli.md#command-cache-keys-and-output-metadata). Logs belong on stderr. Failed processes, invalid
 UTF-8, malformed JSON, and invalid evidence shall produce errors. The command
 owns model dependencies and may use local inference or a hosted service.
 
@@ -133,8 +134,22 @@ unavailable and the message names the route. The
 an opt-in. Findings carry `Audio` cue
 locations and `derivations: ["audio-transcript"]`. Cancellation shall stop the
 provider process and fail the route's rules. The output bound is the
-configured `output_limit_mib`, or 64 MiB. Transcripts are not cached, so
-`--watch` transcribes each audio file again every cycle.
+configured `output_limit_mib`, or 64 MiB.
+
+Native `check` and `--watch` shall use the [local view cache](prose.md#persistent-view-reuse)
+for built-in rules and workers that request mapped audio prose. Store the
+provider response only after validation and only for declared complete
+coverage with at least one cue, no omissions and no diagnostics. Report gaps
+and failures on the current run and retry on the next request. On a hit,
+enforce the caller's output bound, validate the response against the current
+audio snapshot and run the current rules over the original cue text and times.
+
+The key includes the recording bytes, language, backend, command, resolved
+executable path and contents, timeout and configured output limit. A wrapper
+that switches models should use `cache_key: "provider"` and identify the
+active revision. Without a provider key, change `--cache-namespace` or
+clear `views` under `--cache-dir` before checking with the new model.
+Restrict access to cached transcripts to readers of the recordings.
 
 `Document::gaps` shall list what every host reports beside those findings,
 and the plugin host and `lint_file` shall both use it. A transcript without

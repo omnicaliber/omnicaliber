@@ -1,0 +1,9 @@
+[package]
+name = "@@cookiecutter.__plugin_id@@"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+serde_json = "1"
+
+[workspace]

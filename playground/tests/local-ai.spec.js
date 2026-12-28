@@ -44,6 +44,7 @@ test('missing local AI is visible with setup instructions and no automatic downl
 test('model preparation is explicit and makes the automatic fallback ready',async({page})=>{
   await mockChrome(page,{availability:'downloadable'});
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await expect(page.locator('.ai-provider-states')).toContainText('Local AI: Download needed');
   await page.getByRole('button',{name:'AI settings',exact:true}).click();
   expect(await page.evaluate(()=>chromeCalls.created)).toBe(0);
@@ -57,19 +58,24 @@ test('model preparation is explicit and makes the automatic fallback ready',asyn
   await expect(page.locator('input[value="omnicaliber/fact-check"]')).toBeChecked();
 });
 
-for(const sample of ['markdown','brand-ad']) {
-  test(`no-key ${sample} claims use Chrome locally with model provenance`,async({page,context})=>{
+for(const sample of ['markdown','brand-ad','claims']) {
+  test(`no-key claim review for ${sample} uses Chrome locally with model provenance`,async({page,context})=>{
     let remote=0;
     await context.route('https://openrouter.ai/**',route=>{remote++;return route.abort();});
     await mockChrome(page);
     await page.goto('./');
+    if(sample==='markdown') await page.locator('#examples').selectOption('markdown');
+    if(sample==='claims') {
+      await page.getByRole('button',{name:'Inspect a claim'}).click();
+      await expect(page.locator('#examples')).toHaveValue('claims');
+    }
     if(sample==='brand-ad') {
       await page.locator('#examples').selectOption(sample);
       await expect(page.getByRole('heading',{name:'brand-ad.png',exact:true})).toBeVisible();
     }
     await expect(page.locator('.ai-provider-states')).toContainText('Local AI: Ready · In use');
     expect(await page.evaluate(()=>chromeCalls.created)).toBe(0);
-    await enableClaims(page);
+    if(sample!=='claims') await enableClaims(page);
     await expect(page.locator('.run-toolbar')).toContainText('Uses Chrome Decisions API');
     await page.locator('#run-checks').click();
     await expect(page.locator('.run-toolbar')).toContainText('Run finished',{timeout:90000});
@@ -89,6 +95,7 @@ test('a configured OpenRouter key wins even when Chrome is ready',async({page,co
   await context.route('https://openrouter.ai/**',route=>{remote++;return route.fulfill({status:401,body:'{}'});});
   await mockChrome(page);
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('#openrouter-settings').click();
   await page.locator('#key').fill('fixture-key');
   await page.getByRole('button',{name:'Close settings',exact:true}).click();
@@ -106,6 +113,7 @@ test('a configured OpenRouter key wins even when Chrome is ready',async({page,co
 test('local model failures remain visible beside deterministic findings',async({page})=>{
   await mockChrome(page,{fail:true});
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await enableClaims(page);
   await page.locator('#run-checks').click();
   await expect(page.locator('.run-toolbar')).toContainText('Run finished');
@@ -118,6 +126,7 @@ test('local model failures remain visible beside deterministic findings',async({
 test('cancelling local AI releases sessions and permits a later local run',async({page})=>{
   await mockChrome(page,{pending:true});
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await enableClaims(page);
   await page.locator('#run-checks').click();
   await expect.poll(()=>page.evaluate(()=>chromeCalls.decided)).toBeGreaterThan(0);
@@ -160,6 +169,7 @@ test('explicit local choice overrides a configured OpenRouter key',async({page,c
   await context.route('https://openrouter.ai/**',route=>{remote++;return route.abort();});
   await mockChrome(page);
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('#openrouter-settings').click();
   await page.locator('#key').fill('fixture-key');
   await page.getByRole('button',{name:'Close settings',exact:true}).click();
@@ -176,6 +186,7 @@ test('explicit local choice overrides a configured OpenRouter key',async({page,c
 test('explicit OpenRouter choice requires a key even when local AI is ready',async({page})=>{
   await mockChrome(page);
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.getByRole('combobox',{name:'AI provider',exact:true}).selectOption('openrouter');
   await page.locator('.check-picker > summary').click();
   await expect(page.locator('input[value="omnicaliber/fact-check"]')).toBeDisabled();
@@ -189,6 +200,7 @@ test('explicit OpenRouter choice requires a key even when local AI is ready',asy
 test('AI defaults stay checked while unavailable and activate without another click',async({page})=>{
   await page.addInitScript(()=>{delete globalThis.DecisionModel;});
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('.check-picker > summary').click();
   const claims=page.locator('input[value="omnicaliber/fact-check"]');
   await expect(claims).toBeChecked();
@@ -213,6 +225,7 @@ test('AI defaults stay checked while unavailable and activate without another cl
 test('unavailable AI configuration cannot block local checks and is revalidated when ready',async({page})=>{
   await mockChrome(page);
   await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await page.locator('.check-picker > summary').click();
   await page.locator('[data-rule="omnicaliber/ubiquitous-language-decision-model"] .configure-check').click();
   await page.getByLabel('Options for omnicaliber/ubiquitous-language-decision-model').fill('{');
@@ -230,7 +243,9 @@ test('unavailable AI configuration cannot block local checks and is revalidated 
 });
 test('the line limit reports with local AI on records and on MDX that does not parse',async({page})=>{
   await mockChrome(page);await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await expect(page.locator('.ai-provider-states')).toContainText('Local AI: Ready');
+  await expect(page.locator('#files')).toBeEnabled();
   await page.locator('#files').setInputFiles([
     {name:'values.yaml',mimeType:'text/plain',buffer:Buffer.from('id: 1\nstart: 2026-01-01\nend: 2026-01-02\nlower: 1\nupper: 2\n'+'# More.\n'.repeat(496))},
     {name:'broken.yaml',mimeType:'text/plain',buffer:Buffer.from('a: [\n'.repeat(501))},
@@ -248,7 +263,9 @@ test('the line limit reports with local AI on records and on MDX that does not p
 });
 test('an MDX parser crash stops the worker and not the page that runs local AI',async({page})=>{
   await mockChrome(page);await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await expect(page.locator('.ai-provider-states')).toContainText('Local AI: Ready');
+  await expect(page.locator('#files')).toBeEnabled();
   await page.locator('#files').setInputFiles([
     // The same panicking input as in formats.spec.js.
     {name:'crash.mdx',mimeType:'text/plain',buffer:Buffer.from('a\n\n[<>a](c)\n')},
@@ -264,7 +281,9 @@ test('an MDX parser crash stops the worker and not the page that runs local AI',
 });
 test('a crash in a linked MDX file stops the worker and not the page that runs local AI',async({page})=>{
   await mockChrome(page);await page.goto('./');
+  await page.locator('#examples').selectOption('markdown');
   await expect(page.locator('.ai-provider-states')).toContainText('Local AI: Ready');
+  await expect(page.locator('#files')).toBeEnabled();
   await page.locator('#files').setInputFiles([
     {name:'guide.md',mimeType:'text/plain',buffer:Buffer.from('<!-- omnicaliber-sync-begin: /page.mdx#events -->\n- created\n<!-- omnicaliber-sync-end -->\n\nThe product saves every customer ten hours each week.\n')},
     {name:'page.mdx',mimeType:'text/plain',buffer:Buffer.from('a\n\n[<>a](c)\n')},

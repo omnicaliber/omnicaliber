@@ -122,6 +122,152 @@ omnicaliber check --selection configured --rule omnicaliber/required-sections --
 Read `rule_coverage` for the run. Check the guide alone for evidence about
 that file. A guide without a `## Usage` heading should have a finding.
 
+## Limit a glossary check to specific terms
+
+<!-- TODO(release:0.20.0): Verify that glossary filters and context limits shipped. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks these options, [build the CLI from `main`](/how-to/build-cli/).
+
+Suppose you want to check whether writers confuse a ruleset with a rule suite.
+A ruleset contains selected rules and settings. A rule suite defines rules.
+
+If a phrase is always wrong, use `omnicaliber/preferred-terms` for a local check.
+For example, it can flag "utilize" whenever you prefer "use".
+Choose a model when the same phrase can be right or wrong depending on its meaning.
+
+Open the repository root. The example policy in `examples/docs/glossary/policy.json` asks a model to judge only sentences containing a listed phrase.
+
+<!-- example: examples/docs/glossary/policy.json -->
+
+```json
+{
+  "rules": {
+    "omnicaliber/ubiquitous-language-decision-model": {
+      "options": {
+        "language": {
+          "glossary": "A ruleset contains selected rules and their settings. A rule suite is a crate that defines rules. Prefer rule suite over rule package for such a crate.",
+          "threshold": 0.9,
+          "candidate_contains": ["ruleset", "rule suite", "rule package"],
+          "context_radius": 1
+        }
+      }
+    }
+  }
+}
+```
+
+The file `examples/docs/glossary/article.md` contains four sentences.
+
+<!-- example: examples/docs/glossary/article.md -->
+
+```markdown
+We maintain several documentation projects.
+Each project selects rules and sets their severity.
+Review this rule suite.
+Ask a teammate to confirm your choice.
+```
+
+Estimate the cost without an API key or a model call.
+
+```sh
+omnicaliber check --config examples/docs/glossary/policy.json \
+  --budget examples/budget.json5 --no-env-file --plan examples/docs/glossary/article.md
+```
+
+Look in `selections` for `selected: 1` and `excluded: 3`.
+Only the third sentence contains a listed phrase.
+The second sentence explains why "ruleset" fits better.
+With `context_radius` set to 1, the request includes sentences two through four.
+The radius counts sentences on each side of the match.
+
+Try replacing the second sentence with "This Rust crate defines the rules."
+Now "rule suite" can refer to the crate.
+The filter selects the same sentence in both versions.
+Compare the two judgments before you rely on the model.
+
+- Set `context_radius` to 0 to send only the selected sentence with the glossary.
+  Omit the option when a distant definition matters.
+- The `candidate_contains` filter matches substrings and ignores case.
+  Omit it to catch unexpected synonyms.
+  Suppressed sentences never enter the request.
+
+To check your own document, replace the article path and plan again.
+Before a paid run, verify the prices and set a spending limit in the budget file.
+Set `OPENROUTER_API_KEY` and replace `--plan` with `--accounting-report costs.json`.
+Compare the [estimated and reported costs](/reference/command-line/#cost-estimate).
+
+## Select Unslop questions for release notes
+
+<!-- TODO(release:0.20.0): Verify that Unslop detector selection, thresholds and paragraph context shipped. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks these options, [build the CLI from `main`](/how-to/build-cli/).
+
+Suppose you want to flag empty praise and announcements that describe a goal without naming the change.
+Use the policy in `examples/docs/unslop/policy.json`.
+
+<!-- example: examples/docs/unslop/policy.json -->
+
+```json
+{
+  "rules": {
+    "omnicaliber/unslop-decision-model": {
+      "options": {
+        "context": "paragraph",
+        "detectors": {
+          "goal_as_object": {
+            "candidate_contains": ["added", "launched", "released", "shipped"]
+          },
+          "puffery": {
+            "candidate_contains": ["pivotal", "revolutionary"]
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+Each key under `detectors` names a check to run.
+Use `{}` for a detector to check every sentence.
+Omit the entire `detectors` option to run all checks.
+
+To count scores of 0.85 or higher, set `"threshold": 0.85` inside the `puffery` object.
+Use a value above zero and at most one.
+The cutoff changes which sentences count toward the rate. It leaves the allowed rate unchanged.
+
+Try the policy on `examples/docs/unslop/article.md`.
+
+<!-- example: examples/docs/unslop/article.md -->
+
+```markdown
+The editor now saves a copy after every change.
+We shipped a revolutionary improvement.
+We added a button to restore the last copy.
+```
+
+Run this command from the repository root. It makes no model calls.
+
+```sh
+omnicaliber check --config examples/docs/unslop/policy.json \
+  --budget examples/budget.json5 --no-env-file --plan examples/docs/unslop/article.md
+```
+
+Look for two requests in `entries` and three questions in the [selection counts](/reference/command-line/#sentence-selection-counts).
+
+- The first sentence supplies context. Neither detector selects it.
+- The second contains "shipped" and "revolutionary". Both questions share one request.
+- The last contains "added". Only `goal_as_object` asks whether the sentence names a concrete change.
+
+Set `context` to `sentence` to compare costs without surrounding text.
+With `paragraph`, each judgment can use the other sentences in the same prose block.
+Suppressed sentences stay out of both steps.
+
+The filter ignores case and matches parts of words.
+Try the same policy without the filters to check for missed wording.
+Unslop still measures matches per 1,000 words across the eligible prose.
+
 ## When to write custom guidance
 
 The published CLI supports `describe --output-format guidance` from version 0.8.0.

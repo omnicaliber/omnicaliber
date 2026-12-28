@@ -79,7 +79,7 @@ allowed-confusables = ["’"]
 root = ["./python"]
 # Workers add the generated binding to sys.path at runtime; mirror that here so
 # `import worker_protocol` resolves without checking the generated module itself.
-extra-paths = ["schemas/worker-protocol/python", "examples/plugins", "plugins/dependencies", "scripts"]
+extra-paths = ["schemas/worker-protocol/python", "examples/plugins", "plugins/dependencies", "scripts", "."]
 
 [tool.ty.src]
 # The worker-protocol binding is generated; see the ruff note above. The

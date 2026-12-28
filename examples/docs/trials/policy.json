@@ -1,0 +1,12 @@
+{
+  "rules": {
+    "omnicaliber/ubiquitous-language-decision-model": {
+      "options": {
+        "language": {
+          "glossary": "Orbit is the app name. Never pluralize the app name. Ordinary references to planetary orbits are fine.",
+          "threshold": 0.8
+        }
+      }
+    }
+  }
+}

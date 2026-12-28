@@ -189,8 +189,4 @@ test('a failed chart model preserves completed OCR findings from the same image'
   await run(page);
   await expect(page.locator('.finding')).toHaveCount(1);
   await expect(page.locator('#errors')).toContainText('Chart classification incomplete');
-  await page.locator('#baseline-settings > summary').click();
-  await expect(page.getByRole('button',{name:'Accept current findings',exact:true})).toBeDisabled();
-  await expect(page.getByRole('button',{name:'Download baseline',exact:true})).toBeDisabled();
-  await expect(page.locator('#baseline-settings')).toContainText('Some selected checks did not complete');
 });

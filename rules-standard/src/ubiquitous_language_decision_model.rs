@@ -28,6 +28,7 @@ impl RuleDefinition for Definition {
                 rationale: "Inconsistent terminology confuses readers and erodes the shared vocabulary a project's docs depend on.",
                 fix: "Use the glossary's preferred term, or update the glossary if the usage is intended.",
                 limitations: &[
+                    "A candidate filter can miss unexpected synonyms. A context limit can hide distant definitions.",
                     "The model scores the whole passage quoted in the finding. The highlight marks its first source fragment. The model does not identify the exact word.",
                     omnicaliber_core::rules::catalog::MARKDOWN_PROSE_LIMITATION,
                 ],

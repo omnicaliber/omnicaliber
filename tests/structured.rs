@@ -735,6 +735,8 @@ async fn semantic_planning_counts_only_selected_fields_and_stops_on_duplicate_id
         common::rule(
             "omnicaliber/ubiquitous-language-decision-model",
             serde_json::json!({"language": LanguagePolicy {
+                candidate_contains: Vec::new(),
+                context_radius: None,
                 glossary: "Call a saved input a snapshot.".into(),
                 threshold: 0.8,
             }}),

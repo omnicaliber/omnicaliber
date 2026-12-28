@@ -50,7 +50,7 @@ pub(crate) struct Worker {
 /// The plugins that one configuration pins, indexed by qualified export.
 #[derive(Clone, Default)]
 pub(crate) struct Plugins {
-    pub(super) views: BTreeMap<String, super::semantic_views::ResolvedView>,
+    pub(super) views: BTreeMap<String, BTreeMap<String, super::semantic_views::ResolvedView>>,
     pub(super) workers: BTreeMap<String, Worker>,
     rules: BTreeMap<String, String>,
     adapters: BTreeMap<String, String>,
@@ -202,6 +202,7 @@ impl Plugins {
 
     /// Index a manifest's exports by qualified ID, and validate each declaration.
     fn register_exports(&mut self, manifest: &Manifest) -> Result<(), String> {
+        super::semantic_views::validate_contracts(manifest)?;
         let mut exports = std::collections::BTreeSet::new();
         for name in manifest
             .rules
@@ -219,7 +220,6 @@ impl Plugins {
         }
         for (name, rule) in &manifest.rules {
             register(&mut self.rules, manifest, name)?;
-            super::semantic_views::validate_export(name, rule)?;
             if !rule.implementation_files.is_empty()
                 && (manifest.command.is_empty()
                     || manifest.component_digest.is_some()

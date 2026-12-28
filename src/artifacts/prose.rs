@@ -9,7 +9,35 @@ static WORDS: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap_or_else(|error| panic!("invalid built-in word pattern: {error}"))
 });
 
-/// Trimmed byte ranges for vocabulary and claim candidates in one prose slice.
+/// Case-insensitive substring selection for decoded sentences.
+/// An empty list leaves every sentence eligible for judgment.
+#[derive(Default)]
+pub struct SentenceFilter(Vec<String>);
+
+impl SentenceFilter {
+    /// Normalize the policy once instead of lowercasing it for every sentence.
+    ///
+    /// # Errors
+    /// Rejects blank substrings.
+    pub fn new(terms: &[String]) -> Result<Self, &'static str> {
+        if terms.iter().any(|item| item.trim().is_empty()) {
+            return Err("candidate_contains entries must not be blank");
+        }
+        Ok(Self(terms.iter().map(|term| term.to_lowercase()).collect()))
+    }
+
+    /// Whether any configured substring occurs in the sentence.
+    #[must_use]
+    pub fn matches(&self, sentence: &str) -> bool {
+        if self.0.is_empty() {
+            return true;
+        }
+        let lower = sentence.to_lowercase();
+        self.0.iter().any(|term| lower.contains(term))
+    }
+}
+
+/// Trimmed byte ranges for sentence judgments in one prose slice.
 /// The offset locates the slice in decoded prose. A period between alphanumeric
 /// characters belongs to the token, as in `SKILL.md` and `3.12`.
 pub fn sentence_ranges(text: &str, offset: usize) -> impl Iterator<Item = Range<usize>> + '_ {
@@ -257,6 +285,17 @@ impl ProseView {
             .zip(self.breaks.iter().copied().chain([self.text.len()]))
             .map(|(start, end)| start..end)
             .filter(|range| !range.is_empty())
+    }
+
+    /// Map each sentence to its original spans without crossing structural blocks.
+    /// Keep mapping failures in order so callers can report incomplete coverage.
+    pub fn sentence_blocks(
+        &self,
+    ) -> impl Iterator<Item = impl Iterator<Item = Result<Occurrence, ProseError>> + '_> + '_ {
+        self.blocks().map(move |block| {
+            let offset = block.start;
+            sentence_ranges(&self.text()[block], offset).map(move |range| self.occurrence(range))
+        })
     }
 
     /// Source regions that may hold prose but are missing from this view, in

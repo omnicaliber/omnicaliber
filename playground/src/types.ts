@@ -1,8 +1,6 @@
 import type { Extraction, Score } from './live/types';
 export interface RunOptions {
   path?: string;
-  baseline?: string;
-  generate_baseline?: boolean;
   extracted_text?: boolean;
   project?: {
     complete?: boolean;
@@ -86,7 +84,6 @@ export interface Finding {
   finding_code: string | null;
   message: string;
   severity: string;
-  accepted: boolean;
   low_confidence: boolean;
   line: number;
   column: number;
@@ -118,8 +115,6 @@ export interface Unresolved {
 }
 export interface LintResult {
   engine_version: string;
-  baseline?: unknown;
-  baseline_error?: string | null;
   findings: Finding[];
   errors: string[];
   unresolved: Unresolved[];
@@ -138,6 +133,7 @@ export interface SourceFile {
   kind: 'text' | 'records' | 'documents' | 'images' | 'audio' | 'relationships';
   format?: string;
   blob?: File;
+  viewHint?: string;
   project?: RunOptions['project'];
   reference?: string;
 }

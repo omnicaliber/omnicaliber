@@ -1,5 +1,8 @@
 //! Local observations for offline decision cache comparisons.
-use crate::{accounting::RequestContext, decision_cache::digest};
+use crate::{
+    accounting::RequestContext,
+    decision_cache::{Sharing, digest},
+};
 use serde_json::{Value, json};
 use std::{
     fs::{File, OpenOptions},
@@ -39,7 +42,7 @@ impl Trace {
             salt,
         };
         trace.write(
-            &json!({"version":1,"start":timestamp()?,"ttl":ttl,"study":trace.id("study","")}),
+            &json!({"version":2,"start":timestamp()?,"ttl":ttl,"study":trace.id("study","")}),
         )?;
         Ok(trace)
     }
@@ -60,12 +63,12 @@ impl Trace {
         &self,
         context: &RequestContext,
         key: &str,
-        eligible: bool,
+        sharing: Sharing,
     ) -> Result<u64, String> {
         let id = crate::accounting::next_identity();
         self.write(
             &json!({"id":id,"start":timestamp()?,"key":self.id("request",key),
-            "document":self.id("document",&context.artifact),"eligible":eligible}),
+            "document":self.id("document",&context.artifact),"sharing":sharing}),
         )?;
         Ok(id)
     }

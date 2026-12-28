@@ -48,7 +48,8 @@ and zero-sized or out-of-image word boxes. Empty word lists shall be valid.
 
 An `image-ocr` extractor with `"backend": "command"` shall replace Tesseract
 with `ocr::CommandBackend`. Hosts shall invoke that executable directly with `--language LANGUAGE`, pass
-PNG/JPEG bytes through stdin, and parse stdout as JSON matching `Recognition`.
+PNG/JPEG bytes through stdin, and parse stdout as JSON matching `Recognition` with optional
+[step metadata](cli.md#command-cache-keys-and-output-metadata).
 The command shall write logs to stderr and exit zero on success. Nonzero exits,
 invalid JSON, and invalid recognition evidence shall be errors. No shell shall
 interpret the executable argument. The command owns its dependencies and may
@@ -352,7 +353,9 @@ each command or Poppler invocation, from 1 through 86400 seconds. Cancellation
 shall stop subprocess work when a watch cycle is superseded.
 
 The version-1 command envelope shall require `version`, a nonempty `method`,
-`coverage`, `images`, and `errors`. Coverage shall be `embedded_images`,
+`coverage`, `images`, and `errors`. The optional top-level `cache` field
+follows the [command contract](cli.md#command-cache-keys-and-output-metadata).
+Coverage shall be `embedded_images`,
 `rendered_figures`, or `rendered_pages`. Rendered coverage permits replacement
 methods without changing visual rules. Each image shall contain standard base64 PNG/JPEG `data_base64`
 and a typed `location`. PDF embedded-image locations shall contain `kind: "pdf"`, positive
@@ -401,8 +404,26 @@ path and include their bytes. If a program cannot be identified, run the
 ordinary extraction path. Do not reuse a partial image inventory.
 
 Key OCR separately by the exact image bytes, backend, executable and
-language. A changed container can reuse recognition of the same pixels
+language. For each command step, include its
+[provider key](cli.md#command-cache-keys-and-output-metadata) when configured.
+Revalidate cached recognition against the current image. A changed container can reuse recognition of the same pixels
 when the encoded image is identical. Preserve each occurrence's current
 page or relationship. A change to an OCR program must invalidate the
 transcript without forcing another rendering. A host must authorize the
 extractor before it can reuse its results.
+
+The CLI assumes approved component OCR is deterministic and reuses
+validated recognition by default. Include the component ID, version,
+SHA-256 digest, export, language and sandbox limits in the key. The CLI
+checks that the approved component loads before lookup. Its digest covers
+embedded models.
+Other hosts must identify any additional models or settings that affect
+recognition. Skip reuse when the host cannot identify a dependency.
+Change `--cache-namespace` if an engine update can change recognition
+without changing the component or its settings.
+
+Check the image format and 8 MiB limit before lookup. On a hit, validate
+the response identity, snapshot, completeness and `recognition@1` schema
+again. Rebuild the transcript from at most 4096 words and check their
+text, boxes and confidence scores. Retry recognition if a stored response
+fails validation. Store only successful, complete responses.

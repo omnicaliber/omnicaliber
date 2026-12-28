@@ -69,7 +69,7 @@ async fn submit(http: &reqwest::Client, body: &Value) -> Result<Value, String> {
 
 use crate::{
     accounting::{Account, RequestContext},
-    decision_cache::{Cached, digest},
+    decision_cache::{Cached, Sharing, digest},
 };
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
@@ -98,6 +98,25 @@ pub struct Detection {
 }
 
 impl Detection {
+    fn trial_scores(&self) -> Vec<(String, f64)> {
+        if let Some(score) = self.image_likelihood {
+            return vec![("image_likelihood".into(), score)];
+        }
+        self.passages
+            .iter()
+            .flat_map(|passage| {
+                let [_, assisted, generated] = passage.probabilities;
+                [
+                    ("generated".into(), generated),
+                    (
+                        "generated_or_assisted".into(),
+                        (generated + assisted).min(1.0),
+                    ),
+                ]
+            })
+            .collect()
+    }
+
     pub(crate) fn valid_scores(&self) -> bool {
         valid_version(&self.version)
             && match self.image_likelihood {
@@ -357,10 +376,11 @@ impl OpenRouter {
             );
         }
         let Some(cache) = &self.cache else {
-            return fetch()
+            let (detection, _) = fetch()
                 .await
-                .map(|(d, _)| d)
-                .map_err(|e| ExecutionError::from_request(e, context));
+                .map_err(|e| ExecutionError::from_request(e, context))?;
+            account.record_decision(context, || detection.trial_scores());
+            return Ok(detection);
         };
         let bytes = match input {
             DetectionInput::Prose(text) => text.as_bytes(),
@@ -370,10 +390,10 @@ impl OpenRouter {
         let observation = cache
             .trace
             .as_ref()
-            .map(|t| t.begin(context, &key, false))
+            .map(|t| t.begin(context, &key, Sharing::None))
             .transpose()?;
         let result = cache
-            .lookup(key, context, false, Some(account), || async {
+            .lookup(key, context, Sharing::None, Some(account), || async {
                 let (detection, cost) = fetch()
                     .await
                     .map_err(|e| ExecutionError::from_request(e, context))?;
@@ -436,6 +456,40 @@ mod tests {
             window["class_probabilities"] = json!(invalid);
             assert!(passage(&window, &offsets).is_err());
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn uncached_detection_records_both_passage_scores()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let account = Account::new(
+            Assumptions::parse(include_str!("../../examples/docs/pangram/budget.json"))?,
+            false,
+        )?;
+        let (trial, observations) = account.trial();
+        let provider = client("test", OpenRouterConfig::default())?;
+        let context = RequestContext::new("post.md", "test");
+        let input = DetectionInput::Prose("Café tea");
+        provider.detection_lookup(&trial,&context,input,|| async {
+            Ok((Detection::parse(input, &json!({
+                "version":"4.1","text":"Café tea","windows":[
+                    {"start_index":0,"end_index":8,"class_probabilities":[0.25,0.25,0.5]}
+                ]
+            }))?,0.0))
+        }).await.map_err(|e| e.to_string())?;
+        let crate::accounting::TrialObservation::Decision(rule, scores) =
+            observations.try_recv()?
+        else {
+            return Err("expected a detection".into());
+        };
+        assert_eq!(rule.rule_id, "test");
+        assert_eq!(
+            scores,
+            vec![
+                ("generated".into(), 0.5),
+                ("generated_or_assisted".into(), 0.75)
+            ]
+        );
         Ok(())
     }
 

@@ -10,10 +10,12 @@
           "@playwright/test": "Playwright"
         }
       },
-      "inventory": {
-        "optional_files": [
-          "packages/*/package.json"
-        ]
+      "roles": {
+        "manifests": {
+          "optional_files": [
+            "packages/*/package.json"
+          ]
+        }
       }
     }
   },

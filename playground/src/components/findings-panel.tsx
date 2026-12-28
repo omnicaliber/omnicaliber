@@ -177,14 +177,9 @@ export function FindingsPanel({
                   related={finding.related_locations ?? []}
                   files={files}
                 />
-                {(finding.accepted || finding.low_confidence) && (
+                {finding.low_confidence && (
                   <span class="finding-location">
-                    {[
-                      finding.accepted && 'Accepted by the baseline',
-                      finding.low_confidence && 'Below confidence threshold',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
+                    Below confidence threshold
                   </span>
                 )}
                 {extractionPaths(finding, media?.extraction).map((path) => (
