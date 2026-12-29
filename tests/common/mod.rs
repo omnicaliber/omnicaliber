@@ -402,7 +402,12 @@ impl Checker {
         )?;
         let services = RunServices {
             provider: self.provider.clone(),
-            workers: self.provider.clone().map(ModelService::new).transpose()?,
+            workers: self
+                .provider
+                .clone()
+                .filter(|client| !client.planning())
+                .map(ModelService::new)
+                .transpose()?,
             network: self.network.clone(),
             ..RunServices::default()
         };

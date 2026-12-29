@@ -3,6 +3,7 @@
 //! `check_file` fails such a rule instead, and doesn't use this.
 use super::{
     file_sets::NO_MEMBERS,
+    run::linked_files::Checkout,
     run_input::RunInput,
     views::{self, Inapplicable},
 };
@@ -11,6 +12,7 @@ use crate::{
     formats::Format,
     plugins::{FileSetRule, Host},
     rule_id::RuleId,
+    rules::Rule,
 };
 
 /// What a run does with one input.
@@ -35,6 +37,14 @@ pub struct CheckRules {
 }
 
 impl Host {
+    pub(super) fn planning_checkout(&self, inputs: &[RunInput]) -> Checkout {
+        let start = inputs
+            .iter()
+            .find_map(RunInput::base)
+            .unwrap_or(self.configuration().root());
+        Checkout::new(start.to_owned()).with_texts(self.texts())
+    }
+
     /// Decide which rules run on `input`. `selected` restricts them, unless it's empty.
     /// `file_sets` holds the file-set rules that the run needs, and `without_members`
     /// those that have none of the run's inputs. This reads no file content.
@@ -52,15 +62,27 @@ impl Host {
     ) -> Result<TargetRules, String> {
         self.plan_target(
             input,
+            &self.planning_checkout(std::slice::from_ref(input)),
             &mut self.configuration().plan_selections(selected, false),
             file_sets,
             without_members,
         )
     }
 
+    fn unrecognized(&self, path: &std::path::Path) -> bool {
+        let extension = path.extension().and_then(|ext| ext.to_str());
+        Format::from_path(path).is_none()
+            && !extension.is_some_and(|ext| {
+                self.configuration()
+                    .format_extensions()
+                    .any(|known| known.eq_ignore_ascii_case(ext))
+            })
+    }
+
     pub(super) fn plan_target(
         &self,
         input: &RunInput,
+        checkout: &Checkout,
         select: &mut impl FnMut(Option<&std::path::Path>) -> Result<PathSelection, String>,
         file_sets: &[FileSetRule],
         without_members: &[RuleId],
@@ -68,25 +90,70 @@ impl Host {
         let config = self.configuration();
         let path = input.path();
         let format = config.format(self.named_format.as_deref(), path);
-        if format.is_err() && path.is_some_and(|path| file_sets.iter().any(|rule| rule.holds(path)))
-        {
-            return Ok(TargetRules::MemberOnly);
-        }
         let PathSelection {
             mut rules,
             fields,
             disabled,
         } = select(path)?;
+        let reader = path
+            .filter(|_| matches!(format, Err(_) | Ok(Format::Text | Format::Configured(_))))
+            .filter(|_| {
+                rules
+                    .builtin
+                    .iter()
+                    .any(|rule| !rule.text_inputs().is_empty())
+            })
+            // A path outside this checkout cannot claim a rule-local reader.
+            .and_then(|path| checkout.reader(path, input.display(), Format::Text).ok());
+        let owns = |rule: &Rule| {
+            reader.as_ref().is_some_and(|reader| {
+                rule.text_inputs()
+                    .iter()
+                    .any(|name| name == reader.inputs().path)
+            })
+        };
+        let fallback = format.is_err()
+            && self.named_format.is_none()
+            && path.is_some_and(|path| self.unrecognized(path))
+            && rules.builtin.iter().any(owns);
         let format = match format {
             Ok(format) => format,
+            Err(_) if fallback => Format::Text,
+            Err(_) if path.is_some_and(|path| file_sets.iter().any(|rule| rule.holds(path))) => {
+                return Ok(TargetRules::MemberOnly);
+            }
             Err(error) => return Ok(TargetRules::Unreadable(error, rules.ids())),
         };
-        let mut skipped = views::inapplicable(format, path, &rules.builtin, fields)?;
+        let mut skipped = if fallback {
+            let mut skipped = Vec::new();
+            for rule in rules
+                .builtin
+                .iter()
+                .filter(|rule| !owns(rule))
+                .map(Rule::rule_id)
+                .chain(rules.workers.iter().map(crate::config::WorkerRule::id))
+            {
+                skipped.push(Inapplicable {
+                    rule: rule.clone(),
+                    reason: "only explicitly configured text inputs apply".into(),
+                });
+            }
+            skipped
+        } else {
+            let mut skipped = views::inapplicable(format, path, &rules.builtin, fields)?;
+            skipped.retain(|skip| {
+                !rules
+                    .builtin
+                    .iter()
+                    .any(|rule| rule.rule_id() == &skip.rule && owns(rule))
+            });
+            skipped
+        };
         skipped.extend(disabled.into_iter().map(|rule| Inapplicable {
             rule,
             reason: "disabled or unconfigured for this path".into(),
         }));
-        for rule in &rules.workers {
+        for rule in rules.workers.iter().filter(|_| !fallback) {
             if let Some(reason) = self.worker_rejection(path, rule.id())? {
                 skipped.push(Inapplicable {
                     rule: rule.id().clone(),

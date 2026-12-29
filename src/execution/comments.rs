@@ -327,6 +327,7 @@ async fn lint_extracted(
         )
         .await;
         for captured in checked.artifacts() {
+            report.extend_selections(captured.target_selections().iter().cloned());
             if !captured.claim_analyses().is_empty() {
                 report.fail(Failure::stage(
                     super::run_results::FailureSubject::Comments,

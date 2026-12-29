@@ -18,8 +18,8 @@ rules-engineering = { path = "../../rules-engineering" }
 rules-contrib = { path = "../../rules-contrib" }
 omnicaliber-core = { path = "../.." }
 rules-unslop = { path = "../../rules-unslop" }
-napi = { version = "=3.16.3", default-features = false, features = ["napi6"] }
-napi-derive = "=3.7.2"
+napi = { version = "=3.17.0", default-features = false, features = ["napi6"] }
+napi-derive = "=3.8.0"
 
 [build-dependencies]
 napi-build = "=2.7.0"

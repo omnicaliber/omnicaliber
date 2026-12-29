@@ -29,6 +29,14 @@ pub type NodeId = usize;
 pub enum NodeKind<'a> {
     /// The entire input, including otherwise unrepresented whitespace.
     Document,
+    /// A GFM table with a header followed by body rows.
+    Table,
+    /// The header row, with one child per column.
+    TableHead,
+    /// A body row.
+    TableRow,
+    /// A header or body cell containing inline nodes.
+    TableCell,
     /// A paragraph (tight list paragraphs are elided by the engine).
     Paragraph,
     /// ATX or setext heading, level 1 through 6.
@@ -102,7 +110,7 @@ impl NodeKind<'_> {
 /// The syntax that a document was read with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Syntax {
-    /// CommonMark with GFM footnotes.
+    /// CommonMark with GFM footnotes and tables.
     CommonMark,
     /// MDX with GFM footnotes.
     Mdx,

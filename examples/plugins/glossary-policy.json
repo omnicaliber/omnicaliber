@@ -1,0 +1,17 @@
+{
+  "plugins": [{"manifest": "glossary.json", "version": "1.0.0"}],
+  "semantic_views": {
+    "catalog": {
+      "provider": "terms/read",
+      "roles": {"reference": {"files": ["glossary.txt"]}},
+      "options": {}
+    }
+  },
+  "rules": {
+    "omnicaliber/ubiquitous-language-decision-model": {
+      "options": {
+        "language": {"glossary": {"view": "catalog"}, "threshold": 0.9}
+      }
+    }
+  }
+}

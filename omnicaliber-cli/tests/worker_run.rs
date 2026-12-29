@@ -633,7 +633,28 @@ fn model_workers_need_a_budget_and_a_plan_marks_their_cost_unknown() {
     fs::remove_file(project.path().join("started")).unwrap();
     project.write("budget.json5", r#"{"source": "test prices", "models": {"typesafe/jev-1.14": {"per_request": 0.001,
             "input_per_million": 0, "output_per_million": 0, "bytes_per_token": 4, "output_tokens": 100}}}"#);
-    let plan = project.run(&["--plan", "--budget", "budget.json5", "a.md"]);
+    let body = format!(
+        r"if r['operation'] == 'plan-inputs@1':
+    open('started','a').write('plan\n')
+    result = {{
+        'request_identity': r['request_identity'],
+        'requests': [{{'name':'titles','capability':'omnicaliber/headings@1','fields':{{}}}}]
+    }}
+else:
+    {}",
+        FLAG_BAD.replace('\n', "\n    ")
+    );
+    project.worker(&body);
+    let args = ["--plan", "--budget", "budget.json5", "a.md"];
+    let blocked = project.run(&[&["--sandbox-only"][..], &args].concat());
+    assert_eq!(blocked.code, Some(2));
+    assert!(
+        blocked.stderr.contains("sandbox-only"),
+        "{}",
+        blocked.stderr
+    );
+    assert_eq!(project.read("started"), "");
+    let plan = project.run(&args);
     assert_eq!(plan.code, Some(0), "{}", plan.stderr);
     let report = plan.report();
     assert_eq!(
@@ -641,7 +662,11 @@ fn model_workers_need_a_budget_and_a_plan_marks_their_cost_unknown() {
         json!([{"rule": "team/model", "files": 1, "estimated_usd": null}])
     );
     assert_eq!(report["estimated_usd"], Value::Null);
-    assert_eq!(project.read("started"), "");
+    assert_eq!(project.read("started"), "check\nplan\n");
+    project.worker("raise RuntimeError('cannot collect inputs')");
+    let failed = project.run(&args);
+    assert_eq!(failed.code, Some(2), "{}", failed.stderr);
+    assert!(failed.stderr.contains("team/model"), "{}", failed.stderr);
 }
 
 #[test]
@@ -1606,6 +1631,75 @@ async fn project_policy_runs_every_rule_on_the_virtual_article() {
 }
 
 #[tokio::test]
+async fn project_policy_focus_keeps_path_settings_and_skips_unrelated_workers() {
+    let dash = "omnicaliber/no-em-dash";
+    let project = Project::new(
+        &json!({
+            "rules":{"team/check":{}, (dash):{"enabled":false}},
+            "overrides":[{"files":["*.md"],"exclude":["off.md"],"rules":{(dash):{"enabled":true,"severity":"error"}}}]
+        }),
+        FLAG_BAD,
+    );
+    let cases = json!([
+        {"name":"dash","path":"a.md","text":"bad — word","rules":[dash],
+         "expect":[{"rule":dash,"findings":[{"line":1,"severity":"error"}]}]},
+        {"name":"off","path":"off.md","text":"bad — word","rules":[dash],
+         "expect":[{"rule":dash,"disabled":true}]},
+        {"name":"absent","path":"a.md","text":"bad","rules":["omnicaliber/required-sections"],
+         "expect":[{"rule":"omnicaliber/required-sections","out_of_scope":true}]}
+    ]);
+    let detail = project
+        .policy_with_args(cases.clone(), 0, &["--verbose"])
+        .await;
+    assert!(
+        detail.contains("completed: omnicaliber/no-em-dash") && detail.contains("completed: none"),
+        "{detail}"
+    );
+    assert_eq!(project.read("started"), "");
+    let mut invalid = cases[0].clone();
+    for rules in [
+        json!([]),
+        json!(null),
+        json!([""]),
+        json!([dash, dash]),
+        json!(["team/check"]),
+        json!([dash, "team/typo"]),
+    ] {
+        invalid["rules"] = rules;
+        assert!(project.policy(json!([invalid]), 2).await.contains("rule"));
+    }
+    invalid["rules"] = json!([dash]);
+    invalid["stop"] = json!({"rule":"team/check","status":"failed","reason_contains":"oops"});
+    assert!(
+        project
+            .policy(json!([invalid]), 2)
+            .await
+            .contains("outside rules")
+    );
+    assert_eq!(project.read("started"), "");
+    let mut both = cases[0].clone();
+    both["rules"] = json!([dash, "team/check"]);
+    project.policy(json!([both]), 0).await;
+    assert_eq!(project.read("started").lines().count(), 1);
+}
+
+#[tokio::test]
+async fn project_policy_verbose_includes_type_skips_without_an_assertion() {
+    let mut config = typed_rules();
+    let dash = "omnicaliber/no-em-dash";
+    config["rules"][dash] = json!({});
+    let project = Project::new(&config, FLAG_BAD);
+    let cases = json!([{"name":"guide","path":"guide.md","text":"bad — word",
+        "rules":[dash,"team/check"],"expect":[{"rule":dash,"lines":[1]}]}]);
+    let detail = project.policy_with_args(cases, 0, &["--verbose"]).await;
+    assert!(
+        detail.contains("skipped team/check: applies only to files of type genre/email@1"),
+        "{detail}"
+    );
+    assert_eq!(project.read("started"), "");
+}
+
+#[tokio::test]
 async fn project_policy_requires_evidence_for_clean_results() {
     let project = Project::new(
         &json!({
@@ -1697,13 +1791,54 @@ async fn project_policy_compares_a_new_fixture_with_existing_files() {
     project
         .policy(
             json!([{
-                "name":"new workflow", "path":"b.yml", "text":"jobs: {build: {uses: checkout@v4}}",
+                "name":"new workflow", "path":"b.yml", "rules":[rule], "text":"jobs: {build: {uses: checkout@v4}}",
                 "expect":[{"rule":rule, "lines":[1]}]
             }]),
             0,
         )
         .await;
     assert!(!project.path().join("b.yml").exists());
+
+    let dash = "omnicaliber/no-em-dash";
+    fs::create_dir(project.path().join("other")).unwrap();
+    project.write("other/b.md", "on disk");
+    project.write(
+        "omnicaliber.json",
+        &json!({
+            "plugins":[{"manifest":"project.json","version":"1.0.0"}],
+            "rules":{(rule):{"sets":{"workflows":{"files":["other/*.md"]}}}, (dash):{}}
+        })
+        .to_string(),
+    );
+    let mut cases = json!([{"name":"dash","path":"a.md","files":[{"path":"a.md","text":"a — b"}],
+        "expect":[{"rule":dash,"lines":[1]}]}]);
+    assert!(
+        project
+            .policy(cases.clone(), 2)
+            .await
+            .contains("other/*.md")
+    );
+    cases[0]["rules"] = json!([dash]);
+    project.policy(cases.clone(), 0).await;
+    cases[0]["rules"] = json!([dash, rule]);
+    assert!(project.policy(cases, 2).await.contains("other/*.md"));
+
+    let mut config: Value = serde_json::from_str(&project.read("omnicaliber.json")).unwrap();
+    config["overrides"] = json!([{"files":["a.md"],"rules":{(rule):{"enabled":false}}}]);
+    let scoped = json!([{"name":"off","path":"a.md","rules":[rule],
+        "files":[{"path":"a.md","text":"ok"},{"path":"other/b.md","text":"ok"}],
+        "expect":[{"rule":rule,"disabled":true}]}]);
+    for base_enabled in [true, false] {
+        config["rules"][rule]["enabled"] = json!(base_enabled);
+        project.write("omnicaliber.json", &config.to_string());
+        let detail = project
+            .policy_with_args(scoped.clone(), 0, &["--verbose"])
+            .await;
+        assert!(
+            detail.contains("skipped project/one-action-version"),
+            "{detail}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -2087,7 +2222,7 @@ async fn project_policy_checks_the_only_failure_and_surviving_findings() {
         &both_rules(),
         "result = {'findings': [], 'errors': ['cannot start parser: bad-header: missing title']}",
     );
-    let cases = json!([{"name":"malformed","path":"a.md","text":"Hello — world",
+    let cases = json!([{"name":"malformed","path":"a.md","text":"Hello — world","rules":["team/check","omnicaliber/no-em-dash"],
         "stop":{"rule":"team/check","status":"failed","reason_contains":"bad-header"},
         "expect":[{"rule":"omnicaliber/no-em-dash","lines":[1]}]}]);
     let detail = project.policy(cases.clone(), 0).await;

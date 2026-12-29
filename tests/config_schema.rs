@@ -161,12 +161,14 @@ fn plugin_configs_match_schema() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let validator = schema();
     for file in [
+        "examples/plugins/glossary-policy.json",
         "plugins/code-comments/semantic-policy.json",
         "plugins/dependencies/python-policy.json",
         "plugins/dependencies/typescript-policy.json",
         "examples/docs/adr-references/omnicaliber.json",
         "examples/docs/adr-sections/omnicaliber.json",
         "examples/docs/glossary/policy.json",
+        "examples/docs/glossary/section.json",
         "examples/docs/javascript-worker/policy.json",
         "examples/docs/pangram/policy.json",
         "examples/docs/path-references/omnicaliber.json",
@@ -367,13 +369,14 @@ fn compilation_checks_constraints_beyond_the_authoring_schema() {
 }
 
 #[test]
-fn ubiquitous_language_example_tracks_the_adopted_glossary() {
+fn ubiquitous_language_example_reads_the_adopted_glossary() {
     let config: Value =
         serde_json::from_str(include_str!("../examples/ubiquitous-language.json")).unwrap();
     assert_eq!(
         config["rules"]["omnicaliber/ubiquitous-language-decision-model"]["options"]["language"]["glossary"],
-        include_str!("../UBIQUITOUS_LANGUAGE.md")
+        json!({"source":"terms"})
     );
+    assert_eq!(config["sources"]["terms"], "../UBIQUITOUS_LANGUAGE.md");
 }
 
 #[test]

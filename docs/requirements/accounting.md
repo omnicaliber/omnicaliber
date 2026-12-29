@@ -56,6 +56,11 @@ mapping failures as errors. Omit the array if no rule reported selection.
   `context_radius`. Other scopes report null.
 - `question_counts` maps each enabled question to the number of sentences
   selected for it, including zero. A glossary judgment asks `terminology`.
+  Count each selected glossary sentence under that name even when the
+  provider receives indexed questions. Each batch uses one reservation
+  per attempt and one cache entry on complete success. A batch hit counts
+  as one reused request. For multiple targets, `prose_targets` maps question
+  IDs to half-open byte ranges in the extracted prose.
   Unslop can ask several questions in one request. Removing a question
   reduces the request count only if no other question needs that sentence.
 
@@ -68,8 +73,8 @@ Compare estimated costs against actual charges and review quality separately.
 
 `--plan --budget FILE.json5` shall run the same input adapters, rule selection,
 suppressions, and remote candidate construction as execution. It shall record
-one estimate per eligible logical request without sending HTTP requests or
-loading API credentials. Local parsing and OCR still run. Planning shall ignore
+one estimate per eligible native request without contacting the model provider or
+loading model credentials. Local parsing and OCR still run. Planning shall ignore
 admission limits so the report describes all selected remote work.
 
 Planning offers a decision model and web search, and no other
@@ -112,7 +117,12 @@ directly. Renamed paths, new files, stdin, symlinks, and files outside the
 repository shall receive no reuse savings. Missing inputs shall remain errors.
 The comparison assumes files remain stable during the planning run.
 
-For identical files, the planner shall mark their eligible requests as reuse
+When a selected native rule uses a [text reference](rules.md#native-text-references),
+the planner shall charge the full estimate for that document. Comparing the
+target alone cannot establish that the guidance stayed the same. This can
+overestimate the cost of independent checks on the same document.
+
+For other identical files, the planner shall mark their eligible requests as reuse
 candidates. Changed files shall retain their full cost, even if only one sentence
 changed. Both estimates shall use the current rules, suppressions, and prices.
 The report shall preserve per-request `reuse_candidate` markers. File concurrency
@@ -310,7 +320,7 @@ The [example assumptions](../../examples/budget.json5) are illustrative and need
 verification before use. [Accounting](../../src/accounting.rs),
 [provider integration](../../src/decisions.rs), and [CLI](../../omnicaliber-cli/src/main.rs)
 implement this contract. [Provider tests](../../tests/decisions.rs) exercise
-reconciliation, unknown costs, admission, and no-network planning.
+reconciliation, unknown costs, admission and estimates without model requests.
 
 ## Cache accounting
 
@@ -406,9 +416,12 @@ estimates shall continue to consume admission capacity until known costs replace
 them. A received response shall be reconciled before answer validation.
 
 Worker rules shall share the run's account, so `--accounting-report` shall include
-their calls, including those of failed checks. `--plan` starts no worker. It shall
-therefore mark the cost of worker rules that call models as unknown instead of
-claiming an estimate. These guarantees cover host-managed calls only.
+their calls, including those of failed checks. Under the
+[worker threat model](rules.md#worker-threat-model), `--plan` runs deterministic
+workers and prepares fixed and dynamic inputs for model rules. It shall skip
+the worker operation that needs model answers. Later requests can depend on
+those answers, so the cost of the rule remains unknown. A failure to prepare
+inputs shall fail the estimate. These guarantees cover host-managed calls only.
 
 ## Proposal generation
 

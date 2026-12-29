@@ -59,6 +59,7 @@ use skips::Applicability;
 /// An input and the rules that can check it.
 #[derive(Clone)]
 pub struct SelectedInput {
+    format: Result<Format, String>,
     /// The input.
     pub input: RunInput,
     /// The rules that check it. Empty for an input that no format reads, whose
@@ -79,6 +80,8 @@ pub enum Reject {
     Plan,
     /// Skip disabled or unconfigured rules per input. All other selection errors fail the plan.
     SkipDisabled,
+    /// Allow policy assertions to inspect skipped rules even when none can run.
+    PolicyCase,
     /// Fail the input and run the others. This also rejects an input that has no
     /// text to edit, for a host that proposes fixes.
     Input,
@@ -194,6 +197,7 @@ impl RunPlan {
                 .configuration()
                 .select(input.path(), &[search.rule.to_string()])?;
             plan.inputs.push(SelectedInput {
+                format: plan.host.configuration().format(None, input.path()),
                 input,
                 rules,
                 rejected: None,
@@ -282,30 +286,32 @@ impl RunPlan {
             reject,
         } = request;
         let due = arguments
-            .map(|arguments| host.due_with_proposed(arguments, selected, proposed))
+            .map(|arguments| {
+                host.due_with_proposed(arguments, selected, proposed, reject == Reject::PolicyCase)
+            })
             .transpose()?
             .unwrap_or_default();
         let mut skips = Applicability::for_run(&due);
         let mut planned = Vec::new();
         let mut members = BTreeMap::new();
-        let only_enabled = reject == Reject::SkipDisabled;
+        let only_enabled = matches!(reject, Reject::SkipDisabled | Reject::PolicyCase);
         if only_enabled {
-            host.configuration().check_selected_ids(selected)?;
+            host.configuration()
+                .check_selected_ids(selected, reject == Reject::PolicyCase)?;
         }
         let mut select = host.configuration().plan_selections(selected, only_enabled);
+        let checkout = host.planning_checkout(&inputs);
         for (place, input) in inputs.into_iter().enumerate() {
-            let target = host.plan_target(&input, &mut select, &due.rules, &due.skipped);
-            let target = match target {
-                // This reason holds whatever the rules are, so it comes before their errors.
-                _ if reject == Reject::Input && !is_editable(&host, &input) => {
-                    Err(NOT_EDITABLE.into())
-                }
-                target => target,
+            let target = if reject == Reject::Input && !is_editable(&host, &input) {
+                Err(NOT_EDITABLE.into())
+            } else {
+                host.plan_target(&input, &checkout, &mut select, &due.rules, &due.skipped)
             };
             let target = match target {
                 Ok(target) => target,
                 Err(error) if reject == Reject::Input => {
                     planned.push(SelectedInput {
+                        format: Err(error.clone()),
                         input,
                         rules: Selected::default(),
                         rejected: Some(error),
@@ -320,15 +326,16 @@ impl RunPlan {
             if let (TargetRules::Unreadable(error, _), Some(_)) = (&target, &host.named_format) {
                 return Err(format!("{}: {error}", input.display()));
             }
-            let rules = match target {
-                TargetRules::Check(rules) => skips.keep(&input, rules),
+            let (format, rules) = match target {
+                TargetRules::Check(rules) => (Ok(rules.format), skips.keep(&input, rules)),
                 TargetRules::MemberOnly => {
                     members.insert(place, input);
                     continue;
                 }
-                TargetRules::Unreadable(_, ids) => skips.unreadable(&input, ids),
+                TargetRules::Unreadable(error, ids) => (Err(error), skips.unreadable(&input, ids)),
             };
             planned.push(SelectedInput {
+                format,
                 input,
                 rules,
                 rejected: None,
@@ -354,7 +361,7 @@ impl RunPlan {
                 .cloned()
                 .collect();
             skips.require(&ordinary)?;
-        } else {
+        } else if reject != Reject::PolicyCase {
             skips.require(selected)?;
         }
         for selected in &mut planned {
@@ -382,12 +389,17 @@ impl RunPlan {
     /// Names an input that no format reads, or that the plan rejected.
     pub fn describe(&mut self) -> Result<Vec<FileDescription>, String> {
         let described = self.describe_inputs()?;
-        for SelectedInput { input, rules, .. } in &self.inputs {
+        for SelectedInput {
+            input,
+            rules,
+            format,
+            ..
+        } in &self.inputs
+        {
             let only = named(std::slice::from_ref(input));
             for rule in &self.due.rules {
                 if rules.file_sets.iter().any(|on| on.id() == rule.id()) && !rule.due(&only) {
-                    let format = self.host.configuration();
-                    let format = format.format(self.host.named_format.as_deref(), input.path())?;
+                    let format = format.clone()?;
                     self.skips.note_no_members(input, format, rule.id());
                 }
             }
@@ -417,13 +429,16 @@ impl RunPlan {
         let config = self.host.configuration();
         let path = input.path();
         let mut rules = if let Some(SelectedInput {
-            rules, rejected, ..
+            rules,
+            rejected,
+            format,
+            ..
         }) = planned
         {
             if let Some(reason) = rejected {
                 return Err(reason.clone());
             }
-            config.format(self.host.named_format.as_deref(), path)?;
+            format.clone()?;
             rules.clone()
         } else {
             Selected {
@@ -532,7 +547,7 @@ pub struct RunSettings {
     pub texts: Texts,
     /// Receives the project and linked files that the run looks up.
     pub reads: ReadLog,
-    /// Estimate the cost of model calls, and start no worker. This doesn't stop
+    /// Estimate model costs. Workers can run during an estimate. This does not stop
     /// built-in rules from using the network, so the plan must offer only the
     /// services that the host can price.
     pub planning: bool,
@@ -721,9 +736,10 @@ impl Run {
     /// Run the file-set rules, then check each input. Up to the host's job limit,
     /// files run at once, each on its own blocking thread, so a panic fails only
     /// its file. `on_file` receives each input's report in input order, as soon
-    /// as it and those before it finish, then each file that only a file-set rule
-    /// reported, then the file-set rules' records, which have no input. It can add
-    /// a failure to the report, such as one from rendering it.
+    /// as it and those before it finish. A pending sentence minimum delays
+    /// that file and later files until selection finishes. Files reported only
+    /// by file-set rules follow, then the file-set records without an input.
+    /// The callback may add failures, such as a rendering error.
     ///
     /// # Errors
     /// Reports a file-set rule that the host can't look up, and an error from
@@ -735,6 +751,21 @@ impl Run {
         self.report(Fixes::default(), on_file).await
     }
 
+    async fn bind_references(&mut self) -> Vec<serde_json::Value> {
+        let mut references = super::reference_view::Collection::default();
+        for input in &mut self.inputs {
+            references
+                .bind(
+                    &self.host,
+                    &mut input.rules.builtin,
+                    &self.reads,
+                    &self.cancel,
+                )
+                .await;
+        }
+        references.evidence
+    }
+
     /// The steps of [`Self::check`]. `fixes` is empty unless the run fixed its files
     /// first.
     async fn report(
@@ -742,6 +773,7 @@ impl Run {
         fixes: Fixes,
         mut on_file: impl FnMut(Option<&RunInput>, &mut RunReport) -> Result<(), String>,
     ) -> Result<RunOutcome, String> {
+        let evidence = Box::pin(self.bind_references()).await;
         let skips = std::mem::take(&mut self.skips);
         let host = Arc::clone(&self.host);
         let runtime = tokio::runtime::Handle::current();
@@ -782,15 +814,39 @@ impl Run {
                 reports.push(failure);
             }
         }
+        if !evidence.is_empty() {
+            let mut details = reports[0].details().cloned().unwrap_or_default();
+            details["reference_views"] = serde_json::Value::Array(evidence);
+            reports[0].set_details(details);
+        }
         let mut groups = super::run_results::ReportedGroups::default();
+        let mut deferred = Vec::new();
         let mut unfixed = fixes.unfixed.into_iter();
         while let Some((input, mut report)) = checks.next().await {
             if let Some(reason) = unfixed.next().flatten() {
                 fail_fix(&mut report, reason);
             }
-            groups.retain_first(&mut report);
-            on_file(Some(&input), &mut report)?;
+            if deferred.is_empty() && !report.pending_sentence_requirement() {
+                groups.retain_first(&mut report);
+                on_file(Some(&input), &mut report)?;
+            } else {
+                deferred.push(input);
+            }
             reports.push(report);
+        }
+        if !deferred.is_empty() {
+            RunReport::enforce_sentence_requirements(&mut reports);
+            let start = reports.len() - deferred.len();
+            for (input, report) in deferred.iter().zip(&mut reports[start..]) {
+                if report.pending_sentence_requirement()
+                    && let Some(baseline) = &run.baseline
+                    && let Err(message) = super::sdk::apply_baseline(report, baseline)
+                {
+                    report.fail(Failure::stage(FailureSubject::Baseline, message));
+                }
+                groups.retain_first(report);
+                on_file(Some(input), report)?;
+            }
         }
         if let Some((input, error)) = fixes.lost_references {
             let mut report = failed(&input, error);
@@ -842,6 +898,7 @@ impl Run {
         for path in file_sets.unchecked(&checked) {
             let key = display_name(&self.base, &path);
             let input = RunInput::File {
+                base: self.base.clone(),
                 absolute: path.clone(),
                 display: key.clone(),
                 key,
@@ -890,6 +947,7 @@ impl Run {
             input,
             rules,
             rejected,
+            format,
             incoming,
             fixed,
         }: &SelectedInput,
@@ -905,18 +963,20 @@ impl Run {
         let text = fixed
             .clone()
             .or_else(|| path.and_then(|path| self.texts.get(path)));
-        let format = if *incoming {
-            self.host.configuration().format(None, path)
-        } else {
-            self.format(input)
-        }
-        // A misspelled path is a missing file, whatever its extension.
-        .map_err(|error| match path.map(std::fs::metadata) {
-            Some(Err(missing)) if text.is_none() => missing.to_string(),
-            _ => error,
-        })?;
+        let format = format
+            .clone()
+            // A misspelled path is a missing file, whatever its extension.
+            .map_err(|error| match path.map(std::fs::metadata) {
+                Some(Err(missing)) if text.is_none() => missing.to_string(),
+                _ => error,
+            })?;
         let models = match (&self.reuse, path) {
-            (Some((baseline, models)), Some(path)) if baseline.unchanged(path)? => models,
+            (Some((baseline, models)), Some(path))
+                if !rules.builtin.iter().any(|rule| rule.reference.is_some())
+                    && baseline.unchanged(path)? =>
+            {
+                models
+            }
             _ => &self.models,
         }
         .for_file(input);
@@ -932,7 +992,6 @@ impl Run {
             // Reserve memory before reading, so waiting files stay on disk.
             if let Some(path) = path
                 && !rules.workers.is_empty()
-                && !self.planning
             {
                 admission = Some(
                     self.host
@@ -1013,11 +1072,6 @@ impl Run {
         Ok(Some((rules, gate)))
     }
 
-    fn format(&self, input: &RunInput) -> Result<Format, String> {
-        let config = self.host.configuration();
-        config.format(self.host.named_format.as_deref(), input.path())
-    }
-
     /// Run core's checks of one file with this run's services (ADR 0055).
     async fn lint(&self, file: FileCheck<'_>, models: &Models) -> Result<RunReport, String> {
         let FileCheck {
@@ -1044,6 +1098,17 @@ impl Run {
             Err(message) => Err(message.as_str()),
         });
         let selection = config.structured(path)?;
+        let mut services = self.services(models);
+        let scoped = services.extractors.and_then(|extractors| {
+            let trace = extractors.diagnostics.as_ref()?.for_artifact(input.key());
+            let mut scoped = extractors.clone();
+            if let Some(cache) = &mut scoped.views {
+                cache.diagnostics = Some(trace.clone());
+            }
+            scoped.diagnostics = Some(trace);
+            Some(scoped)
+        });
+        services.extractors = scoped.as_ref().or(services.extractors);
         views::lint_file(
             FileRequest {
                 format,
@@ -1061,7 +1126,7 @@ impl Run {
                 file_sets,
                 workers: Some(workers),
             },
-            self.services(models),
+            services,
             &self.cancel,
         )
         .await
@@ -1085,7 +1150,11 @@ impl Run {
             report.mark_planned();
         }
         let policy = self.host.configuration().finding_policy(input.path())?;
-        super::sdk::resolve_report(&mut report, input.key(), &policy, self.baseline.as_ref());
+        let baseline = self
+            .baseline
+            .as_ref()
+            .filter(|_| !report.pending_sentence_requirement());
+        super::sdk::resolve_report(&mut report, input.key(), &policy, baseline);
         Ok(report)
     }
 }

@@ -91,7 +91,8 @@ finalization on media or establishes that adapter output stays stable.
   ASCII-case-insensitive, including `.jsonld` for JSON. A configuration's
   [`formats`](rules.md#custom-formats) can add extensions. Explicit `--format`
   shall override detection and accept a built-in name or a configured extension.
-  A named file with a missing or unknown extension shall fail
+  Unless a rule declares an [exact text input](rules.md#exact-text-inputs),
+  a named file with a missing or unknown extension shall fail
   ([unknown extensions](#unknown-extensions)). Recognition shall not grant capabilities that a runner
   or configured extractor cannot supply.
 
@@ -833,7 +834,9 @@ Use the first applicable status for a rule on individual files.
   the record even if the field is missing. A collection can itself be empty.
   A document check establishes no particular phrase, branch or model call.
 - `empty` if the only completions had no selected records or fields,
-  nonempty comment bodies or extracted images eligible after facet filtering.
+  nonempty comment bodies, eligible extracted images after facet filtering,
+  sentences for glossary or Unslop checks, or
+  [name comparisons](rules.md#scope-and-evidence) for the checked path.
   A selector error still makes the rule incomplete.
 - `skipped` if the host skipped every intended check.
 
@@ -869,6 +872,48 @@ default warning because a hook often supplies a single unrelated file.
 An effective profile explains intent. Only execution evidence can distinguish
 a clean check from an empty selection. See the
 comparison and trials.
+
+#### What a selector matched
+
+Run `omnicaliber check --rule-coverage a.md` to see which selectors ran.
+JSON artifacts retain `target_selections` even without the flag. The coverage
+row and the plan show totals under the same key. Each entry identifies the
+rule, selector, configuration digest and `require_match` setting. Text uses
+the first twelve characters of the digest to distinguish overrides. Omit counts
+for selectors that failed or never ran. Keep successful counts when later
+work fails.
+
+- For [name comparisons](rules.md#scope-and-evidence), show the file or pattern and
+  count distinct names across all members on each side. Count the pair
+  once even when several files trigger it. The comparison can finish with zero names.
+- For [sentence filters](decisions.md#sentence-selection-across-files), show
+  selected, excluded and suppressed sentences for each configuration and
+  each enabled detector. Count the artifact as `empty` when no sentence
+  qualified. A selected sentence with a negative judgment counts as checked.
+
+Use `require_match` where an empty selection would invalidate the check.
+Like [structured selectors](structured.md), an unmet requirement makes the
+check incomplete and exits 2. Keep independent findings. A difference alone
+can exit 1. Without a requirement a successful empty selection can exit 0.
+
+[ArchUnit](https://www.archunit.org/userguide/html/000_Index.html)
+fails an empty class selection by default to catch stale package names.
+Keep its per-rule choice but allow empty sets by default because two empty
+registries can agree. [dbt](https://docs.getdbt.com/reference/global-configs/warnings)
+can promote a no-nodes warning to an error. A single switch for every
+selector would also reject optional lists. Put the requirement next to
+the selector, as structured input already does. A structured record check
+can finish cleanly on a matching record or report `empty` for a valid empty
+list. A skip supplies neither result and a parse error remains incomplete.
+
+A worker can report zero targets, omit its count or report a positive count
+with no findings. All three leave completed worker coverage `unknown` because
+the host cannot verify the claim. A failed request remains incomplete.
+An unmatched override never selected a rule. Keep its separate
+`--error-on unmatched-override` audit. Likewise,
+`--error-on missing-comparison-file` checks paths even outside the requested
+files. Neither audit can tell whether a pattern still matches. A failed
+read during comparison supplies no count for the missing side.
 
 ### Reference findings in JSON
 
@@ -1913,7 +1958,10 @@ because many hold data, such as `requirements.txt`. Name them to check them.
 
 ### Unknown extensions
 
-A named file whose extension is missing or unknown shall fail. Reading it as
+An [exact text input](rules.md#exact-text-inputs) lets a configured
+linked rule read a named file when no format applies. This exception
+does not select other document rules or expand discovery. Otherwise a
+named file whose extension is missing or unknown shall fail. Reading it as
 Markdown can skip text, such as an indented line, and still report a clean file.
 
 - The message shall suggest `--format markdown` and `--format text`. For an
@@ -2313,8 +2361,10 @@ error for `--write-baseline`, because the run would overwrite that input.
 
 ## Cost accounting
 
-Optional assumptions, no-network planning, shared admission budgets, and usage
-reports follow the [accounting contract](accounting.md).
+Price assumptions, shared budgets and usage reports follow the
+[accounting contract](accounting.md). During a cost estimate the host makes
+no model requests. Command workers retain network access under the
+[worker threat model](rules.md#worker-threat-model).
 
 For an ordinary check with `--budget`, keep the [cost summary](accounting.md#accounting-and-admission)
 on stderr even with `--quiet`, `--verbose` or `--accounting-report`. Quiet mode
@@ -2686,29 +2736,56 @@ and GitHub action have no effect on worker storage.
 
 ### Individual cache diagnostics
 
-For one input, `check --cache-diagnostics FILE --trace-salt SALT` shall
+`check --cache-diagnostics FILE --trace-salt SALT` shall
 write a separate JSON report, even with `--no-cache`. Require a new file
 (owner access only on Unix) and a private salt of 32 random bytes.
 Reject watch, plan, fix, dry-run fixes and simultaneous decision tracing.
 A report write failure must surface alongside any check error. Leave
 ordinary output, storage policy and provider admission unchanged.
 
-Version 1 identifies the selected input by a salted fingerprint of its
-command-line name. The CLI shall record only the current observations.
+Version 2 identifies the selected inputs by a salted fingerprint of their
+sorted command-line names. The CLI shall record only the current observations.
 Each report stands alone. Comparing reports requires no source, cache,
 salt file or provider access.
 
-Keep the working directory, input name and salt fixed across captures.
+Keep the working directory, input names and salt fixed across captures.
 Before comparing, verify the version and input fingerprint in both reports.
 Reject malformed observations. A damaged report can hide a second candidate
 and make a match look unique.
 
-Match a [view](prose.md#persistent-view-reuse) by step and a
+Match a [view](prose.md#persistent-view-reuse) by artifact and step and a
 [decision](decisions.md#persistent-decision-cache) by rule and host artifact
 fingerprint. Request IDs and event positions only identify events within one run.
-Only compare component fingerprints for a unique pair. Distinguish missing
-prior evidence from multiple candidates. Matching inputs cannot establish
+For repeated decisions, pair an exact request fingerprint only if it occurs
+once on each side for that rule and artifact. Compare components only
+for unique pairs. Report unmatched prior events separately from current
+events with missing or ambiguous evidence. Matching inputs cannot establish
 that a cache entry survived or that the two requests target the same passage.
+
+Record each selected artifact rule with fingerprints for available source
+bytes, evaluation identity, named inputs and returned findings. Record
+local link lookups and their answers, including missing destinations.
+Record file set membership separately. Report changes in these observations
+even when the host cannot establish the full dependency scope.
+
+Only count completed synchronous prose and Markdown checks on Markdown
+inputs without explicit derivations. Require a complete artifact, no unread
+text, identical source and evaluation inputs, and identical findings.
+Treat missing evidence, ambiguous matches and unobserved dependencies as
+unknown. Flag changed results under identical observed inputs as
+`hidden_change` and exclude them from potential savings.
+
+Compare model requests separately. Fingerprint validated answers to
+ungrounded decision requests. Reusing an answer need not preserve the
+rule's findings. Count only observed provider attempts whose requests and
+answers matched, and only when every consumer of a shared call qualifies.
+Require an explicit origin for shared hits. A null origin denotes a
+stored result. A numeric origin must identify an observed attempt with
+the same request inputs. Report hits separately. For one successful
+attempt use the reported cost
+or the accounting estimate when available. Leave the potential USD total
+unknown for unpriced calls or retries. These estimates shall never affect
+admission, accounting, storage or execution.
 
 Keep both reports private. Rule IDs, routes and equality patterns are visible.
 Fingerprint source and request components under separate names. Omit raw
@@ -3243,7 +3320,8 @@ describes the trust boundary.
   `--from DIR` with offline evidence. It shall neither resolve versions nor
   restart the cooldown. Checking shall rehash both assets offline. A missing
   or changed cache entry shall fail dependent checks and preserve other results.
-- `plugin inspect`, `describe` and planning shall execute no guest code.
+- `plugin inspect` and `describe` shall execute no guest code. Cost estimates
+  shall enforce the same component grants and resource limits as checks.
   Inspection shall show source, runtime, verification, digests and grants.
 - `plugin test-component MANIFEST -- FILE...` shall ignore project configuration and
   accept only explicit fixtures. `--plugin-override ID=MANIFEST` shall keep
@@ -3905,7 +3983,10 @@ path sample helps CLI users diagnose a broken worker.
 
 ### Planning
 
-`--plan` shall start no worker and shall require `--budget`. It shall list the members of
+`--plan` shall require `--budget`. It shall apply the
+[worker threat model](rules.md#worker-threat-model) and run the
+[worker stages needed for estimates](accounting.md#semantic-worker-calls).
+It shall list the members of
 each [file-set rule](rules.md#rules-over-file-sets) in `file_sets`. It shall list each
 selected worker rule that calls models in `unpriced_worker_rules`, with the number
 of files and a null cost. When that list isn't empty, `estimated_usd` shall be
@@ -3940,8 +4021,8 @@ which recorded command behavior without tracking how people use the CLI.
 
 ## Project policy tests
 
-Run `omnicaliber test SUITE [--case NAME] [--budget FILE]` to
-[test the full project policy](rules.md#project-policy-tests). Only run trusted
+Run `omnicaliber test SUITE [--case NAME] [--verbose] [--budget FILE]` to
+[test the project policy](rules.md#project-policy-tests). Only run trusted
 suites. The configuration can call remote services and run programs with
 your permissions and environment. Cases share the optional budget and use
 process credentials without reading dotenv files. With `--budget`, print one
@@ -3951,8 +4032,8 @@ policy rejects this command.
 Use `omnicaliber test --list SUITE` to print one case name per line in suite
 order. Reject names that require terminal escaping, including line breaks.
 Otherwise a newline and a literal `\n` could print alike and select different
-cases. Preserve literal backslashes. Reject `--case`
-and `--budget` with `--list`. Validate the whole suite structure and unique names
+cases. Preserve literal backslashes. Reject `--case`,
+`--verbose` and `--budget` with `--list`. Validate the whole suite structure and unique names
 before printing anything or selecting a case. A malformed suite shall give
 a diagnostic and exit 2. Listing exits 0 without loading configuration,
 fixtures, workers or services. It cannot certify that a case will run.
@@ -3966,9 +4047,15 @@ misrepresent the case.
 
 `--case` shall match one exact, case-sensitive name. Report the name and exit
 2 if none matches. Load fixture files and run checks only for selected
-cases. The selected case keeps its full policy, assertions and exit rules.
+cases. The selected case keeps its [rule selection](rules.md#focus-a-policy-case),
+assertions and exit rules.
 It starts with a fresh budget and worker pool. Previous cases in a full run
 can consume budget or expose a stateful plugin.
+
+With `--verbose`, write completed rule IDs per artifact to standard error.
+Include skip reasons even for a comparison with no member among the inputs. Keep the trial JSON stream intact.
+A completion records execution. A clean assertion still needs evidence
+that the rule examined a target. Setup failures can prevent any report.
 
 By default, each case starts fresh processes. A suite can put
 `"reuse_workers": ["phrases"]` beside `config` to
@@ -4023,6 +4110,14 @@ coordinates. We use the reported misreading to choose the word `line` and follow
 in giving concrete help. We leave the edit to the author because only
 they know which workers can safely handle another request.
 
+When no sentence qualifies for a clean glossary or Unslop assertion,
+exit 1 unless another error takes precedence. If the filter excluded
+sentences, suggest checking `candidate_contains` or testing
+[exclusion](rules.md#project-policy-tests) with `"filtered": true`.
+An exclusion assertion supplies no model label. Omit it from trial
+statistics and JSON rows. A clean assertion with zero selected sentences
+still records an abstention when the rule completes without a decision.
+
 ### Fresh trials for labeled policy cases
 
 Run `omnicaliber test suite.json --budget prices.json5 --fresh-trials 3`
@@ -4071,7 +4166,10 @@ Use `decisions` to associate each validated response with
 its `artifact`, ledger `request_id` and `answers` (question and score pairs).
 For glossary and Unslop judgments, `target` gives zero-based UTF-8 byte
 offsets `start` and exclusive `end` in the extracted prose and the document
-word count `words`. Other decisions have a null target. Match by artifact
+word count `words` for a single target. A glossary batch sets `target`
+to null and maps each indexed question in `targets` to its extracted prose
+range (`start`, `end`). Count one decision per response with validated
+scores, including partial batches. Other decisions have a null target. Match by artifact
 and range within a case. Completion order can vary. A rule label alone
 cannot identify which targets or questions should produce a finding.
 Missing decisions provide no evidence that a target passed.
@@ -4235,8 +4333,8 @@ language server shall use both, for one buffer.
 - It shall hold each input's rules, the file-set rules, each skipped rule with its reason, and
   the services that the remaining rules need.
 - It shall keep the decision model that built-in rules need apart from the one that worker
-  rules need. A worker rule that can't start, because its folder isn't trusted or the run only
-  estimates cost, shall add no need.
+  rules need. A blocked worker or a cost estimate shall add no need for a worker model
+  service. The estimate can still run input planning in a trusted folder.
 - A rule that the caller named, but that can check none of the inputs, shall be an error. For a
   file-set rule, the arguments decide this. An input that no format reads hides this error,
   because it already fails the run. A rule left out because the host doesn't offer a service
@@ -4244,8 +4342,9 @@ language server shall use both, for one buffer.
 - It shall leave out a rule that needs a service that the host doesn't offer, and record which
   one. The language server offers none and leaves out file-set rules. `--plan` offers the
   [services that it can price](accounting.md#planning).
-- Making a plan may read manifests and list directories. It shall read no checked content,
-  start no program, and open no connection.
+- Building the run plan may read manifests and list directories. It shall read no checked
+  content, start no program, and open no connection. The `--plan` command then executes
+  that plan to estimate costs.
 - `describe` shall make one plan for all its paths, and offer every service. It shall list a
   file-set rule only for a path that would make the rule run, as if it were the only
   argument, or for every path when a set has no files, because the rule then fails every run.
@@ -4272,7 +4371,9 @@ The hosts shall treat it as they do now: MCP `fix` reports it and
 - It shall only check or fix, once. Nothing outside core's execution module can start a
   file-set rule.
 - It shall give the host each file's result in input order, as soon as that file and those
-  before it finish. The files that only a file-set rule reports shall come last.
+  before it finish. A file with an unmet sentence minimum waits for later files
+  with the same rule options before baseline matching and output. Preserve input
+  order while it waits. The files that only a file-set rule reports shall come last.
 - A failure in one file or rule shall leave the other results in the report.
 - Results shall have their severity, confidence, and baseline matches. The host shall render
   them, and shall write any baseline.

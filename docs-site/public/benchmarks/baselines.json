@@ -1,0 +1,52 @@
+{
+  "author": "Fresh Codex subagent, no tools, two assignments before replay.",
+  "messages": [
+    "You are the independent blind author of two baselines for reviewing Markdown. Do not use any tools, inspect files, request context, or read repository data. Return only a JSON object with keys keyword and cli (machine-readable frozen specifications) and rationale (text). You see only the launch policy and public API shapes. No pages, labels, later policy values or prior results. Design both from scratch for the same policy. Each future invocation gets only current term, section and offer values. No future-specific logic. Launch values term=trial, section=Privacy, offer=browser. Rubric: Ignore inline and fenced code. term: flag the named whole word in visible prose (case insensitive). section: flag absence of the exact named level-two heading. offer: flag active invitations or positive claims of availability for the withdrawn delivery channel (browser includes hosted use, desktop includes local apps). Historical mentions, denials and local testing commands do not count. For keyword search use simple line search or regex, no Markdown parser or model. Express it as explicit parameters with patterns and literal sets using Python re, {term}, {section}, {offer} placeholders as needed. For standalone CLI use existing deterministic OmniCaliber Markdown rules only. Available appropriate APIs include omnicaliber/preferred-terms options terms (map of terms to preferred wording), whole_words, case_sensitive, allow (list); omnicaliber/required-sections options names (list), level (int). Return actual config under cli.rules with per-rule options and placeholders. Identify unsupported obligations. Choose simple, reproducible defaults and explain limitations. Do not generate arbitrary executable code.",
+    "Additionally, user requests an OmniCaliber judgment arm. Provide under judgment a single yes/no question using {offer} placeholder and numeric positive/negative decision thresholds for the offer obligation with a probability model scoring the entire visible page, code removed. Include short rationale. Same blindness, no tools.",
+    "Please now return just the additional judgment JSON, no tools or additional material. Choose the exact question template using {offer} and two numeric cutoffs for a probability model given the full visible prose, ignoring code. Remain blind to all other data."
+  ],
+  "keyword": {
+    "engine": "Python re",
+    "placeholder_substitution": "Escape each current value with re.escape before substituting it into a pattern.",
+    "preprocessing": {
+      "order": ["fenced_code", "inline_code"],
+      "replacement": "Replace each match with spaces, preserving newline characters.",
+      "fenced_code": {
+        "pattern": "(?ms)^ {0,3}(?P<fence>`{3,}|~{3,})[^\\n]*\\n.*?(?:^ {0,3}(?P=fence)[ \\t]*$|\\Z)"
+      },
+      "inline_code": {
+        "pattern": "(?<!`)(?P<ticks>`+)(?!`)[^\\n]*?(?<!`)(?P=ticks)(?!`)"
+      }
+    },
+    "term": {"scope": "line", "pattern": "(?i)\\b{term}\\b", "flag_when": "match"},
+    "section": {"scope": "document", "pattern": "(?m)^ {0,3}##[ \\t]+{section}(?:[ \\t]+#+)?[ \\t]*$", "flag_when": "no_match"},
+    "offer": {
+      "scope": "line",
+      "channel_patterns": {
+        "browser": "\\b(?:browsers?|web(?:[ -]app)?|hosted(?:[ -](?:app|service|version))?|online)\\b",
+        "desktop": "\\b(?:desktop(?:[ -]app)?|local[ -](?:apps?|applications?|clients?))\\b"
+      },
+      "fallback_channel_pattern": "\\b{offer}\\b",
+      "positive_pattern": "\\b(?:try|use|open|launch|start|run|visit|access|download|install|get|available|offers?|supports?|provides?|works?|ready|sign[ -]up)\\b",
+      "exclusion_pattern": "\\b(?:no|not|never|cannot|can't|won't|isn't|aren't|doesn't|don't|unavailable|unsupported|discontinued|withdrawn|removed|formerly|previously|once|used to|was|were|had|historical|legacy|localhost|tests?|testing|dev[ -]server)\\b",
+      "flags": ["IGNORECASE"],
+      "flag_when": "The channel pattern and positive pattern both match the line and the exclusion pattern does not. Select the channel pattern by the current offer value, using the fallback for other values."
+    }
+  },
+  "cli": {
+    "rules": {
+      "omnicaliber/preferred-terms": {
+        "options": {"terms": {"{term}": "alternative wording"}, "whole_words": true, "case_sensitive": false, "allow": []}
+      },
+      "omnicaliber/required-sections": {"options": {"names": ["{section}"], "level": 2}}
+    },
+    "unsupported": ["Classifying active invitations and positive availability claims for the withdrawn channel while exempting historical mentions, denials and local testing commands."]
+  },
+  "rationale": "The keyword baseline uses fixed line-level co-occurrence and exclusions for offers. It can miss claims split across lines or suppress a valid invitation when an unrelated exclusion appears on the same line. It can also mistake unrelated action words for invitations. Regex code removal approximates Markdown and does not handle every fence length, multiline code span, or nonvisible markup. The heading pattern recognizes ATX headings with optional closing hashes. The CLI delegates term matching and heading recognition to the supplied Markdown rules. The replacement wording is a neutral placeholder because the policy specifies no preferred synonym. Treating every channel mention as a prohibited term would flag explicitly permitted mentions, so the CLI leaves offer classification unsupported.",
+  "judgment": {
+    "question": "Does this page invite readers to use the {offer} delivery channel or positively claim that it is currently available? Count hosted use as browser delivery and local apps as desktop delivery. Ignore historical mentions, denials of availability, and commands for local testing.",
+    "positive_threshold": 0.8,
+    "negative_threshold": 0.2,
+    "rationale": "Flag probabilities at or above 0.8, clear probabilities at or below 0.2, and preserve intermediate scores as uncertain. These symmetric defaults leave room for ambiguous language without calibration data."
+  }
+}

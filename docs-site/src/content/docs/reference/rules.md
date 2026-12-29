@@ -530,9 +530,10 @@ Update either list or allow a deliberate extra on the side where it occurs.
 
 Limitations:
 
-- Check either checkout-relative file to compare both sets. Findings cite the file where the name occurs. The linked file limits of \`omnicaliber/sync\` apply.
-- Use \`equal\`, \`subset\` or \`superset\` from left to right. Names match exactly. On each side, \`allow_extra\` accepts exact names or objects with \`name\` and \`reason\`.
-- Select one regex capture in raw text, optionally under a unique Markdown heading, or static top-level keys of a named JavaScript, TypeScript or TSX object or Python dictionary. Later writes through a simple alias can make the registry ambiguous. Unresolved keys prevent claims of absence on that side.
+- Check any member to compare both sets. A path such as \`specs/\*.md\` combines all matching files in that directory. Findings cite the file where the name occurs. The linked file limits of \`omnicaliber/sync\` apply.
+- Use \`equal\`, \`subset\` or \`superset\` from left to right. Names match exactly. On each side, \`allow_extra\` accepts strings, arrays of captures or objects with \`name\` and \`reason\`.
+- An exact path with a pattern and no section can read plain UTF-8 text, including .env.example or an extensionless inventory. This does not expand discovery.
+- Compare all regex captures in order per match, optionally under a unique Markdown heading. Use \`items_at\` or \`keys_at\` with a JSON Pointer in YAML or JSON. Use \`keys\` for a named JavaScript, TypeScript or TSX object or Python dictionary. Later writes through a simple alias can make the registry ambiguous. Unresolved keys prevent claims of absence on that side.
 
 Suite: `engineering`. Maturity: `preview`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
@@ -910,7 +911,7 @@ Use the glossary's preferred term, or update the glossary if the usage is intend
 Limitations:
 
 - A candidate filter can miss unexpected synonyms. A context limit can hide distant definitions.
-- The model scores the whole passage quoted in the finding. The highlight marks its first source fragment. The model does not identify the exact word.
+- The model scores the decoded sentence. A separate source excerpt can include code the model never saw. The highlight marks its first source fragment. The model does not identify the exact word.
 - In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
 Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
@@ -1005,7 +1006,7 @@ For a locked script, add \`rules.py.lock\` to the same group. Run \`uv lock --sc
 Limitations:
 
 - By default, only the root \`.pre-commit-config.yaml\` participates. List each required file in \`groups\`. The rule checks all dependency groups in project TOML. A malformed requirement leaves the check incomplete even when the pins agree.
-- The check reads exact declarations and resolved worker versions in configured uv script locks. It cannot establish installed versions or runtime compatibility.
+- The check reads exact declarations and resolved worker versions in configured uv.lock and .py.lock files. It cannot establish installed versions or runtime compatibility.
 - For commit pins, supply verified full hashes in \`revisions\`. Unknown revisions and ranges leave the check incomplete.
 
 Suite: `engineering`. Maturity: `preview`. Maintainer: OmniCaliber. Attribution: OmniCaliber.

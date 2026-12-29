@@ -461,6 +461,10 @@ fn structure(document: &Document<'_>) -> Vec<String> {
                 | NodeKind::HtmlBlock
                 | NodeKind::FootnoteDefinition(_)
                 | NodeKind::BlockQuote
+                | NodeKind::Table
+                | NodeKind::TableHead
+                | NodeKind::TableRow
+                | NodeKind::TableCell
                 | NodeKind::ThematicBreak
                 | NodeKind::Esm(_)
                 | NodeKind::ExpressionBlock(_)

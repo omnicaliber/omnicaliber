@@ -877,6 +877,33 @@
     },
     {
       "files": [
+        "docs-site/src/content/docs/how-to/give-feedback.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "how-to",
+              "mode": "procedural",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "prerequisites": "",
+                "actions": "Write a short report",
+                "results": "Check your report"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
         "docs-site/src/content/docs/how-to/install.md"
       ],
       "rules": {

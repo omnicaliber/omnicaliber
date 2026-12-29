@@ -375,6 +375,7 @@ pub struct OpenRouter {
     settings: OpenRouterConfig,
     shared: Arc<Shared>,
     account: Option<crate::accounting::Account>,
+    selections: Option<std::sync::mpsc::Sender<crate::accounting::Selection>>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) cache: Option<crate::decision_cache::DecisionCache>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -436,6 +437,7 @@ impl OpenRouter {
             backend,
             dialect: Dialect::Jev,
             account: None,
+            selections: None,
             artifact: None,
             sources: BTreeMap::new(),
             cancel: None,
@@ -542,6 +544,7 @@ impl OpenRouter {
             settings,
             shared,
             account: None,
+            selections: None,
             cache: None,
             #[cfg(not(target_arch = "wasm32"))]
             diagnostics: None,
@@ -728,13 +731,31 @@ impl OpenRouter {
         self.dialect.web_grounded()
     }
 
+    /// Observe candidate selection on this client and its subsequent clones,
+    /// including checks without a budget or a network request.
+    #[must_use]
+    pub fn observe_selections(
+        &mut self,
+    ) -> std::sync::mpsc::Receiver<crate::accounting::Selection> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.selections = Some(sender);
+        receiver
+    }
+
     /// Record scope even when no candidate needs a model request.
     ///
     /// # Errors
-    /// Returns an error if the shared ledger cannot accept the observation.
+    /// Returns an error if the ledger or an attached observer cannot accept the selection.
     pub fn record_selection(&self, selection: crate::accounting::Selection) -> Result<(), String> {
+        let disconnected = self
+            .selections
+            .as_ref()
+            .is_some_and(|sender| sender.send(selection.clone()).is_err());
         if let Some(account) = &self.account {
             account.record_selection(selection)?;
+        }
+        if disconnected {
+            return Err("selection observer disconnected".into());
         }
         Ok(())
     }
@@ -948,10 +969,7 @@ impl OpenRouter {
                         .for_caller(context));
                     }
                     CassetteMode::Record => {
-                        let (grounded, _) = self
-                            .request(context, body.clone(), questions)
-                            .await
-                            .map_err(|error| ExecutionError::from_request(error, context))?;
+                        let (grounded, _) = self.request(context, body.clone(), questions).await?;
                         cassette
                             .record_answers(&key, &grounded)
                             .map_err(|error| ExecutionError::from_request(error, context))?;
@@ -978,14 +996,31 @@ impl OpenRouter {
             let key = cache.key(cache_endpoint, &cache_body);
             return self.lookup(cache, key, context, &body, questions).await;
         }
-        let (answer, _) = self
-            .request(context, body, questions)
-            .await
-            .map_err(|error| ExecutionError::from_request(error, context))?;
+        self.uncached_request(context, body, questions).await
+    }
+
+    async fn uncached_request(
+        &self,
+        context: &RequestContext,
+        body: serde_json::Value,
+        questions: &BTreeMap<String, Question>,
+    ) -> Result<DecisionOutcome<Grounded>, ExecutionError> {
+        let (answer, _) = self.request(context, body, questions).await?;
         if let Some(account) = &self.account {
             account.record_decision(context, || answer.trial_scores());
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.observe_answer(context, &answer);
         Ok(DecisionOutcome::Evaluated(answer))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn observe_answer(&self, context: &RequestContext, answer: &Grounded) {
+        if !self.web_grounded()
+            && let Some(d) = &self.diagnostics
+        {
+            d.answer(context, answer);
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1012,9 +1047,7 @@ impl OpenRouter {
         };
         let result = cache
             .decide(key, context, sharing, self.account.as_ref(), || async {
-                self.request(context, body.clone(), questions)
-                    .await
-                    .map_err(|error| ExecutionError::from_request(error, context))
+                self.request(context, body.clone(), questions).await
             })
             .await
             .and_then(|entry| {
@@ -1045,6 +1078,7 @@ impl OpenRouter {
                 account.cache_hit(context, hit.origin, hit.cost)?;
             }
         }
+        self.observe_answer(context, &grounded);
         Ok(DecisionOutcome::Evaluated(grounded))
     }
 
@@ -1103,7 +1137,78 @@ impl OpenRouter {
         context: &RequestContext,
         body: serde_json::Value,
         questions: &BTreeMap<String, Question>,
-    ) -> Result<(Grounded, Option<f64>), String> {
+    ) -> Result<(Grounded, Option<f64>), ExecutionError> {
+        self.send_request(context, body, questions)
+            .await
+            .map_err(|error| ExecutionError {
+                origin: Some(Box::new(context.clone())),
+                ..error
+            })
+    }
+
+    fn decode_response(
+        &self,
+        context: &RequestContext,
+        questions: &BTreeMap<String, Question>,
+        decoded: Option<serde_json::Value>,
+    ) -> Result<Grounded, ExecutionError> {
+        let mut result: Response =
+            serde_json::from_value(decoded.ok_or("invalid OpenRouter decision response")?)
+                .map_err(|_| "invalid OpenRouter decision response")?;
+        let mut answers = BTreeMap::new();
+        let mut choices = BTreeMap::new();
+        let mut failures = Vec::new();
+        for (id, question) in questions {
+            let validated = result
+                .answers
+                .remove(id)
+                .ok_or_else(|| format!("missing decision answer: {id}"))
+                .and_then(|value| {
+                    serde_json::from_value(value)
+                        .map_err(|_| format!("invalid decision answer: {id}"))
+                })
+                .and_then(|answer| validate_answer(id, question, &answer));
+            match validated {
+                Ok(Answered::Probability(value)) => {
+                    answers.insert(id.clone(), value);
+                }
+                Ok(Answered::Choice(choice)) => {
+                    choices.insert(id.clone(), choice);
+                }
+                Err(message) => {
+                    failures.push(message);
+                }
+            }
+        }
+        if !failures.is_empty() {
+            let mut error = ExecutionError::from(failures.join(", "));
+            if !context.prose_targets.is_empty() && !answers.is_empty() {
+                if let Some(account) = &self.account {
+                    account.record_decision(context, || {
+                        answers.iter().map(|(k, v)| (k.clone(), *v)).collect()
+                    });
+                }
+                error.partial_scores = Some(Box::new(answers));
+            }
+            return Err(error);
+        }
+        Ok(Grounded {
+            answers,
+            choices,
+            citations: if self.dialect.web_grounded() {
+                result.citations
+            } else {
+                Vec::new()
+            },
+        })
+    }
+
+    async fn send_request(
+        &self,
+        context: &RequestContext,
+        body: serde_json::Value,
+        questions: &BTreeMap<String, Question>,
+    ) -> Result<(Grounded, Option<f64>), ExecutionError> {
         let transport = self.backend.decisions()?;
         for attempt in 0..=self.settings.max_retries {
             let permit = self.permit().await?;
@@ -1154,25 +1259,7 @@ impl OpenRouter {
                     continue;
                 }
             } else if status.is_success() {
-                let result: Response =
-                    serde_json::from_value(decoded.ok_or("invalid OpenRouter decision response")?)
-                        .map_err(|_| "invalid OpenRouter decision response")?;
-                let mut answers = BTreeMap::new();
-                let mut choices = BTreeMap::new();
-                for (id, question) in questions {
-                    let answer = result
-                        .answers
-                        .get(id)
-                        .ok_or_else(|| format!("missing decision answer: {id}"))?;
-                    match validate_answer(id, question, answer)? {
-                        Answered::Probability(value) => {
-                            answers.insert(id.clone(), value);
-                        }
-                        Answered::Choice(choice) => {
-                            choices.insert(id.clone(), choice);
-                        }
-                    }
-                }
+                let answer = self.decode_response(context, questions, decoded)?;
                 #[cfg(not(target_arch = "wasm32"))]
                 if attempt == 0
                     && self.cassette.is_none()
@@ -1180,20 +1267,14 @@ impl OpenRouter {
                 {
                     cache.price_miss(cost)?;
                 }
-                return Ok((
-                    Grounded {
-                        answers,
-                        choices,
-                        citations: if self.dialect.web_grounded() {
-                            result.citations
-                        } else {
-                            Vec::new()
-                        },
-                    },
-                    cost,
-                ));
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(d) = &self.diagnostics {
+                    d.record(serde_json::json!({"kind":"price","id":context.request_id,
+                        "usd":cost.filter(|_| attempt == 0)}));
+                }
+                return Ok((answer, cost));
             }
-            return Err(self.http_error(status));
+            return Err(self.http_error(status).into());
         }
         unreachable!("retry loop always returns")
     }
@@ -1213,7 +1294,7 @@ fn retry_after(value: &str) -> Option<Duration> {
 }
 #[derive(Deserialize)]
 struct Response {
-    answers: BTreeMap<String, Answer>,
+    answers: BTreeMap<String, serde_json::Value>,
     /// Request-level web sources, present only on a grounded dialect.
     #[serde(default)]
     citations: Vec<Citation>,

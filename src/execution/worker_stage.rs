@@ -33,7 +33,7 @@ pub struct WorkerInputs<'a> {
     /// Memory reserved before the host read the file. Without it, the stage
     /// reserves memory for the bytes that it receives.
     pub admission: Option<Admission>,
-    /// List the rules as planned and start no worker.
+    /// Prepare inputs for model rules without asking for judgments.
     pub planning: bool,
 }
 
@@ -117,13 +117,6 @@ impl Host {
         let config = self
             .file_settings(inputs.path)?
             .with_rules(|id| inputs.rules.iter().any(|rule| rule.id().as_str() == id));
-        if inputs.planning {
-            let artifact = self.stage_artifact(path, &config, cancel)?;
-            return Ok(StageResult {
-                report: RunReport::new(vec![artifact.finish()], true),
-                directives: OtherStage::default(),
-            });
-        }
         if let ConfiguredPrograms::Blocked { hint } = self.programs() {
             return self.blocked(path, &config, hint, cancel);
         }
@@ -148,6 +141,23 @@ impl Host {
         for (id, settings) in &config.rules {
             let result = match checked.remove(id) {
                 Some(result) => result,
+                None if inputs.planning && !self.rule_definition(id)?.services.is_empty() => {
+                    // Later questions can depend on earlier answers. Leave the
+                    // rule selected and unpriced even when its inputs are ready.
+                    match self
+                        .prepare_rule_facts(id, path, source, &mut facts, settings, cancel)
+                        .await
+                    {
+                        Ok(prepared) => {
+                            let errors = prepared.extraction_errors();
+                            if errors.is_empty() {
+                                continue;
+                            }
+                            Err(errors.join("; "))
+                        }
+                        Err(error) => Err(error),
+                    }
+                }
                 None => {
                     self.check_fact_rule(
                         id,
@@ -196,7 +206,7 @@ impl Host {
                 .any(|completed| completed.as_str() == id)
         });
         Ok(StageResult {
-            report: RunReport::new(vec![report], false),
+            report: RunReport::new(vec![report], inputs.planning),
             directives,
         })
     }

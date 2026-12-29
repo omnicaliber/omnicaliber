@@ -380,6 +380,7 @@ pub(super) fn append(
     document: &(impl TextSource + ?Sized),
     report: crate::rules::CheckResult,
 ) {
+    artifact.extend_selections(report.target_selections);
     artifact.extend_claim_analyses(report.claim_analyses);
     unread(artifact, document.source(), &report.unread);
     let fragments = Fragments::new(document.source());
@@ -607,6 +608,7 @@ impl<'a> CheckSink<'a> {
                 }
             }
         }
+        self.artifact.extend_selections(result.target_selections);
         self.artifact.extend_claim_analyses(result.claim_analyses);
         for error in result.errors {
             self.error(error);

@@ -1087,11 +1087,11 @@ fn fixes_are_compared_as_fixed_text() {
 }
 
 #[test]
-fn planning_and_describe_show_the_sets_without_starting_the_worker() {
+fn planning_runs_collection_and_comparison_while_describe_only_lists_sets() {
     let project = Project::with_worker(
         &["source"],
         &["*.md"],
-        "pathlib.Path('ran').touch()\nresult = {}",
+        "open('ran','a').write(r['operation'] + '\\n')\nresult = {'facts': []} if r['operation'] == 'collect' else {'findings': []}",
     );
     project.write("a.md", "One.\n");
     let budget = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/budget.json5");
@@ -1100,6 +1100,11 @@ fn planning_and_describe_show_the_sets_without_starting_the_worker() {
     let set = &plan.report()["file_sets"][0]["sets"]["all"];
     assert_eq!(set["files"], json!(["*.md"]), "{}", plan.stdout);
     assert_eq!(set["members"][0]["path"], "a.md");
+    assert_eq!(
+        fs::read_to_string(project.0.path().join("ran")).unwrap(),
+        "collect\ncompare\n"
+    );
+    fs::remove_file(project.0.path().join("ran")).unwrap();
 
     let described = project.invoke(&["describe", "a.md"]).report();
     let rule = &described["files"][0]["rules"][0];

@@ -238,6 +238,7 @@ fn grounding_preserves_empty_plans_and_evaluated_partial_failures() {
         &document,
         &["test/check"],
         CheckResult {
+            target_selections: Vec::new(),
             claim_analyses: Vec::new(),
             unread: Vec::new(),
             findings: vec![finding(0..4)],

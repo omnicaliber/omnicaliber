@@ -30,6 +30,9 @@ Bundled adr@1 has no digest. Approve executable plugins separately with plugin a
         /// List case names without loading the policy or reading fixtures.
         #[arg(long, conflicts_with_all = ["case", "budget"])]
         list: bool,
+        /// Show completed and skipped rules for each case on stderr.
+        #[arg(long, conflicts_with = "list")]
+        verbose: bool,
         /// Run only the case with this exact name.
         #[arg(long)]
         case: Option<String>,

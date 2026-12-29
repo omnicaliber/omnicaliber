@@ -276,6 +276,7 @@ pub(crate) async fn lint(
     _suppressions: &Suppressions,
 ) -> CheckResult {
     CheckResult {
+        target_selections: Vec::new(),
         claim_analyses: Vec::new(),
         unread: Vec::new(),
         findings: Vec::new(),

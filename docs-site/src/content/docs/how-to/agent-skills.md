@@ -51,6 +51,12 @@ Enter the skill name and its example request together.
 | `$omnicaliber-policy-audit` | Rank instructions by risk and identify those that are easy to check without changing files.                   |
 | `$omnicaliber-regression`   | Record a regression test for this finding and a similar example that should pass.                             |
 
+The calibration helper needs Python 3.10 or newer.
+Check [glossary batching availability](/how-to/configure-rules/#limit-a-glossary-check-to-specific-terms) before running trials.
+
+> $omnicaliber-calibrate Compare glossary batch sizes 1 and 4 on our labeled documents.
+> Prepare the suites offline.
+
 To find missing sources before a rebrand, try this request.
 
 > $omnicaliber-coverage Rank the sources our checks miss.

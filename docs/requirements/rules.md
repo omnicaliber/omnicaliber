@@ -377,7 +377,7 @@ only when a rule can depend on other files.
 | `omnicaliber/max-lines`                                           | `Document`   | Line count, the limit, current suppressions                                                     |
 | `omnicaliber/suppression-reason`                                  | `Document`   | Suppression directives and their reasons                                                        |
 | `omnicaliber/unslop-decision-model`                               | `Document`   | Sentence judgments, segmentation, suppressions, word count, provider settings                   |
-| `omnicaliber/name-sets`                                           | `Project`    | The two files and the selectors for each comparison                                             |
+| `omnicaliber/name-sets`                                           | `Project`    | The members and selectors on both sides of each comparison                                      |
 | `omnicaliber/sync`, `omnicaliber/sync-consistency`                | `Project`    | The file's directives, declarations, and blocks, and the files they link                        |
 | `omnicaliber/references-exist`, `omnicaliber/stale-adr-reference` | `Project`    | The document's references, the project inventory, and the records they name                     |
 | `omnicaliber/valid-adr-replacement`                               | `Project`    | Record types, replacement declarations and the project identifier inventory                     |
@@ -559,6 +559,12 @@ to catch deletions and files omitted from discovery.
 - In Python read the dependencies array in one inline `# /// script`
   block. Exclude `project.optional-dependencies` and shell commands.
 - Recognize `.py.lock` as TOML so a lock-only edit can trigger the rule.
+  Also accept an exact `uv.lock` basename in any checkout directory.
+  Read that file as UTF-8 and parse its TOML in the rule. Listing a project
+  lock makes it eligible for an explicit check and a linked read. It does
+  not register a reader for `.lock` or add the file to directory scans.
+  Use `omnicaliber check uv.lock` to check a lock alone. The
+  `--pre-commit` filter still skips an unrecognized extension.
   Compare only explicitly listed locks. Require one `[[package]]` entry
   named `omnicaliber-worker` after normalization and read its `version`.
   Ignore manifest requirements and references from other packages.
@@ -636,8 +642,13 @@ include would repeat the same source location without adding evidence.
 
 [Snyk Open Source](https://docs.snyk.io/supported-languages/supported-languages-list/python/support-for-uv)
 builds a dependency graph from a project's `uv.lock`. We also use the
-resolved version, but follow [uv's script workflow](https://docs.astral.sh/uv/guides/scripts/#locking-dependencies)
-for the file name. Explicit membership lets projects check unlocked
+resolved version. Building a graph would add no evidence about whether
+the worker matches the installer. Follow uv's naming for both
+[project locks](https://docs.astral.sh/uv/concepts/projects/layout/) and
+[script locks](https://docs.astral.sh/uv/guides/scripts/#locking-dependencies).
+A universal lock can contain [different resolutions for different environments](https://docs.astral.sh/uv/reference/internals/resolver/).
+Choosing the first match could hide a disagreement on another platform.
+Explicit membership lets projects check unlocked
 scripts without guessing whether an absent lock was deleted. Snyk's
 project documentation does not establish support for script locks.
 Neither the Maven study nor a lock entry tells us which release the
@@ -1710,7 +1721,7 @@ paths. A single-file case reads other members from the checkout.
 For an isolated comparison, supply `files` instead of top-level `text` or
 `fixture`. Each member needs a distinct logical path and exactly one of
 `text` or `fixture` under the same path rules. The case's `path` must name
-one member. Run the full policy on that member. Use the others for file set
+one member. By default, run the full policy on that member. Use the others for file set
 discovery and linked reads such as `omnicaliber/name-sets`. A missing linked
 input shall identify the missing fixture and interrupt the check even if
 that path exists on disk. The configuration, Git history and programs
@@ -1732,7 +1743,7 @@ allows. The [regression skill](../../skills/omnicaliber-regression/examples.md#k
 shows how a one-way comparison can pass the allowed case and miss the violation.
 
 Each suite needs at least one case. Give each case a unique name and at
-least one expectation. The host shall run the rules that `check` would select
+least one expectation. By default the host shall run the rules that `check` would select
 for that path, with the same overrides, parsers and workers. Only after the
 run shall it compare findings for each named rule on the fixture. List a rule
 once. Include every one-based primary line, repeating a line for multiple
@@ -1747,8 +1758,21 @@ A worker must report a positive `targets_examined` for the file. The host
 cannot verify that count independently. A count for a whole comparison
 cannot establish coverage of one member.
 
+For Unslop and glossary decision rules, `lines: []` requires at least one
+[selected sentence](accounting.md#planning) for that rule on the case path.
+Sum counts across prose blocks. A cached answer counts because the rule
+still evaluates the sentence. Requiring a new request would charge twice
+for the same evidence. A failed request still leaves the check incomplete.
+When selection is empty, report how many sentences the filter excluded
+and how many suppressions removed. Ordinary `check` can finish cleanly
+when a document mentions none of the vendors in a filter.
+
 Each expectation shall use exactly one of `lines` or the following assertions.
 
+- `{"rule":"omnicaliber/unslop-decision-model","filtered":true}` requires
+  a completed rule with no findings, at least one sentence excluded by
+  `candidate_contains` and none selected. An empty document, suppression
+  alone or missing selection evidence cannot prove the filter worked.
 - `{"rule":"omnicaliber/required-sections","out_of_scope":true}` requires a
   known rule with no entry after defaults, base settings and matching overrides
   take effect. Reject unknown names even when the rule has no findings.
@@ -1762,6 +1786,97 @@ Each expectation shall use exactly one of `lines` or the following assertions.
   (`info`, `warning` or `error`). Repeat a pair for each occurrence. A change
   in level fails even if the primary line stays the same. Show both lists.
 
+### Why test the filter separately?
+
+- [pytest](https://docs.pytest.org/en/stable/reference/exit-codes.html)
+  distinguishes zero collected tests from a pass. We make that distinction
+  inside each case. The suite ran, so missing coverage fails an assertion.
+- [Azure Pipelines VSTest](https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/vstest-v3?view=azure-pipelines)
+  can require a minimum number of executed tests. We require one target
+  per clean assertion. A suite total could hide a typo in one filter.
+- [CheckList](https://aclanthology.org/2020.acl-main.442/) separates language
+  capabilities and test types. We separate sentence selection from model
+  judgment because either can produce zero findings. These sources do
+  not establish whether one sentence represents the project's vocabulary
+  or whether a fresh model response would agree with a cached one.
+
+### Focus a policy case
+
+Use `--case` to pick a case by name. Within that case, `rules` limits
+execution and `expect` checks results. Omit `rules` to test interactions
+across the project. Run `omnicaliber test suite.json --verbose` to see
+which rules completed and which the host skipped.
+
+Suppose a worker requires `other/*.md` and the project checks em dashes.
+Even with a match on disk, the full policy cannot find that member in
+this isolated input. The focused case needs just one file.
+
+```json
+{
+  "name": "dash",
+  "path": "a.md",
+  "rules": ["omnicaliber/no-em-dash"],
+  "files": [{ "path": "a.md", "text": "Here — there." }],
+  "expect": [{ "rule": "omnicaliber/no-em-dash", "lines": [1] }]
+}
+```
+
+For a policy that compares setting names, select
+`["omnicaliber/name-sets"]` and supply both `README.md` and `config.ts`.
+Add `"omnicaliber/no-em-dash"` to the list to check prose in the same run.
+Even if only the comparison has an expectation, an unexpected failure
+in the prose check fails the case.
+
+- Require a nonempty array of distinct, nonblank, exact rule IDs.
+  Every `expect` and `stop` rule must appear in it. Check these constraints
+  during listing too. Resolve identities against the registry and plugin
+  manifests at execution. Unknown IDs are input errors.
+- Apply selection before discovering file sets or requesting services.
+  Keep the configured overrides, exclusions, parsers, linked inputs and
+  providers needed by selected rules. Unrelated workers and models receive
+  no requests. The full configuration must still compile.
+- Selection cannot enable a rule. Allow `disabled` and `out_of_scope`
+  assertions even if every selected rule skips the path. A complete file
+  set outside the primary path can skip the case. A missing required
+  member still interrupts the comparison. Keep the same
+  target evidence, interruption and finding checks as a full case.
+
+#### Why list rules separately?
+
+[Ruff](https://docs.astral.sh/ruff/linter/#rule-selection) accepts individual
+codes and prefixes. Use exact IDs so adding a rule cannot expand a small
+test or incur a new model charge. Like
+[AWS Config](https://docs.aws.amazon.com/config/latest/APIReference/API_StartConfigRulesEvaluation.html),
+let authors request several named rules together. AWS evaluates the last
+known resource state. That would hide a missing `config.ts` here, so
+`files` remains the complete inventory for host reads.
+
+[Kyverno](https://kyverno.io/docs/kyverno-cli/reference/kyverno_test/)
+can filter test cases by rule, policy and resource. Keep case selection
+on the command line but store the rule list with its fixtures. Otherwise
+a teammate running the suite without a filter would need the missing
+`other/*.md` file again. The guide describes filtering cases and makes
+no promise about unrelated provider requests.
+
+Deriving the list from expectations saves repeating the dash ID. It also
+drops the prose check from the two-rule example when the author asserts
+only the names. Keep the existing full runner as the default so a case
+can catch an unexpected worker failure without asserting its findings.
+
+[ESLint RuleTester](https://eslint.org/docs/latest/integrate/nodejs-api#ruletester)
+and the [plugin harness](#rule-testing-harness-for-plugin-authors) isolate
+one rule. [Datadog Cloud SIEM](https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/)
+also lets an author test a detection rule with sample logs. Keep the
+plugin harness for messages and fixes. A second suite for
+the dash would duplicate the README and lose the shared execution.
+Follow [CheckList](https://aclanthology.org/2020.acl-main.442/) in testing
+one capability with controlled examples, such as removing only the peer.
+Its NLP studies do not compare selection interfaces. The product guides
+also give no measurements of fixture effort or provider calls for these
+cases. The [worker tests](../../omnicaliber-cli/tests/worker_run.rs) and
+[model tests](../../omnicaliber-cli/tests/cli.rs) check those request
+boundaries locally.
+
 ### Check which paths a rule covers
 
 Run `omnicaliber test examples/adr-scope-suite.json`. The
@@ -1772,7 +1887,7 @@ uses identical text for the index and a numbered record. Widen the pattern to
 section. Remove the override and the numbered record shall fail. Testing only
 the index would miss a deleted rule because the host still knows its name.
 
-The runner shall check the full policy even for a scope assertion. Report
+A scope assertion alone shall leave the full policy in effect. Report
 independent failures alongside scope errors. An unexpected interruption
 still fails the case. A separate configuration query would miss a broken
 worker on the same fixture.
@@ -1802,7 +1917,7 @@ worker on the same fixture.
   using the existing unique name. A substring could select both versions.
 - [ESLint RuleTester](https://eslint.org/docs/latest/integrate/nodejs-api#ruletester)
   pairs code with a filename and supports `only` in some test frameworks.
-  Keep the logical filename. Put selection on the command line so a committed
+  Keep the logical filename. Put case selection on the command line so a committed
   debug edit cannot silently narrow the suite.
 - [Semgrep](https://docs.semgrep.dev/writing-rules/testing-rules) places
   expectations in comments beside real source. Keep source files to spare
@@ -2241,9 +2356,9 @@ closes remaining processes before returning, including between suite
 files in one command. [ADR 0078](../decisions/0078-suite-workers.md)
 records the rule suite decision. [ADR 0080](../decisions/0080-policy-workers.md)
 extends it to project suites. Rerun the suite after editing configuration
-or manifests. The project runner shall still select the full policy for
-each fixture and share the suite budget. A failed setup for one case
-shall retire workers before the next case.
+or manifests. Each fixture gets its own plan under
+[ADR 0084](../decisions/0084-focused-policy-tests.md). Cases share the suite
+budget. A failed setup for one case shall retire workers before the next case.
 
 #### Comparison and rationale
 
@@ -2458,7 +2573,8 @@ Record selection, JSONL schema execution, and field-selected prose follow
 ## Repeated sentences
 
 The opt-in `omnicaliber/repeated-sentence` rule reports exact repetition in eligible prose.
-It splits at `.`, `!`, and `?`, retaining only terminated segments with at least
+It compares sentences across the document. Within each prose block, including
+each table cell, it splits at `.`, `!`, and `?`, retaining only terminated segments with at least
 8 whitespace-separated tokens. It trims the segment, collapses whitespace,
 and lowercases Unicode text for comparison. Punctuation remains significant.
 Abbreviations and decimals split segments too. This is a mechanical check;
@@ -2741,6 +2857,15 @@ the [component sandbox](../decisions/0010-sandboxed-plugin-tier.md) limits
 what the plugin can read and where it can send data. The host controls which
 inputs it supplies and enforces resource limits independently of the plugin's
 claims. A dependency declaration never grants access.
+
+A cost estimate runs project code under the same trust policy as a check
+([ADR 0085](../decisions/0085-worker-trust-in-plans.md)). A command worker
+can use credentials in its environment, open network connections or write
+files even during `--plan`. The budget covers only model requests through
+the host. Inspect unfamiliar projects with `describe` before running workers.
+Use [sandbox-only mode](cli.md#sandboxed-cli-plugins) to reject command
+plugins. The sandbox denies direct network and filesystem access to guest
+code. The host can still read files and pass approved inputs to the guest.
 
 A component sees the content the host sends it. It can repeat that content
 in a finding. Reports and cached views inherit the sensitivity of their
@@ -3574,6 +3699,51 @@ compares each family separately, grouping `@playwright/test` with `playwright`.
 A non-pin makes alignment incomplete. Two different known pins remain
 reportable with both locations even when another entry fails.
 
+#### Native text references
+
+Under [ADR 0086](../decisions/0086-native-reference-views.md), a native rule
+can request a versioned text capability through `RuleDefinition::reference`.
+The [glossary rule](decisions.md#ubiquitous-language) uses this contract.
+A future style checker could specify its own capability and consume a style
+manual through the same binding. The host handles files and evidence so the
+evaluator need only interpret guidance and report against its own document.
+
+Choose one form in the consumer option.
+
+- `{"source":"manual"}` reads the full UTF-8 file named in top-level
+  `sources`. Paths resolve from the configuration directory.
+- Add `"section":"Terms"` to select one exact decoded Markdown heading outside
+  containers. Include the original body and nested sections up to the next
+  heading of equal or higher rank. Omit the selected heading. Missing and
+  duplicate matches fail. These two forms need no worker.
+- `{"view":"catalog"}` delegates project conventions to a
+  [semantic view](#semantic-views). Its provider shall expose the required
+  capability with schema `{"type":"string"}`. Bind the `reference` role to
+  one required literal file with no exclusions. It requires only `source`.
+  This limit avoids implicit ordering across files. Each fact needs a valid
+  source location in that snapshot. Sort by start and end byte, keeping
+  emission order for ties. Join strings with a blank line, retaining repeats.
+
+Collect once per capability and selection per run, sharing failures too.
+Equivalent view names and file-set consumers share the provider response for
+the same binding, role, path and snapshot. Each name keeps its own evidence.
+Sentence selection uses the configured reference, so equal text under two
+different names cannot satisfy both match requirements.
+Planning uses the same providers and sandbox settings. Missing, unreadable or
+invalid input, blank text, no facts, invalid evidence, unknown dependencies
+and partial collection shall fail the dependent check. Never judge a partial
+glossary. Keep independent results. The host records reads and retains the
+selection, file snapshot, provider information and byte ranges in local
+`reference_views` report details. Only the assembled text enters the model
+request as reference material. Providers control that text and can include
+sensitive content. Review the selected material before using a remote model.
+
+The run identity includes evidence, assembled text, provider implementation,
+declared helpers and dependency revisions. Recollect on the next
+run so edits and changes in interpretation take effect. The decision cache can
+reuse an identical request after a change outside the selected section. This
+saves model calls at the cost of repeating collection.
+
 #### Semantic views
 
 A semantic view gives a project concept a name that independent workers can
@@ -3704,8 +3874,9 @@ that a collector recognized every record.
 #### Compare routes and structured lists
 
 Use [Python or TypeScript file-set rules](../../examples/file-sets/README.md#check-routes-and-ci-hooks)
-when one side spans several files or identity depends on several fields.
-Keep [name comparisons](#compare-sets-of-names) for two explicit paths.
+when a route needs parsing, normalization or a shared view. Use
+[name comparisons](#structured-names-and-route-inventories) for direct
+keys, string lists and regular captures across a directory.
 The paired Python trial found no speed
 advantage over a standalone script. These choices preserve the host's
 evidence and exception handling for projects that already use it.
@@ -3746,9 +3917,9 @@ evidence and exception handling for projects that already use it.
   for changes in meaning. Ask an agent which specs belong and whether an
   exception still makes sense. Even perfect detection leaves a reviewer
   needing the exact inventory, locations and failures that determined a
-  gate. Use the declared sets for replay. Reserve
-  [linked sources](../decisions/0052-linked-source-stage.md) for links
-  discovered in source directives.
+  gate. Use the declared sets for replay. The built-in rule uses the bounded
+  [linked source reader](../decisions/0052-linked-source-stage.md)
+  for each comparison.
 
 #### Declaring a set
 
@@ -4108,7 +4279,8 @@ method but cannot establish why it was absent.
 - `--fix`, `--fix-dry-run`, and the MCP `fix` tool shall run these rules once, after the last
   pass. A member that the run fixed shall be collected from its fixed text, also when the run
   doesn't write it to disk.
-- `describe` and `--plan` shall show the patterns without starting a worker.
+- `describe` shall show the patterns without starting a worker. A cost estimate
+  shall collect and compare the same sets as a check and report failures.
 - The bindings' `check_file` and `suggest` shall treat them as they treat
   [other worker rules](#hosts-that-dont-run-workers).
 
@@ -4378,8 +4550,9 @@ apply to the entire result. An unavailable scalar
 remains `missing`, with no invented evidence; the example workers reject missing
 required operands.
 
-`--plan` and `omnicaliber describe` shall not invoke planning workers. They show
-declared configuration; dynamic dependencies remain unresolved until execution. Planning shall not iterate, inspect facts and request more,
+`omnicaliber describe` shall show declared configuration without resolving
+dynamic dependencies. A cost estimate shall run input planning and validate
+the resulting projections even when the check needs model answers. Planning shall not iterate, inspect facts and request more,
 fetch external artifacts, or schedule provider dependencies. These extensions
 need separate budgets, termination, snapshot consistency, dependency accounting,
 and completeness contracts before implementation.
@@ -5602,13 +5775,81 @@ printf '%s\n' '## Supported rules' '- `ads-hide`' '- `popup-block`' > README.md
 omnicaliber check README.md
 ```
 
+### Exact text inputs
+
+A `pattern` without a section can read an exact checkout path as UTF-8
+when the path has no built-in format or names plain text. This includes
+`.env.example`, `INVENTORY` and `names.txt`. Use the same
+[checkout limits](../decisions/0052-linked-source-stage.md) as for source
+files. Reject absolute paths, empty components, backslashes, colons and
+`.` or `..` components. A missing file, an unreadable file or invalid UTF-8
+leaves the comparison incomplete. A regex checks only the captured text.
+It cannot validate dotenv syntax. Use `require_match` to reject an empty
+selection. See the [environment sample](../../examples/name-sets/README.md#compare-environment-keys).
+
+Keep the usual source reader for recognized source paths. Require a
+supported format for wildcards, headings, declarations and structured
+selectors. Naming a sample grants no access to its siblings. Directory
+and glob discovery still omit unrecognized paths, including local `.env`
+files. Checking a discovered TypeScript member can still read the sample.
+
+For an explicitly checked file, a named [CLI format](cli.md#unknown-extensions)
+or a [custom format](#custom-formats) takes precedence over the fallback.
+The pattern sees the original text. A format adapter can supply other
+views for its own rules. Neither setting assigns a syntax to unknown
+linked peers. When only the exact path supplies a reader, run only the
+rules that declared that input. The same boundary applies to project
+locks in a version pin group.
+
+[Git attributes](https://git-scm.com/docs/gitattributes) assign properties
+to matching paths. Keep that path scope, but decline wildcard text
+inference because a broad match could read local secrets.
+[IntelliJ IDEA](https://www.jetbrains.com/help/idea/creating-and-registering-file-types.html)
+associates file name patterns with language services. Keep shared
+associations in `formats`. A regex already specifies how to read one
+inventory, so requiring another format declaration would duplicate that
+choice. [Magika](https://research.google/pubs/magika-deep-learning-meets-content-type-detection/)
+studies content classification from bytes. A prediction cannot establish
+which files the author meant to compare. None of these sources evaluates
+the risk of missing a key in a paired inventory or establishes how to
+handle an unreadable peer. Withhold absence claims because that peer
+could contain the missing key.
+
 ### Scope and evidence
 
-Require at least one comparison. Each side names a slash-separated path
+Require at least one comparison. Each side names a path or [file group](#structured-names-and-route-inventories)
 from the checkout root. Follow [ADR 0052](../decisions/0052-linked-source-stage.md)
-for supported files, read limits and suppressions. Checking either member
+for supported files, read limits and suppressions. Checking any member
 evaluates the configured relation in full. Unrelated files trigger no
 comparison. A missing or unreadable peer makes the check incomplete.
+
+Count each unrelated file as `empty` in [rule coverage](cli.md#rule-coverage-for-one-run)
+and saved runs. A [clean policy case](#project-policy-tests) on that path
+fails because it exercised no comparison. If the check also includes a
+member, report its findings and count that file once as `completed` on
+success. Two selectors that both return empty sets still establish equality.
+
+Set `require_match: true` beside `file` on either side to require at least
+one distinct name before applying `allow_extra`. For example, an empty
+left side satisfies `subset` by default. Requiring the left side catches
+a stale capture pattern even if the right side has many names. Count
+repeated names once for membership and retain each occurrence for findings.
+Report a failed requirement by comparison index and side, keep evaluating
+the other comparisons and [report the counts](cli.md#what-a-selector-matched).
+
+[pytest](https://docs.pytest.org/en/stable/reference/exit-codes.html)
+distinguishes collecting no tests from passing them. Keep that distinction
+in coverage. Failing an ordinary check on every unrelated file would
+break checks of directories that contain other files.
+[Azure Pipelines VSTest](https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/vstest-v2)
+can enforce a minimum number of tests across a task. Require a target for
+each clean assertion because one case could otherwise hide another's gap.
+
+[Beer et al.](https://research.ibm.com/publications/efficient-detection-of-vacuity-in-temporal-model-checking)
+describe how an implication can hold when its premise never applies.
+Here the path tells us directly whether a comparison applies. None of
+these sources defines coverage for paired selectors. Requiring a captured
+name by default would reject valid comparisons of empty sets.
 
 #### Audit configured paths
 
@@ -5619,8 +5860,11 @@ index and side. Include the override index for replacement options.
 Keep findings from selected files and exit 2. The same gate works on a
 single file. Without the flag, keep the scope above.
 
-Check both paths if the rule is enabled with those options on either
-configured path after overrides. Resolve each path from the checkout root,
+Expand file groups and check every member if the rule is enabled with those options on any
+member after overrides. For an unmatched group, test the configured pattern
+as a path for applicability. Check overrides against all names before
+reporting an oversized group. A failed listing leaves applicability
+unknown and fails the audit. Resolve each path from the checkout root,
 including ignored files. Require a regular file inside the checkout
 and match each directory entry exactly. A case-only rename can leave the
 old path readable while discovery passes a different spelling to the rule.
@@ -5660,7 +5904,7 @@ on both sides with `equal`. Both `omnicaliber check r.json` and
 `omnicaliber check r.md r.json` report `beta` in `r.json` and exit 1.
 A directive inside a JSON string has no effect.
 
-- `pattern` uses one Rust regex capture group. Scan non-overlapping matches
+- `pattern` uses one or more Rust regex capture groups. Scan non-overlapping matches
   in raw source, including comments and examples. An optional `section`
   selects the body of a unique top-level Markdown heading by decoded text
   with whitespace folded. Include subsections and stop before the next
@@ -5680,7 +5924,7 @@ A directive inside a JSON string has no effect.
   each unmatched occurrence at its key or capture when its file runs the
   comparison. Otherwise cite it from the missing side as described above.
   Identify the opposite file and selector. A side's `allow_extra` exempts those exact names from
-  reporting there. They still count as members. Accept a string or an object
+  reporting there. They still count as members. Accept a string, an array for a tuple or an object
   with `name` and a nonblank `reason`. Preserve each entry in order under its
   side in `rule explain omnicaliber/name-sets --for FILE`. Only the name
   affects membership.
@@ -5690,6 +5934,69 @@ can record a reason and an expiry for an exception. Keep the reason with
 each name because one comment above a list can leave some names unexplained.
 Omit expiry because a comparison should give the same result tomorrow if
 its inputs and policy stay the same.
+
+### Structured names and route inventories
+
+The [hook and route examples](../../examples/name-sets/README.md#compare-hooks-and-routes)
+use the same relations as registries. A workflow with `title: beta` and
+`hooks: [alpha]` lacks a required `beta` hook. Searching the raw file
+loses that distinction.
+
+Select one container with [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901)
+in JSON or YAML. The empty pointer selects the root. Use `items_at` for
+direct string elements and `keys_at` for direct object keys. Cite the
+original scalar or key after comparing decoded text. An empty container
+succeeds. Reject malformed pointers in configuration. A missing path,
+wrong type, duplicate mapping key anywhere in the document or parse
+failure makes the member incomplete. Retain valid strings beside a
+non-string item. Treat repeated list items like other duplicate names.
+
+[jq](https://jqlang.org/manual/) can extract keys and map or filter
+values. The [structured input selectors](structured.md) use JSONPath
+to visit several records. Here a wildcard across jobs could let the
+wrong job supply a hook. One pointer gives a single container to check
+and cite. Keep joins and predicates in code so authors can use their
+language's parser and tests.
+
+Use [Rust regex captures](https://docs.rs/regex/latest/regex/struct.Regex.html#method.captures_iter)
+from one match in group order. Cite the span from the earliest capture
+through the last. Both selectors must produce the same number of strings.
+Write a tuple exception as an array of that width, for example
+`"allow_extra": [["GET", "/health"]]`. Follow
+[Codd's relational model](https://cs.uwaterloo.ca/~david/cs848s14/codd-relational.pdf)
+by comparing entire tuples. Independent method and path sets would accept
+a swap between `GET /projects` and `PUT /users`. Concatenation could
+confuse component boundaries. Typed numeric fields, method case conversion
+and framework-specific route templates need a worker.
+
+[42Crunch](https://docs.42crunch.com/latest/content/concepts/api_firewall.htm)
+checks undocumented methods against a contract.
+[Datadog](https://docs.datadoghq.com/security/application_security/api_posture/api_inventory/)
+also flags documented endpoints without observed traffic. Check both
+directions against declarations here. A quiet endpoint can still exist.
+These product descriptions and the relational model give no accuracy
+estimate for source patterns. A line outside the regex contributes
+nothing, even if a developer intended it to declare a route. Use the
+[operation view](#compare-routes-and-structured-lists) to diagnose malformed
+declarations or share parsing across checks. That requires a worker
+runtime and an SDK version to maintain.
+
+Use one leading star before a literal dot suffix in the last component,
+such as `specs/*.md`. Take the union of non-hidden direct matches, including
+ignored files. Apply the linked file limits and require a match as in
+[Bazel glob](https://bazel.build/reference/be/functions#glob) with
+`allow_empty=False`. A new spec joins without another copy of the server
+selector. Pairwise equality would require all routes in every spec.
+Browser runs use loaded files and isolated cases use only fixture files.
+Count distinct names across the union for `require_match`.
+
+List members anew when checking any member. After deleting the last spec,
+check the server or audit configured paths. A failed listing, unmatched
+pattern or unreadable member leaves the side incomplete. Withhold only
+claims of absence from that side. A known stale route in a good spec
+still fails against a complete server. When several members run, the
+first checked path in lexical order cites occurrences outside the run.
+Each checked member reports its own occurrences.
 
 ### Why either file triggers the comparison
 
@@ -5731,7 +6038,7 @@ a check.
 
 [Miller's Lightweight Structure in Text](https://www.cs.cmu.edu/~rcm/papers/thesis/)
 uses text regions that patterns or parsers can identify. Use those regions
-to locate each difference. A single capture or key already identifies the
+to locate each difference. Each match or key already identifies the
 name, so selectors omit Miller's general algebra for combining regions.
 These sources describe search and selection. They don't measure how often
 a regex picks up unrelated names in a JSON registry.

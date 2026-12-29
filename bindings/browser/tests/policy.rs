@@ -347,3 +347,38 @@ async fn default_rules_that_cannot_check_the_input_are_skipped_in_the_report() -
     assert!(!skipped(&failed).contains(&"omnicaliber/no-em-dash".to_owned()));
     Ok(())
 }
+
+#[tokio::test]
+async fn browser_enforces_sentence_minimum_before_judgment() -> Result<(), String> {
+    use omnicaliber_core::accounting::{Account, Assumptions};
+    let transport = std::sync::Arc::new(Decisions::default());
+    for planning in [false, true] {
+        let account = Account::new(
+            Assumptions::parse(include_str!("../../../examples/budget.json5"))?,
+            planning,
+        )?;
+        let provider = omnicaliber_core::decisions::OpenRouter::with_transport(
+            omnicaliber_core::decisions::OpenRouterConfig::default(),
+            transport.clone(),
+            "browser-selection",
+        )?
+        .with_account(account)?;
+        let config = r#"{"rules":{"omnicaliber/ubiquitous-language-decision-model":{"options":{"language":{"glossary":"Use Orbit.","threshold":0.9,"require_match":true,"candidate_contains":["Orbit"]}}}}}"#;
+        let result = omnicaliber_browser::lint_remote_json(
+            "Unrelated.",
+            config,
+            &provider,
+            &omnicaliber_core::cancellation::Cancellation::default(),
+            &RunOptions::default(),
+        )
+        .await?;
+        assert_eq!(result["report"]["gate"], "error", "{result}");
+        assert_eq!(
+            result["report"]["artifacts"][0]["target_selections"][0]["excluded"],
+            1
+        );
+        assert!(result["errors"].to_string().contains("require_match"));
+    }
+    assert_eq!(transport.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+    Ok(())
+}

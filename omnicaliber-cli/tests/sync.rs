@@ -2138,6 +2138,87 @@ fn names_in(path: &str) -> serde_json::Value {
 }
 
 #[test]
+fn name_sets_coverage_counts_only_files_that_trigger_comparisons() {
+    let f = names_fixture("coverage", names_in("a.md"), names_in("b.md"), "equal");
+    f.git(&["init", "-q"]);
+    f.write("a.md", "alpha");
+    f.write("b.md", "beta");
+    f.write("other.md", "other");
+    let id = "omnicaliber/name-sets";
+    let args = [
+        "--rule",
+        id,
+        "--rule-coverage",
+        "--error-on",
+        "missing-comparison-file",
+    ];
+    let out = f.check(&args, &["other.md"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("omnicaliber/name-sets: empty (1 empty)"),
+        "{}",
+        text(&out)
+    );
+
+    let out = f.check(&["--rule", id, "--save-run", "saved.json"], &["other.md"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(f.0.join("saved.json")).unwrap()).unwrap();
+    let row = &saved["rule_coverage"][id];
+    assert_eq!(row["status"], "empty", "{saved}");
+    assert_eq!(row["completed"], 0);
+    assert_eq!(row["empty"], 1);
+
+    let mixed = f.json_with(&args, &["other.md", "a.md"]);
+    let row = &mixed["rule_coverage"][id];
+    assert_eq!(row["status"], "checked", "{mixed}");
+    assert_eq!(row["completed"], 1);
+    assert_eq!(row["empty"], 1);
+    let findings: Vec<_> = mixed["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|file| file["findings"].as_array().unwrap())
+        .collect();
+    assert_eq!(findings.len(), 2, "{mixed}");
+    for name in ["alpha", "beta"] {
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding["message"].as_str().unwrap().contains(name)),
+            "{mixed}"
+        );
+    }
+}
+
+#[test]
+fn name_sets_clean_case_requires_a_comparison_even_when_both_sets_are_empty() {
+    let f = names_fixture("clean", names_in("a.md"), names_in("b.md"), "equal");
+    f.git(&["init", "-q"]);
+    f.write("a.md", "other");
+    f.write("b.md", "other");
+    let run = |path: &str| {
+        let suite = serde_json::json!({"config":"omnicaliber.json","cases":[{
+            "name":"clean","path":path,"text":"other",
+            "expect":[{"rule":"omnicaliber/name-sets","lines":[]}]
+        }]});
+        f.write("suite.json", &suite.to_string());
+        f.invoke(&["test", "suite.json"])
+    };
+    let unrelated = run("other.md");
+    assert_eq!(unrelated.status.code(), Some(1), "{}", text(&unrelated));
+    assert!(
+        text(&unrelated).contains("no confirmed targets (no comparisons for this path)"),
+        "{}",
+        text(&unrelated)
+    );
+    for member in ["a.md", "b.md"] {
+        let out = run(member);
+        assert!(out.status.success(), "{}", text(&out));
+    }
+}
+
+#[test]
 fn name_sets_audit_catches_a_rename_outside_selected_comparisons() {
     let f = names_fixture("rename", registry(), names_in("docs/names.md"), "equal");
     f.git(&["init", "-q"]);
@@ -2366,8 +2447,117 @@ fn name_sets_use_the_json_reader_for_jsonld() {
 }
 
 #[test]
+fn name_sets_compare_only_the_named_environment_sample() {
+    let sample = ".env.example";
+    let f = names_fixture(
+        "env-sample",
+        serde_json::json!({
+            "file":sample,"select":{"pattern":"(?m)^([A-Z][A-Z0-9_]*)="}
+        }),
+        registry(),
+        "equal",
+    );
+    f.git(&["init", "-q"]);
+    f.write("rules.ts", "const RULES = {HOST: true, PORT: true};");
+    f.write(sample, "HOST=example\nPORT=80\n");
+    f.git(&["add", sample, "rules.ts"]);
+    fs::write(f.0.join(".env"), [0xff]).unwrap();
+    for paths in [&["rules.ts", sample][..], &[sample], &["."]] {
+        let out = f.check(&[], paths);
+        assert!(out.status.success(), "{}", text(&out));
+    }
+    let report = f.json(&["."]);
+    assert!(
+        report["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|artifact| !artifact["path"].as_str().unwrap().contains(".env")),
+        "{report}"
+    );
+    f.write(sample, "HOST=example\nOLD_PORT=80\n");
+    for paths in [&["rules.ts", sample][..], &[sample], &["rules.ts"]] {
+        let out = f.check(&[], paths);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{log}");
+        for message in [
+            r#""PORT" is missing from .env.example"#,
+            r#""OLD_PORT" is missing from rules.ts"#,
+        ] {
+            assert_eq!(log.matches(message).count(), 1, "{log}");
+        }
+    }
+}
+
+#[test]
+fn only_the_declaring_rule_gets_the_text_fallback() {
+    let f = Fixture::new(
+        "exact-input-scope",
+        r#"
+        "omnicaliber/no-em-dash": {},
+        "omnicaliber/name-sets": {"options":{"comparisons":[{
+            "left":{"file":"INVENTORY","select":{"pattern":"(alpha)"}},
+            "right":{"file":"list.md","select":{"pattern":"(alpha)"}},
+            "relation":"equal"
+        }]}}"#,
+    );
+    f.write("INVENTORY", "alpha \u{2014} first");
+    f.write("list.md", "alpha");
+    let implicit = f.json(&["INVENTORY"]);
+    assert_eq!(
+        implicit["artifacts"][0]["findings"],
+        serde_json::json!([]),
+        "{implicit}"
+    );
+    let explicit = f.json_with(&["--format", "text"], &["INVENTORY"]);
+    assert_eq!(
+        explicit["artifacts"][0]["findings"][0]["rule_id"], "omnicaliber/no-em-dash",
+        "{explicit}"
+    );
+}
+
+#[test]
+fn exact_inventory_requires_readable_text() {
+    let f = names_fixture(
+        "inventory",
+        names_in("INVENTORY"),
+        names_in("r.md"),
+        "equal",
+    );
+    f.write("r.md", "alpha beta");
+    for bytes in [None, Some(vec![0xff])] {
+        if let Some(bytes) = bytes {
+            fs::write(f.0.join("INVENTORY"), bytes).unwrap();
+        }
+        let out = f.check(&[], &["r.md"]);
+        assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+        assert!(text(&out).contains("INVENTORY"));
+        assert!(!text(&out).contains("is missing from"));
+    }
+    f.write("INVENTORY", "alpha beta");
+    assert!(f.check(&[], &["INVENTORY"]).status.success());
+    f.write("INVENTORY", "alpha");
+    for args in [&[][..], &["--format", "text"]] {
+        let out = f.check(args, &["INVENTORY"]);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        assert!(text(&out).contains(r#""beta" is missing from INVENTORY"#));
+    }
+    f.write("OTHER", "alpha");
+    assert_eq!(f.check(&[], &["OTHER"]).status.code(), Some(2));
+}
+
+#[test]
 fn name_sets_reject_unsupported_source_formats() {
-    for path in ["r.csv", ".json"] {
+    for path in [
+        "r.csv",
+        "*.example",
+        "../inventory",
+        "/inventory",
+        "a//file",
+        "a/./file",
+        "C:/inventory",
+        r"a\inventory",
+    ] {
         let f = names_fixture(
             "unsupported-names",
             names_in(path),
@@ -2379,7 +2569,7 @@ fn name_sets_reject_unsupported_source_formats() {
         let log = text(&out);
         assert_eq!(out.status.code(), Some(2), "{log}");
         assert!(
-            log.contains("supported checkout-relative file") && log.contains(path),
+            log.contains("supported checkout-relative file") && log.contains(&format!("{path:?}")),
             "{log}"
         );
     }
@@ -2674,4 +2864,255 @@ fn project_policy_counts_uncertain_sync_as_abstention() {
         log.contains("fresh_decisions=0 failures=0 abstentions=1"),
         "{log}"
     );
+}
+
+#[test]
+fn name_sets_count_distinct_names_and_require_each_side_independently() {
+    use serde_json::json;
+    let id = "omnicaliber/name-sets";
+    let empty = |file| json!({"file":file,"select":{"pattern":"FETCH ([a-z]+)"}});
+    let mut pair = json!({"left":empty("a.md"),"right":names_in("b.md"),"relation":"subset"});
+    let f = names_fixture(
+        "side-counts",
+        pair["left"].clone(),
+        pair["right"].clone(),
+        "subset",
+    );
+    f.git(&["init", "-q"]);
+    f.write("a.md", "alpha");
+    f.write("b.md", "beta beta");
+    let args = ["--rule-coverage", "--error-on", "missing-comparison-file"];
+    let out = f.check(&args, &["a.md"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("comparisons[0].left (a.md): 0 names selected"),
+        "{}",
+        text(&out)
+    );
+    let row = &f.json_with(&args, &["a.md", "b.md"])["rule_coverage"][id];
+    let counts = &row["target_selections"];
+    assert_eq!(counts.as_array().unwrap().len(), 2);
+    assert_eq!(counts[0]["selected"], 0);
+    assert_eq!(counts[1]["selected"], 1);
+    let configure = |pairs| {
+        f.write(
+            "omnicaliber.json",
+            &json!({"rules":{(id):{"options":{"comparisons":pairs}}}}).to_string(),
+        );
+    };
+    pair["right"] = empty("b.md");
+    pair["relation"] = json!("equal");
+    configure(json!([pair]));
+    assert!(f.check(&args, &["b.md"]).status.success());
+    pair["right"]["require_match"] = json!(true);
+    configure(json!([pair,{"left":names_in("a.md"),"right":names_in("b.md"),"relation":"equal"}]));
+    let out = f.check(&args, &["a.md"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert!(
+        text(&out).contains("comparisons[0].right"),
+        "{}",
+        text(&out)
+    );
+    let report = f.json_with(&args, &["a.md"]);
+    assert_eq!(report["rule_coverage"][id]["status"], "incomplete");
+    let findings = report["artifacts"][0]["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 3, "{report}");
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|f| f["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("\"beta\" is missing"))
+            .count(),
+        2
+    );
+    fs::remove_file(f.0.join("b.md")).unwrap();
+    let report = f.json_with(&["--rule-coverage"], &["a.md"]);
+    let row = &report["rule_coverage"][id];
+    assert_eq!(row["status"], "incomplete");
+    assert!(
+        row["target_selections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["file"] == "a.md")
+    );
+}
+
+#[test]
+fn name_sets_scope_decoded_items_and_keys() {
+    let f = names_fixture(
+        "scoped",
+        serde_json::json!({"file":"ci.yaml","select":{"items_at":"/jobs/docs/hooks"}}),
+        serde_json::json!({"file":"package.json","select":{"keys_at":"/scripts"}}),
+        "equal",
+    );
+    f.git(&["init", "-q"]);
+    f.write(
+        "package.json",
+        r#"{"scripts":{"alpha":"other", "b\u0065ta":"command"},"other":1}"#,
+    );
+    f.write(
+        "ci.yaml",
+        "title: beta\njobs:\n  docs:\n    hooks: [alpha, alpha]\n",
+    );
+    for path in ["ci.yaml", "package.json"] {
+        let out = f.check(&[], &[path]);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{log}");
+        assert!(
+            log.contains(r#""beta" is missing"#) && log.contains("package.json:1:30"),
+            "{log}"
+        );
+    }
+    f.write(
+        "ci.yaml",
+        "jobs:\n    docs:\n        hooks:\n          - beta\n          - alpha\n",
+    );
+    assert!(f.check(&[], &["ci.yaml"]).status.success());
+    for yaml in [
+        "jobs: {}",
+        "jobs: {docs: {hooks: alpha}}",
+        "jobs: {docs: {hooks: [], hooks: [beta]}}",
+    ] {
+        f.write("ci.yaml", yaml);
+        let out = f.check(&[], &["package.json"]);
+        assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+        assert!(!text(&out).contains("is missing from"));
+    }
+    f.write("ci.yaml", "jobs: {docs: {hooks: [alpha]}}");
+    f.write("package.json", r#"{"scripts":{},"scripts":{}}"#);
+    let out = f.check(&[], &["ci.yaml"]);
+    assert!(text(&out).contains("duplicate JSON key"), "{}", text(&out));
+}
+
+#[test]
+fn name_sets_compare_operations_across_the_current_union() {
+    let side =
+        |file: &str| serde_json::json!({"file":file,"select":{"pattern":"(GET|PUT) (/[a-z]+)"}});
+    let f = names_fixture("operations", side("server.ts"), side("specs/*.md"), "equal");
+    f.git(&["init", "-q"]);
+    f.write("server.ts", "// GET /projects\n// PUT /users\n");
+    f.write("specs/a.md", "PUT /projects\n");
+    f.write("specs/b.md", "GET /users\n");
+    for paths in [
+        &["server.ts"][..],
+        &["specs/a.md"],
+        &["specs/b.md", "specs/a.md"],
+        &["server.ts", "specs/a.md", "specs/b.md"],
+    ] {
+        let out = f.check(&["--pre-commit", "--force-exclude"], paths);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{log}");
+        assert_eq!(log.matches("is missing from").count(), 4, "{log}");
+        assert!(
+            log.contains("specs/b.md:1:1") && log.contains("server.ts:2:4"),
+            "{log}"
+        );
+    }
+    f.write("specs/a.md", "GET /projects\n");
+    f.write("specs/b.md", "");
+    assert_eq!(f.check(&[], &["specs/b.md"]).status.code(), Some(1));
+    f.write("specs/c.md", "PUT /users\nGET /projects");
+    let audit = ["--error-on", "missing-comparison-file"];
+    let out = f.check(&audit, &["server.ts"]);
+    assert!(out.status.success(), "{}", text(&out));
+    fs::remove_file(f.0.join("specs/c.md")).unwrap();
+    assert_eq!(f.check(&[], &["server.ts"]).status.code(), Some(1));
+    fs::remove_dir_all(f.0.join("specs")).unwrap();
+    f.write("specs/other.rs", "");
+    let out = f.check(&[], &["server.ts"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!text(&out).contains("is missing from"));
+    assert_eq!(f.check(&audit, &["specs/other.rs"]).status.code(), Some(2));
+    f.write("specs/checkout.md", "GET /projects\nPUT /users");
+    let suite = serde_json::json!({"config":"omnicaliber.json","cases":[{
+        "name":"isolated","path":"server.ts","files":[
+            {"path":"server.ts","text":"// GET /projects"},
+            {"path":"specs/fixture.md","text":""}
+        ],"expect":[{"rule":"omnicaliber/name-sets","lines":[1]}]
+    }]});
+    f.write("suite.json", &suite.to_string());
+    let out = f.invoke(&["test", "suite.json"]);
+    assert!(out.status.success(), "{}", text(&out));
+}
+
+#[test]
+fn name_sets_partial_group_keeps_only_proven_differences() {
+    let f = names_fixture(
+        "partial-group",
+        names_in("server.md"),
+        serde_json::json!({"file":"specs/*.json","select":{"items_at":"/names"},"require_match":true}),
+        "equal",
+    );
+    f.git(&["init", "-q"]);
+    f.write("server.md", "alpha");
+    f.write("specs/a.json", r#"{"names":["beta"]}"#);
+    f.write("specs/b.json", "{");
+    let out = f.check(&[], &["server.md"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(2), "{log}");
+    assert!(
+        log.contains("specs/b.json")
+            && log.contains(r#""beta" is missing"#)
+            && !log.contains(r#""alpha" is missing"#),
+        "{log}"
+    );
+    f.write("specs/b.json", r#"{"names":[]}"#);
+    assert_eq!(f.check(&[], &["server.md"]).status.code(), Some(1));
+    f.write("specs/a.json", r#"{"names":[]}"#);
+    assert!(text(&f.check(&[], &["server.md"])).contains("require_match selected 0"));
+}
+
+#[test]
+fn name_sets_keep_tuple_boundaries_and_exempt_only_exact_pairs() {
+    let f = names_fixture(
+        "tuple",
+        serde_json::json!({"file":"a.md","select":{"pattern":"([a-z]+):([a-z]+)"},
+            "allow_extra":[{"name":["a","bc"],"reason":"internal"}]}),
+        serde_json::json!({"file":"b.md","select":{"pattern":"([a-z]+):([a-z]+)"}}),
+        "equal",
+    );
+    f.git(&["init", "-q"]);
+    f.write("a.md", "a:bc");
+    f.write("b.md", "ab:c");
+    let out = f.check(&[], &["a.md"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert_eq!(log.matches("is missing from").count(), 1, "{log}");
+    assert!(log.contains(r#"["ab", "c"] is missing"#), "{log}");
+}
+
+#[test]
+fn name_sets_audit_applies_overrides_before_the_group_limit() {
+    let f = Fixture::new("audit-limit", "");
+    f.write("other.md", "alpha");
+    f.write("server.md", "alpha");
+    let config = serde_json::json!({"overrides":[{"files":["specs/0.md"],"rules":{"omnicaliber/name-sets":{"options":{"comparisons":[{
+        "left":names_in("server.md"),"right":names_in("specs/*.md"),"relation":"equal"
+    }]}}}}]});
+    f.write("omnicaliber.json", &config.to_string());
+    for i in 0..=omnicaliber_core::execution::linked_source::MAX_LINKED_FILES {
+        f.write(&format!("specs/{i}.md"), "alpha");
+    }
+    let out = f.check(&["--error-on=missing-comparison-file"], &["other.md"]);
+    assert!(text(&out).contains("too many files"), "{}", text(&out));
+}
+
+#[test]
+fn name_sets_locate_yaml_keys_below_escaped_pointers() {
+    let f = names_fixture(
+        "yaml-keys",
+        names_in("list.md"),
+        serde_json::json!({"file":"ci.yaml","select":{"keys_at":"/a~1b/~0"}}),
+        "equal",
+    );
+    f.write("list.md", "alpha");
+    f.write(
+        "ci.yaml",
+        "a/b:\n  '~':\n    alpha: beta\n    beta: alpha\n",
+    );
+    let out = f.check(&[], &["list.md"]);
+    assert!(text(&out).contains("ci.yaml:4:5"), "{}", text(&out));
 }

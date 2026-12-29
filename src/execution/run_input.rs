@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 pub enum RunInput {
     /// A file on disk, or an editor buffer that stands for one.
     File {
+        /// Starting directory for checkout-relative inputs.
+        base: PathBuf,
         /// Where the file is. Overrides and project rules match this path.
         absolute: PathBuf,
         /// The file's name in messages, as the user gave it.
@@ -28,6 +30,7 @@ impl RunInput {
     pub fn file(base: &Path, path: &Path) -> Self {
         let display = path.display().to_string();
         Self::File {
+            base: base.to_owned(),
             absolute: base.join(path),
             key: display.clone(),
             display,
@@ -39,6 +42,14 @@ impl RunInput {
     pub fn stdin() -> Self {
         Self::Stdin {
             display: "-".into(),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn base(&self) -> Option<&Path> {
+        match self {
+            Self::File { base, .. } => Some(base),
+            Self::Stdin { .. } => None,
         }
     }
 

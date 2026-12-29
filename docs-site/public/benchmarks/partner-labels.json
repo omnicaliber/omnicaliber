@@ -1,0 +1,53 @@
+{
+  "id": "partner-copy-v1",
+  "source": "Fresh Codex labeler, no tools. Unlisted pages are negatives. See README for adjudication.",
+  "edits": {
+    "launch": {
+      "term": [
+        "studio",
+        "archive",
+        "proofs",
+        "campus"
+      ],
+      "section": [
+        "offline",
+        "sync"
+      ],
+      "offer": [
+        "studio",
+        "campus"
+      ]
+    },
+    "rename": {
+      "term": [
+        "offline",
+        "archive",
+        "campus"
+      ],
+      "section": [
+        "offline",
+        "sync"
+      ],
+      "offer": [
+        "studio",
+        "campus"
+      ]
+    },
+    "correction": {
+      "term": [
+        "offline",
+        "archive",
+        "campus"
+      ],
+      "section": [
+        "archive",
+        "campus"
+      ],
+      "offer": [
+        "offline",
+        "proofs",
+        "sync"
+      ]
+    }
+  }
+}

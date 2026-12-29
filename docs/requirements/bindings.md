@@ -237,6 +237,9 @@ remains unavailable.
 Browser fact-checking shall support the ungrounded decision verifier through
 OpenRouter or Chrome Decisions API. Selecting the Parallel
 verifier shall return an explicit unsupported error.
+Apply [sentence requirements](decisions.md#sentence-selection-across-files)
+to the input of each browser run, including plans, before baseline matching.
+Keep selection counts in the report even when a requirement fails.
 The browser shall skip and report unrequested defaults that cannot check
 the input, including frontmatter checks on code and plain text.
 Explicitly requested unsupported rules, path overrides, and conceptual-type classification shall
@@ -340,7 +343,10 @@ For `omnicaliber/name-sets`, loading a peer in `RunOptions.files` supplies
 evidence. A single call checks both directions of an equality comparison.
 A host that checks peers separately with the same options lists their paths
 in `checked_peers`. The playground lists the other files in its queue so
-each occurrence appears once, in its own file.
+each occurrence appears once, in its own file. For an unrecognized
+[exact text input](rules.md#exact-text-inputs), run only the rules that
+name the path. Treat Markdown comments as literal text whether the file
+is the checked input or a loaded peer.
 
 [`omnicaliber/sync`](rules.md#synced-values) shall run its existence and value
 checks on loaded code, JSON, YAML, TOML, Markdown, and MDX files. The host passes the other

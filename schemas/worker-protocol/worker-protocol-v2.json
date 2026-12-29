@@ -1188,13 +1188,9 @@
           "properties": {},
           "description": "Comparison values by stable name. A null value means unknown.",
           "additionalProperties": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         }

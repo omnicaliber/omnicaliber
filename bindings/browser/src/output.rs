@@ -21,9 +21,10 @@ pub(super) fn serialize(
     if path.is_empty() {
         return Err("an artifact path is required".into());
     }
-    let format = super::stages::format(options);
+    let format = super::stages::format(options, rules);
     report = one_front_matter_failure(report, format, source, []);
     report.identify(path);
+    RunReport::enforce_sentence_requirements(std::slice::from_mut(&mut report));
     report.apply_policy(policy);
     report.set_producer(&Producer::Browser);
     let finalized = omnicaliber_core::execution::sdk::finish_report(

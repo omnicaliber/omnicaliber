@@ -221,6 +221,8 @@ impl Device<'_> for Inspector {
         opacity: f32,
         mask: Option<SoftMask<'_>>,
         blend: BlendMode,
+        _isolated: bool,
+        _knockout: bool,
     ) {
         self.groups
             .push((mask.is_none() && blend == BlendMode::Normal).then_some(opacity));

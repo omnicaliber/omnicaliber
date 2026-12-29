@@ -1,0 +1,71 @@
+{
+  "glossary": "In our own terminology a rule is a reusable definition and a check is one evaluation. Preserve another tool's terms when reporting its vocabulary.",
+  "development": {
+    "imports": [
+      [
+        "A rule defines which imports are forbidden.",
+        false
+      ],
+      [
+        "The editor runs a check whenever you save.",
+        false
+      ],
+      [
+        "Yesterday's rule took six seconds to finish.",
+        true
+      ]
+    ]
+  },
+  "heldout": {
+    "library": [
+      [
+        "A check evaluates one file against one rule.",
+        false
+      ],
+      [
+        "The team added a check to the rule library for other projects to reuse.",
+        true
+      ],
+      [
+        "The check reported two forbidden imports.",
+        false
+      ]
+    ],
+    "external": [
+      [
+        "This section uses another tool's vocabulary.",
+        false
+      ],
+      [
+        "The editor scans imports on save.",
+        false
+      ],
+      [
+        "The report includes a timestamp.",
+        false
+      ],
+      [
+        "Each rule is one execution of the scanner.",
+        false
+      ]
+    ],
+    "internal": [
+      [
+        "This section uses our own vocabulary.",
+        false
+      ],
+      [
+        "The editor scans imports on save.",
+        false
+      ],
+      [
+        "The report includes a timestamp.",
+        false
+      ],
+      [
+        "Each rule is one execution of the scanner.",
+        true
+      ]
+    ]
+  }
+}

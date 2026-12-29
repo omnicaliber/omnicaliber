@@ -4,6 +4,13 @@ Bug reports, feature requests, and pull requests are welcome. Open an issue firs
 for large changes so we can agree on the approach before you write code. Report a
 vulnerability privately, as the [security policy](SECURITY.md) explains.
 
+## Give feedback
+
+Send email to [feedback@omnicaliber.com](mailto:feedback@omnicaliber.com)
+or [open a public issue](https://github.com/omnicaliber/omnicaliber/issues/new).
+The [feedback guide](docs-site/src/content/docs/how-to/give-feedback.md)
+includes an example of a short report.
+
 ## Pull requests
 
 Open pull requests against `main`. Maintainers review the change here, then import

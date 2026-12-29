@@ -176,7 +176,7 @@ fn locations_handle_all_line_endings_and_utf8_boundaries() {
 }
 
 #[test]
-fn commonmark_only_and_code_html_boundaries() {
+fn markdown_extensions_and_code_html_boundaries() {
     let doc = Document::parse(
         "---\n\n~~plain~~ $math$\n\n| a | b |\n| - | - |\n\n- [x] task\n\n```rust\n*literal*\n```\n\n    indented\n\n<div>raw</div>\n\ntext <b>inline</b>  \nnext\nsoft\n",
     );
@@ -209,7 +209,7 @@ fn commonmark_only_and_code_html_boundaries() {
         .collect();
     assert!(text.contains("~~plain~~ $math$"));
     assert!(text.contains("[x] task"));
-    assert!(text.contains("| a | b |"));
+    assert!(doc.nodes().iter().any(|n| n.kind() == &NodeKind::TableHead));
 }
 
 #[test]
@@ -231,4 +231,44 @@ fn deep_nesting_and_large_plain_text() {
         doc.nodes()[2].kind(),
         NodeKind::Text(std::borrow::Cow::Borrowed(_))
     ));
+}
+
+#[test]
+fn table_cells_preserve_source_and_leave_ordinary_pipes_alone() {
+    let source = "Use a | b here.\n\n| Key | Value |\n| --- | --- |\n| é | A \\| B |\n";
+    let doc = Document::parse(source);
+    validate_tree(&doc);
+    let structure = doc
+        .nodes()
+        .iter()
+        .filter_map(|node| match node.kind() {
+            NodeKind::Table | NodeKind::TableHead | NodeKind::TableRow | NodeKind::TableCell => {
+                Some((node.kind(), source[node.span()].trim()))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        structure,
+        [
+            (
+                &NodeKind::Table,
+                source.split_once("\n\n").unwrap().1.trim()
+            ),
+            (&NodeKind::TableHead, "| Key | Value |"),
+            (&NodeKind::TableCell, "Key"),
+            (&NodeKind::TableCell, "Value"),
+            (&NodeKind::TableRow, "| é | A \\| B |"),
+            (&NodeKind::TableCell, "é"),
+            (&NodeKind::TableCell, "A \\| B"),
+        ]
+    );
+    let prose = doc.prose();
+    assert_eq!(
+        prose
+            .blocks()
+            .map(|range| prose.text()[range].trim())
+            .collect::<Vec<_>>(),
+        ["Use a | b here.", "Key", "Value", "é", "A | B"]
+    );
 }

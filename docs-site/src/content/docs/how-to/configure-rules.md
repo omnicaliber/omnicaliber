@@ -187,10 +187,59 @@ Compare the two judgments before you rely on the model.
   Omit it to catch unexpected synonyms.
   Suppressed sentences never enter the request.
 
+<!-- TODO(release:0.21.0): Verify that glossary batching shipped. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for glossary batching.
+If your release lacks this option, [build the CLI from `main`](/how-to/build-cli/).
+
+To try batching, remove `context_radius` and `candidate_contains` from the example.
+Set `"batch_size": 4` inside `language` and plan again.
+The four sentences now share one request.
+Each sentence still gets its own score and location.
+
+Use a size from 1 to 8. The default is 1.
+Compare findings with size 1 on the same text because grouping can change scores.
+Larger batches require full context.
+
 To check your own document, replace the article path and plan again.
 Before a paid run, verify the prices and set a spending limit in the budget file.
 Set `OPENROUTER_API_KEY` and replace `--plan` with `--accounting-report costs.json`.
 Compare the [estimated and reported costs](/reference/command-line/#cost-estimate).
+
+## Read terms from a manual
+
+<!-- TODO(release:0.21.0): Verify that glossary references shipped. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for glossary references.
+If your release lacks this option, [build the CLI from `main`](/how-to/build-cli/).
+
+Name the manual relative to your configuration file. Choose a unique heading.
+This example sends the body of `Rules and checks` and its subsections with the
+reviewed prose to your decision model.
+
+```json
+{
+  "sources": { "manual": "docs/terms.md" },
+  "rules": {
+    "omnicaliber/ubiquitous-language-decision-model": {
+      "options": {
+        "language": {
+          "glossary": { "source": "manual", "section": "Rules and checks" },
+          "threshold": 0.9
+        }
+      }
+    }
+  }
+}
+```
+
+For a dedicated glossary, use `"glossary": { "source": "manual" }` to send
+the whole file. Keep qualifications and exceptions in the selected text.
+A missing file or an empty or ambiguous section fails the check.
+
+For a custom layout, see the
+[tab-separated glossary example](https://github.com/omnicaliber/omnicaliber/tree/main/examples/plugins#read-a-tab-separated-glossary).
+Review worker code before planning costs. A plan can start that worker.
 
 ## Select Unslop questions for release notes
 

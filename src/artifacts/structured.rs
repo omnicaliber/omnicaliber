@@ -70,6 +70,51 @@ impl<'a> Document<'a> {
         })
     }
 
+    /// Parse JSON for selectors that need unambiguous keys.
+    ///
+    /// # Errors
+    /// Reject duplicate keys and any input rejected by [`Self::parse_json`].
+    pub fn parse_unique_json(source: &'a str) -> Result<Self, String> {
+        let (value, locations) = json_parts(source, true)?;
+        Ok(Self {
+            source,
+            value,
+            locations: Locations::Json(locations),
+            lines: SourceIndex::default(),
+        })
+    }
+
+    /// Direct object keys and their source spans, in one pass over a YAML mapping.
+    ///
+    /// # Errors
+    /// The pointer must resolve to an object with string keys.
+    pub fn object_keys(&self, pointer: &str) -> Result<Vec<(&str, Range<usize>)>, String> {
+        let object = self
+            .value
+            .pointer(pointer)
+            .and_then(Value::as_object)
+            .ok_or("expected an object")?;
+        if let Locations::Yaml(root) = &self.locations {
+            let node = yaml_node(root, pointer).map_err(|_| "missing YAML mapping")?;
+            let FrontMatterValue::Mapping(entries) = &node.value else {
+                return Err("expected a mapping".into());
+            };
+            return entries
+                .iter()
+                .map(|(key, _)| {
+                    Ok((
+                        key.as_str().ok_or("expected a string key")?,
+                        key.span.clone(),
+                    ))
+                })
+                .collect();
+        }
+        Ok(object
+            .keys()
+            .map(|key| (key.as_str(), self.key_location(pointer, key)))
+            .collect())
+    }
+
     /// Parse a single YAML document with JSON-compatible values and string keys.
     /// Empty YAML is null. Aliases retain the alias occurrence's location.
     ///
@@ -189,6 +234,13 @@ impl LocationBudget {
 pub(crate) fn parse_json_parts(
     source: &str,
 ) -> Result<(Value, BTreeMap<String, JsonLocation>), String> {
+    json_parts(source, false)
+}
+
+fn json_parts(
+    source: &str,
+    unique: bool,
+) -> Result<(Value, BTreeMap<String, JsonLocation>), String> {
     let value = serde_json::from_str(source).map_err(|error| error.to_string())?;
     let mut locations = BTreeMap::new();
     json_locations(
@@ -198,6 +250,7 @@ pub(crate) fn parse_json_parts(
         None,
         &mut locations,
         &mut LocationBudget::default(),
+        unique,
     )?;
     Ok((value, locations))
 }
@@ -209,12 +262,16 @@ fn json_locations(
     key: Option<Range<usize>>,
     locations: &mut BTreeMap<String, JsonLocation>,
     budget: &mut LocationBudget,
+    unique: bool,
 ) -> Result<(), String> {
     budget.charge(&pointer)?;
     whitespace(source, cursor);
     // JSON objects use the last occurrence of a duplicate key. Discard the old
     // subtree's evidence too, including children absent from the replacement.
     if locations.contains_key(&pointer) {
+        if unique {
+            return Err(format!("duplicate JSON key at {pointer}"));
+        }
         let prefix = format!("{pointer}/");
         locations.retain(|path, _| path != &pointer && !path.starts_with(&prefix));
     }
@@ -247,6 +304,7 @@ fn json_locations(
                 key_span,
                 locations,
                 budget,
+                unique,
             )?;
             index += 1;
             whitespace(source, cursor);
@@ -315,6 +373,26 @@ pub fn yaml_key_location(root: &FrontMatterNode, pointer: &str, name: &str) -> R
 }
 
 fn yaml_target(root: &FrontMatterNode, pointer: &str, property: Option<&str>) -> Range<usize> {
+    let node = match yaml_node(root, pointer) {
+        Ok(node) => node,
+        Err(parent) => return parent.span.clone(),
+    };
+    if let (Some(name), FrontMatterValue::Mapping(entries)) = (property, &node.value) {
+        let mut keys = entries
+            .iter()
+            .map(|(key, _)| key)
+            .filter(|key| key.as_str() == Some(name));
+        if let (Some(key), None) = (keys.next(), keys.next()) {
+            return key.span.clone();
+        }
+    }
+    node.span.clone()
+}
+
+fn yaml_node<'a>(
+    root: &'a FrontMatterNode,
+    pointer: &str,
+) -> Result<&'a FrontMatterNode, &'a FrontMatterNode> {
     let mut node = root;
     for token in pointer
         .strip_prefix('/')
@@ -330,18 +408,9 @@ fn yaml_target(root: &FrontMatterNode, pointer: &str, property: Option<&str>) ->
             _ => None,
         };
         let Some(next) = next else {
-            return node.span.clone();
+            return Err(node);
         };
         node = next;
     }
-    if let (Some(name), FrontMatterValue::Mapping(entries)) = (property, &node.value) {
-        let mut keys = entries
-            .iter()
-            .map(|(key, _)| key)
-            .filter(|key| key.as_str() == Some(name));
-        if let (Some(key), None) = (keys.next(), keys.next()) {
-            return key.span.clone();
-        }
-    }
-    node.span.clone()
+    Ok(node)
 }

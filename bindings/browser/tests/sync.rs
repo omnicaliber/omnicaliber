@@ -25,6 +25,49 @@ fn checks(result: &serde_json::Value) -> Vec<&str> {
         })
 }
 
+#[tokio::test]
+async fn exact_inventory_has_no_markdown_view_or_directives() -> Result<(), String> {
+    let config = r#"{"rules":{"omnicaliber/no-em-dash":{},"omnicaliber/name-sets":{"options":{"comparisons":[{
+        "left":{"file":"INVENTORY","select":{"pattern":"(beta)"}},
+        "relation":"equal",
+        "right":{"file":"r.md","select":{"pattern":"(beta)"}}
+    }]}}}}"#;
+    let input = options("INVENTORY", &[("r.md", "")]);
+    let text = "<!-- omnicaliber-disable-next-line omnicaliber/name-sets: example -->\nbeta \u{2014} first";
+    let cancel = omnicaliber_core::cancellation::Cancellation::default();
+    let asynchronous = omnicaliber_browser::lint_local_json(
+        text,
+        serde_json::from_str(config).map_err(|e| e.to_string())?,
+        &input,
+        None,
+        &cancel,
+    )
+    .await?;
+    for result in [lint_json(text, config, &input)?, asynchronous] {
+        assert_eq!(checks(&result), ["missing-name"], "{result}");
+        assert_eq!(
+            result["findings"].as_array().map(Vec::len),
+            Some(1),
+            "{result}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn exact_text_input_works_as_a_loaded_peer_or_the_checked_file() -> Result<(), String> {
+    let config = r#"{"rules":{"omnicaliber/name-sets":{"options":{"comparisons":[{
+        "left":{"file":"INVENTORY","select":{"pattern":"(beta)"}},
+        "relation":"equal",
+        "right":{"file":"r.md","select":{"pattern":"(beta)"}}
+    }]}}}}"#;
+    for (checked, peer) in [("INVENTORY", "r.md"), ("r.md", "INVENTORY")] {
+        let result = lint_json("", config, &options(checked, &[(peer, "beta")]))?;
+        assert_eq!(checks(&result), ["missing-name"], "{result}");
+    }
+    Ok(())
+}
+
 #[test]
 fn loaded_name_sets_only_defer_to_explicitly_checked_peers() -> Result<(), String> {
     let config = r#"{"rules":{"omnicaliber/name-sets":{"options":{"comparisons":[{
@@ -193,5 +236,26 @@ fn mdx_files_are_read_as_mdx() -> Result<(), String> {
         Some(1),
         "{result}"
     );
+    Ok(())
+}
+
+#[test]
+fn loaded_group_includes_the_checked_member() -> Result<(), String> {
+    let config = r#"{"rules":{"omnicaliber/name-sets":{"options":{"comparisons":[{
+        "left":{"file":"server.md","select":{"pattern":"(GET|PUT) (/users)"}},
+        "relation":"equal",
+        "right":{"file":"docs/*.md","select":{"pattern":"(GET|PUT) (/users)"}}
+    }]}}}}"#;
+    let input = options(
+        "docs/a.md",
+        &[
+            ("server.md", "GET /users PUT /users"),
+            ("docs/b.md", "PUT /users"),
+        ],
+    );
+    let result = lint_json("GET /users", config, &input)?;
+    assert!(checks(&result).is_empty(), "{result}");
+    let result = lint_json("", config, &input)?;
+    assert_eq!(checks(&result), ["missing-name"], "{result}");
     Ok(())
 }

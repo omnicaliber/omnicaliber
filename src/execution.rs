@@ -32,6 +32,7 @@ pub mod native;
     )
 )]
 mod plugins;
+pub mod reference_view;
 pub mod revision_capture;
 pub mod rule_executor;
 #[cfg(not(target_arch = "wasm32"))]

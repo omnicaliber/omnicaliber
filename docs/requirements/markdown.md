@@ -4,11 +4,30 @@ visibility: public
 
 # Markdown document snapshots
 
+## Why parse tables in the snapshot?
+
+Like [mdast-util-gfm-table](https://github.com/syntax-tree/mdast-util-gfm-table),
+we keep rows and cells in the tree. A distinct header kind lets callers
+recognize column labels without counting rows. Splitting prose on pipes
+would misread escaped pipes and leave syntax consumers with a paragraph.
+The parser already knows which pipes separate cells and where links start.
+Bindings expose the same containers. Paragraph-only operations such as
+rewrite suggestions and citation checks no longer treat a table as a
+paragraph. Cell links still appear in link traversal.
+
 ## Contract
 
 - When given UTF-8 Markdown, `Document::parse` shall expose CommonMark block and
-  inline structure, plus GFM footnotes. All other extensions shall be disabled.
-  GFM tables, task lists, and strikethrough have no extension semantics.
+  inline structure, plus GFM footnotes and tables. Other extensions stay off.
+- A table shall contain a `TableHead` row followed by `TableRow` nodes.
+  Each row contains `TableCell` nodes with inline children. The delimiter
+  belongs to the table span and contributes no text. Under the
+  [GFM table rules](https://github.github.com/gfm/#tables-extension-),
+  short rows get empty cells and excess cells stay outside the rendered
+  content. The original source retains them. Comment extraction also reads
+  HTML comments immediately after the final body cell's closing pipe. This
+  lets a directive suppress the row or resume checking from that line. Other
+  excess content contributes no directives. MDX keeps its own grammar.
 - A footnote definition shall be a container of blocks, and a reference to a
   defined footnote an inline node. Both shall expose the label. A footnote is not
   a reference definition. `[^x]` without a definition is ordinary text.

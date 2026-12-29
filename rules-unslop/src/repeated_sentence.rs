@@ -31,13 +31,19 @@ impl RepeatedSentence {
         });
         let mut seen: HashMap<String, Vec<std::ops::Range<usize>>> = HashMap::new();
         let mut findings = Vec::new();
-        for sentence in SENTENCES.find_iter(prose.text()) {
+        let sentences = prose.blocks().flat_map(|block| {
+            let offset = block.start;
+            SENTENCES
+                .find_iter(&prose.text()[block])
+                .map(move |sentence| (offset, sentence))
+        });
+        for (offset, sentence) in sentences {
             let text = sentence.as_str().trim();
             if text.split_whitespace().count() < 8 {
                 continue;
             }
-            let start =
-                sentence.start() + sentence.as_str().len() - sentence.as_str().trim_start().len();
+            let start = offset + sentence.start() + sentence.as_str().len()
+                - sentence.as_str().trim_start().len();
             let occurrence = prose.occurrence(start..start + text.len())?;
             if suppressions.suppressed(
                 document,
@@ -134,7 +140,7 @@ impl RuleDefinition for RepeatedSentence {
             available_in_browser: true,
             supports_comment_bodies: true,
             on_by_default: false,
-            semantics: "1".into(),
+            semantics: "2".into(),
         }
     }
     fn validate(_options: &mut Self::Options) -> Result<(), String> {

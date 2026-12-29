@@ -12,6 +12,14 @@ bindings, browser bindings, example rules, and developer documentation.
 Open the [documentation](https://www.omnicaliber.com/) and
 select **Browser playground** to try OmniCaliber without installing it.
 
+## Give feedback
+
+Which checks did you keep? If you stopped during setup, where did you stop?
+Send a short report to [feedback@omnicaliber.com](mailto:feedback@omnicaliber.com)
+or [open a public issue on GitHub](https://github.com/omnicaliber/omnicaliber/issues/new).
+See [an example report](docs-site/src/content/docs/how-to/give-feedback.md).
+For security problems, follow the [security policy](SECURITY.md).
+
 ## Install
 
 Download a prebuilt CLI from the [releases page](https://github.com/omnicaliber/omnicaliber/releases).
@@ -72,6 +80,8 @@ The [coverage skill](skills/omnicaliber-coverage/SKILL.md) compares what you
 publish with what you check and ranks missing sources using existing records alone.
 Use the [regression skill](skills/omnicaliber-regression/SKILL.md) to turn
 a finding into a test and a closely related example that should pass.
+Use the [calibration skill](skills/omnicaliber-calibrate/SKILL.md) to compare
+glossary thresholds and batch sizes on your own documents.
 
 With Git and Node.js installed, run this command in your project.
 

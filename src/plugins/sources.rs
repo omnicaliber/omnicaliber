@@ -227,6 +227,8 @@ impl Host {
         for path in self.settings().sources.values().map(|p| self.root.join(p)) {
             let _ = match texts.get(&path) {
                 Some(text) => cache.remember(&path, text),
+                #[cfg(not(target_arch = "wasm32"))]
+                None if texts.is_inline() => continue,
                 None => cache.capture(&path),
             };
         }

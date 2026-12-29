@@ -7,7 +7,7 @@ use std::{
 
 use crate::execution::linked_source::{
     BaseFile, BaseRevision, Formats, Linked, LinkedFiles, LinkedInputs, MAX_LINKED_FILES,
-    SourceFacts, linked_facts,
+    SourceFacts, is_plain_text_peer, linked_facts, linked_text,
 };
 
 use super::read_log::ReadLog;
@@ -250,32 +250,49 @@ impl<'a> Reader<'a> {
     }
 }
 
-impl Reader<'_> {
-    fn expand(&self, pattern: &str) -> Result<Vec<String>, String> {
+impl Checkout {
+    /// Resolve a literal or a single directory's suffix pattern.
+    ///
+    /// # Errors
+    /// Reject unsafe paths and failed listings. The audit needs every path
+    /// to evaluate overrides before applying the linked file limit.
+    pub fn audit_members(&self, pattern: &str) -> Result<Vec<String>, String> {
+        self.expand(pattern, None)
+    }
+
+    fn expand(&self, pattern: &str, required: Option<&str>) -> Result<Vec<String>, String> {
+        if pattern
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".."))
+            || pattern.contains([':', '\\'])
+        {
+            return Err(format!("invalid comparison path: {pattern}"));
+        }
+        let root = self.root()?;
         let (dir, leaf) = pattern.rsplit_once('/').unwrap_or(("", pattern));
         let Some(suffix) = leaf.strip_prefix('*') else {
             return Ok(vec![pattern.to_owned()]);
         };
-        let parent = self.root.join(dir);
-        self.checkout.log.note(&parent);
-        self.checkout.log.note_below(self.root, dir);
-        let texts = &self.checkout.texts;
+        let parent = root.join(dir);
+        self.log.note(&parent);
+        self.log.note_below(root, dir);
+        let texts = &self.texts;
         let mut matched = std::collections::BTreeSet::new();
         let mut consider = |name: &std::ffi::OsStr| -> Result<(), String> {
-            let name = name
-                .to_str()
-                .ok_or("non-UTF-8 name in approved directory")?;
+            let name = name.to_str().ok_or("non-UTF-8 name in directory")?;
             if name.ends_with(suffix) && !name.starts_with('.') {
                 if name.contains(['\\', ':']) {
-                    return Err(format!("invalid approved name {name}"));
+                    return Err(format!("invalid file name {name}"));
                 }
                 matched.insert(if dir.is_empty() {
                     name.to_owned()
                 } else {
                     format!("{dir}/{name}")
                 });
-                if matched.len() > MAX_LINKED_FILES {
-                    return Err(format!("too many approved documents matching {pattern}"));
+                if let Some(kind) = required
+                    && matched.len() > MAX_LINKED_FILES
+                {
+                    return Err(format!("too many {kind} matching {pattern}"));
                 }
             }
             Ok(())
@@ -284,7 +301,7 @@ impl Reader<'_> {
             parent
         } else {
             let parent = resolved_path(&parent)?;
-            if !parent.starts_with(self.root) {
+            if !parent.starts_with(root) {
                 return Err(format!("{pattern} is outside the checkout"));
             }
             let error = |e| format!("{pattern}: {e}");
@@ -300,12 +317,15 @@ impl Reader<'_> {
                 consider(name)?;
             }
         }
-        if matched.is_empty() {
-            return Err(format!("no approved documents match {pattern}"));
+        if let Some(kind) = required
+            && matched.is_empty()
+        {
+            return Err(format!("no {kind} match {pattern}"));
         }
         Ok(matched.into_iter().collect())
     }
-
+}
+impl Reader<'_> {
     fn unique(&self, paths: &[String]) -> Result<(), String> {
         let mut seen = std::collections::HashSet::new();
         for path in std::iter::once(&self.checked).chain(paths) {
@@ -335,6 +355,10 @@ impl Reader<'_> {
 }
 
 impl LinkedFiles for Reader<'_> {
+    fn members(&self, pattern: &str) -> Result<Vec<String>, String> {
+        self.checkout.expand(pattern, Some("files"))
+    }
+
     fn checks_separately(
         &self,
         path: &str,
@@ -377,7 +401,7 @@ impl LinkedFiles for Reader<'_> {
             {
                 return Err(format!("invalid approved path: {pattern}"));
             }
-            for path in self.expand(pattern)? {
+            for path in self.checkout.expand(pattern, Some("approved documents"))? {
                 if path == self.checked || paths.contains(&path) {
                     return Err(format!(
                         "{path}: duplicate approved document or self-reference"
@@ -399,7 +423,7 @@ impl LinkedFiles for Reader<'_> {
 
     fn read(&self, path: &str) -> Linked {
         match self.read_document(path) {
-            Linked::Found(_) if Format::from_path(path) == Some(Format::Text) => {
+            Linked::Found(_) if is_plain_text_peer(path) => {
                 Linked::Unsupported(path.rsplit('.').next().unwrap_or_default().to_owned())
             }
             linked => linked,
@@ -415,14 +439,7 @@ impl LinkedFiles for Reader<'_> {
             .or_insert_with(|| {
                 self.checkout.log.note_below(self.root, path);
                 match load(self.root, &self.checkout.texts, path) {
-                    Ok(text) if Format::from_path(path) == Some(Format::Text) => linked_facts(
-                        path,
-                        &text,
-                        Ok(Some(SourceFacts {
-                            declarations: None,
-                            comments: Vec::new(),
-                        })),
-                    ),
+                    Ok(text) if is_plain_text_peer(path) => linked_text(path, &text),
                     Ok(text) => linked_facts(path, &text, self.formats().facts(path, &text)),
                     Err(linked) => linked,
                 }

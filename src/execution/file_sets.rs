@@ -70,7 +70,7 @@ pub(super) struct FileSetOptions<'a> {
     pub texts: &'a Texts,
     /// How the run's report names a file.
     pub display: &'a (dyn Fn(&Path) -> String + Sync),
-    /// List the files and start no worker.
+    /// Report the file sets as part of a cost estimate.
     pub planning: bool,
 }
 
@@ -542,7 +542,7 @@ impl Host {
         requested: &[Requested],
         selected: &[String],
     ) -> Result<DueFileSets, String> {
-        self.due_with_proposed(requested, selected, &[])
+        self.due_with_proposed(requested, selected, &[], false)
     }
 
     pub(super) fn due_with_proposed(
@@ -550,12 +550,13 @@ impl Host {
         requested: &[Requested],
         selected: &[String],
         proposed: &[PathBuf],
+        allow_idle: bool,
     ) -> Result<DueFileSets, String> {
         let mut due = DueFileSets::default();
         for rule in self.file_sets_with_proposed(selected, proposed)? {
             if rule.due(requested) {
                 due.rules.push(rule);
-            } else if selected.is_empty() {
+            } else if selected.is_empty() || allow_idle {
                 due.skipped.push(rule.id().clone());
                 if self.configuration().has_overrides() {
                     due.idle.push(rule);
@@ -603,9 +604,7 @@ impl Host {
                 findings: Vec::new(),
             })
             .collect();
-        if let ConfiguredPrograms::Blocked { hint } = self.programs()
-            && !options.planning
-        {
+        if let ConfiguredPrograms::Blocked { hint } = self.programs() {
             for evaluation in &mut evaluations {
                 if evaluation.failures.is_empty() {
                     let id = evaluation.rule.id.as_str();
@@ -615,38 +614,34 @@ impl Host {
         }
         let runnable: Vec<_> = evaluations
             .iter()
-            .map(|evaluation| !options.planning && evaluation.failures.is_empty())
+            .map(|evaluation| evaluation.failures.is_empty())
             .collect();
         let before = self.revisions(rules, &runnable, cancel);
         let identities = rules
             .iter()
             .map(|rule| self.file_set_identity(&rule.id, cancel))
             .collect::<Result<Vec<_>, _>>()?;
-        if !options.planning {
-            self.collect_all(&mut evaluations, &runnable, options, cancel)
-                .await?;
-            for (evaluation, _) in evaluations
-                .iter_mut()
-                .zip(&runnable)
-                .filter(|(_, run)| **run)
-            {
-                self.compare_sets(evaluation, options, cancel).await?;
-            }
-            let after = self.revisions(rules, &runnable, cancel);
-            for ((evaluation, before), after) in evaluations.iter_mut().zip(before).zip(after) {
-                let error = match (before, after) {
-                    (Some(Ok(before)), Some(Ok(after))) if before == after => continue,
-                    (None, _) | (_, None) => continue,
-                    (Some(Err(error)), _) | (_, Some(Err(error))) => error,
-                    _ => {
-                        "worker or extractor changed during evaluation; reload and refresh required"
-                            .into()
-                    }
-                };
-                // A program that can't start fails every file with the reason.
-                if evaluation.failures.is_empty() {
-                    evaluation.failures.push(error);
-                }
+        self.collect_all(&mut evaluations, &runnable, options, cancel)
+            .await?;
+        for (evaluation, _) in evaluations
+            .iter_mut()
+            .zip(&runnable)
+            .filter(|(_, run)| **run)
+        {
+            self.compare_sets(evaluation, options, cancel).await?;
+        }
+        let after = self.revisions(rules, &runnable, cancel);
+        for ((evaluation, before), after) in evaluations.iter_mut().zip(before).zip(after) {
+            let error = match (before, after) {
+                (Some(Ok(before)), Some(Ok(after))) if before == after => continue,
+                (None, _) | (_, None) => continue,
+                (Some(Err(error)), _) | (_, Some(Err(error))) => error,
+                _ => "worker or extractor changed during evaluation; reload and refresh required"
+                    .into(),
+            };
+            // A program that can't start fails every file with the reason.
+            if evaluation.failures.is_empty() {
+                evaluation.failures.push(error);
             }
         }
         self.finish_file_sets(evaluations, identities, options, cancel)
@@ -895,6 +890,7 @@ impl Host {
         };
         let (fields, data) = parsed.get(self, inputs, path, source)?;
         let input = CollectInput {
+            native_reference: false,
             view: job.view,
             declarations: projection.map(|(_, view)| view),
             references,
@@ -1131,7 +1127,7 @@ impl Host {
             rules.push(RanRule {
                 id: evaluation.rule.id.clone(),
                 identity,
-                complete: evaluation.failures.is_empty() && !options.planning,
+                complete: evaluation.failures.is_empty(),
             });
         }
         Ok(FileSetRun {

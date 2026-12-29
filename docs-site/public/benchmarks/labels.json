@@ -1,0 +1,9 @@
+{
+  "id": "launch-copy-v1",
+  "source": "Fresh Codex labeler, no tools. Pages and policy only, one revision at a time before replay. All unlisted pages are negatives. No unresolved labels.",
+  "edits": {
+    "launch": {"term": ["landing", "faq", "partner"], "section": ["guide", "email", "faq", "archive"], "offer": ["landing", "email"]},
+    "rename": {"term": ["guide", "email", "partner", "archive"], "section": ["guide", "email", "faq", "archive"], "offer": ["landing", "email"]},
+    "correction": {"term": ["guide", "email", "partner", "archive"], "section": ["landing", "email", "partner", "archive"], "offer": ["faq", "partner"]}
+  }
+}

@@ -158,6 +158,7 @@ impl Run {
         let path = self.project_inputs.clone()?;
         let key = display_name(&self.base, &path);
         let input = RunInput::File {
+            base: self.base.clone(),
             absolute: path.clone(),
             display: key.clone(),
             key,
@@ -189,7 +190,7 @@ impl Run {
         } = &self.inputs[index];
         if self.cancel.cancelled()
             || rejected.is_some()
-            || self.format(input).is_err()
+            || self.inputs[index].format.is_err()
             || rules.all_skipped()
         {
             return Ok(None);
@@ -233,11 +234,16 @@ impl Run {
     /// check of the fixed text runs them all.
     async fn fixed(
         &self,
-        SelectedInput { input, rules, .. }: &SelectedInput,
+        SelectedInput {
+            input,
+            rules,
+            format,
+            ..
+        }: &SelectedInput,
         tier: Tier,
         supplied: &Texts,
     ) -> Result<FixedFile, String> {
-        let format = self.format(input)?;
+        let format = format.clone()?;
         let bytes = match input.path().and_then(|path| supplied.get(path)) {
             Some(text) => text.to_vec(),
             None => read(input)?,

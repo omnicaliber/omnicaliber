@@ -9,6 +9,8 @@ pub(crate) struct Row {
     status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     worker_targets: Option<WorkerTargets>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    target_selections: Vec<omnicaliber_core::execution::run_results::TargetSelection>,
     completed: usize,
     empty: usize,
     incomplete: usize,
@@ -102,6 +104,17 @@ impl Expected {
                 row.report_targets(artifact.worker_targets(id));
                 if !artifact.completed().contains(id) {
                     row.incomplete += 1;
+                } else if artifact
+                    .target_selections()
+                    .iter()
+                    .any(|s| &s.rule == id && s.selector == "sentences")
+                    && !artifact
+                        .target_selections()
+                        .iter()
+                        .any(|s| &s.rule == id && s.selected > 0)
+                {
+                    row.reasons.insert("no sentences selected".into());
+                    row.empty += 1;
                 } else if let Some(reason) = artifact.empty_targets(id) {
                     row.reasons.insert(reason.to_owned());
                     row.empty += 1;
@@ -116,6 +129,12 @@ impl Expected {
             if !self.sets.contains_key(&id) {
                 rows.entry(id).or_default().incomplete += 1;
             }
+        }
+        for selection in report.selection_totals() {
+            rows.entry(selection.rule.to_string())
+                .or_default()
+                .target_selections
+                .push(selection);
         }
         for (id, row) in &mut rows {
             (row.status, row.advice) = if row.incomplete > 0 {
@@ -190,6 +209,27 @@ pub(crate) fn print(rows: &Summary, report: &RunReport) {
                 row.completed + row.incomplete,
                 targets.zero_reports
             );
+        }
+        for selection in &row.target_selections {
+            let _ = write!(
+                line,
+                " [configuration {:.12}, require_match={}] {} ",
+                selection.configuration, selection.require_match, selection.selector
+            );
+            if let Some(file) = &selection.file {
+                let _ = write!(
+                    line,
+                    "({}): {} names selected.",
+                    crate::escape_lines(file),
+                    selection.selected
+                );
+            } else if let Some(excluded) = selection.excluded {
+                let _ = write!(
+                    line,
+                    "{} selected, {excluded} excluded, {} suppressed.",
+                    selection.selected, selection.suppressed
+                );
+            }
         }
         for reason in &row.reasons {
             line.push(' ');

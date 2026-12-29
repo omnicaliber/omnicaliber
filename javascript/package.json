@@ -1,6 +1,6 @@
 {
   "name": "omnicaliber-javascript",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -23,18 +23,18 @@
     "test:website": "node --test tests/website.test.mjs tests/remote.test.mjs tests/accessibility.test.mjs"
   },
   "devDependencies": {
-    "@babel/core": "8.1.7",
-    "@babel/eslint-parser": "8.1.7",
+    "@babel/core": "8.1.9",
+    "@babel/eslint-parser": "8.1.8",
     "@biomejs/biome": "2.6.11",
     "@types/node": "26.6.12",
     "eslint": "10.17.0",
     "eslint-plugin-unicorn": "81.0.2",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "axe-core": "4.14.1"
   },
   "dependencies": {
     "@msgpack/msgpack": "3.1.3",
-    "playwright": "1.66.0",
+    "playwright": "1.66.1",
     "saxes": "6.0.0"
   }
 }

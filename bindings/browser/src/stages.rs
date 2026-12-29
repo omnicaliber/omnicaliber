@@ -138,7 +138,10 @@ impl Stage {
 /// The format whose comment syntax holds the file's directives. A path that names
 /// no text format is Markdown. The local text entry points also read the body of a
 /// TOML or record file as Markdown, so hosts send records to `lint_records`.
-pub(super) fn format(options: &super::RunOptions) -> Format {
+pub(super) fn format(options: &super::RunOptions, rules: &[Rule]) -> Format {
+    if linked::exact_text(rules, options) {
+        return Format::Text;
+    }
     options
         .path
         .as_deref()

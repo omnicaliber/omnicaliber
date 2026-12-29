@@ -10,7 +10,11 @@ pub(crate) fn extract(document: &Document<'_>) -> Vec<SourceComment> {
             .flat_map(|node| expression(document, node))
             .collect();
     }
-    for node in document.nodes() {
+    for (id, node) in document.nodes().iter().enumerate() {
+        if matches!(node.kind(), NodeKind::TableRow) {
+            trailing_comments(document, id, &mut groups);
+            continue;
+        }
         let (NodeKind::Html(text) | NodeKind::InlineHtml(text)) = node.kind() else {
             continue;
         };
@@ -31,6 +35,8 @@ pub(crate) fn extract(document: &Document<'_>) -> Vec<SourceComment> {
             group.text.push_str(text);
         }
     }
+    // Row tails were collected before the inline comments in their cells.
+    groups.sort_by_key(|group| group.offsets[0].1);
     let mut result = Vec::new();
     let mut raw_element = None;
     for group in groups {
@@ -44,6 +50,31 @@ pub(crate) fn extract(document: &Document<'_>) -> Vec<SourceComment> {
         }
     }
     result
+}
+
+// GFM discards everything after the last column. Accept only a run of
+// comments there so an example in an excess code cell stays inert.
+fn trailing_comments(document: &Document<'_>, row: usize, groups: &mut Vec<HtmlGroup>) {
+    let Some(last) = document.children(row).last() else {
+        return;
+    };
+    let end = document.nodes()[row].span().end;
+    let tail = &document.source()[last.span().end..end];
+    let Some(mut rest) = tail.strip_prefix('|') else {
+        return;
+    };
+    while let Some(body) = rest.trim_start().strip_prefix("<!--") {
+        let Some((_, after)) = body.split_once("-->") else {
+            break;
+        };
+        let start = end - body.len() - "<!--".len();
+        groups.push(HtmlGroup {
+            parent: None,
+            text: document.source()[start..end - after.len()].to_owned(),
+            offsets: vec![(0, start)],
+        });
+        rest = after;
+    }
 }
 
 /// The block comments of an MDX expression that holds nothing else. That is how

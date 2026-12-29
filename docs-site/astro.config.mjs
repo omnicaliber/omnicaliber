@@ -100,6 +100,7 @@ export default defineConfig({
               label: 'Run OmniCaliber from Python or JavaScript',
               slug: 'how-to/run-from-code',
             },
+            { label: 'Give feedback', slug: 'how-to/give-feedback' },
           ],
         },
         {
@@ -129,9 +130,19 @@ export default defineConfig({
               slug: 'explanation/check-results',
             },
             {
+              label: 'Review benchmarks',
+              slug: 'explanation/review-benchmarks',
+            },
+            {
               label: 'Terms in other tools',
               slug: 'explanation/terms-in-other-tools',
             },
+          ],
+        },
+        {
+          label: 'Experiments',
+          items: [
+            { label: 'Linting the museum', slug: 'experiments/art-gallery' },
           ],
         },
         {

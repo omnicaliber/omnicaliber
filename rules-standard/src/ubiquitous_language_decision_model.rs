@@ -1,5 +1,7 @@
 //! Definition and configuration for `omnicaliber/ubiquitous-language-decision-model`.
+use crate::evaluation::language::Glossary;
 use omnicaliber_core::execution::rule_executor::PreparedAsyncProse;
+use omnicaliber_core::execution::{reference_view::Binding, rule_executor::Executor};
 use omnicaliber_core::rule_definition::{Metadata, RuleDefinition};
 use std::sync::Arc;
 
@@ -29,7 +31,7 @@ impl RuleDefinition for Definition {
                 fix: "Use the glossary's preferred term, or update the glossary if the usage is intended.",
                 limitations: &[
                     "A candidate filter can miss unexpected synonyms. A context limit can hide distant definitions.",
-                    "The model scores the whole passage quoted in the finding. The highlight marks its first source fragment. The model does not identify the exact word.",
+                    "The model scores the decoded sentence. A separate source excerpt can include code the model never saw. The highlight marks its first source fragment. The model does not identify the exact word.",
                     omnicaliber_core::rules::catalog::MARKDOWN_PROSE_LIMITATION,
                 ],
             },
@@ -45,7 +47,7 @@ impl RuleDefinition for Definition {
             available_in_browser: true,
             supports_comment_bodies: true,
             on_by_default: false,
-            semantics: "2".into(),
+            semantics: "4".into(),
         }
     }
 
@@ -55,18 +57,66 @@ impl RuleDefinition for Definition {
             .validate()
             .map_err(|error| format!("language: {error}"))
     }
-    fn prepare(options: Self::Options) -> Result<Self::Prepared, String> {
-        let policy = options.language;
-        Ok(PreparedAsyncProse(Arc::new(
-            move |document, provider, suppressions| {
-                let policy = policy.clone();
-                Box::pin(async move {
-                    crate::evaluation::language::lint(document, &policy, provider, suppressions)
-                        .await
-                })
-            },
-        )))
+    fn metadata_for(options: &Self::Options) -> Metadata {
+        let mut metadata = Self::metadata();
+        if matches!(options.language.glossary, Glossary::Reference(_)) {
+            metadata.locality = omnicaliber_core::rules::Locality::Project;
+            metadata.available_in_browser = false;
+        }
+        metadata
     }
+
+    fn reference(options: &Self::Options) -> Option<Binding> {
+        let Glossary::Reference(reference) = &options.language.glossary else {
+            return None;
+        };
+        let language = options.language.clone();
+        Some(Binding {
+            reference: reference.clone(),
+            capability: "omnicaliber/glossary@1",
+            apply: Arc::new(move |result| {
+                Executor::AsyncProse(evaluator(language.clone(), result).0)
+            }),
+        })
+    }
+
+    fn prepare(options: Self::Options) -> Result<Self::Prepared, String> {
+        let text = match &options.language.glossary {
+            Glossary::Inline(text) => Ok(text.clone()),
+            Glossary::Reference(_) => Err("glossary reference requires a project run".into()),
+        };
+        Ok(evaluator(options.language, text))
+    }
+}
+
+fn evaluator(
+    policy: crate::evaluation::language::LanguagePolicy,
+    text: Result<Arc<str>, String>,
+) -> PreparedAsyncProse {
+    let policy = Arc::new((policy, text));
+    PreparedAsyncProse(Arc::new(move |document, provider, suppressions| {
+        let policy = policy.clone();
+        Box::pin(async move {
+            let (policy, text) = policy.as_ref();
+            match text {
+                Ok(glossary) => {
+                    crate::evaluation::language::lint(
+                        document,
+                        policy,
+                        glossary,
+                        provider,
+                        suppressions,
+                    )
+                    .await
+                }
+                Err(error) => {
+                    let mut result = omnicaliber_core::rules::CheckResult::default();
+                    result.errors.push(format!("glossary: {error}").into());
+                    result
+                }
+            }
+        })
+    }))
 }
 
 /// Build this rule from typed settings using its registered validator.

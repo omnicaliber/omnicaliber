@@ -15,6 +15,28 @@ A footnote shall be read whether or not the document refers to it, including its
 indented later paragraphs. A footnote reference shall add no words and shall not
 separate the text around it.
 
+### Table cells
+
+Each Markdown header or body cell starts a prose block. Standalone HTML
+and HTML blocks in Markdown already separate `th` and `td` content. Nested
+blocks can split a cell further. Empty cells contribute no sentences.
+Whole-document checks still see one stream of words in reading order.
+A rule that needs a complete Markdown row can traverse its cells in the
+[snapshot](markdown.md). Sentence rules use the shared block boundaries
+because adjacent cells can describe unrelated things.
+
+[Amazon Textract](https://docs.aws.amazon.com/textract/latest/dg/how-it-works-tables.html)
+also distinguishes column headers and locates individual cells. Its page
+geometry helps readers find text in scans. We use byte ranges because
+authors edit source files. We don't infer merged cells or expand HTML spans.
+The public API describes extraction and gives no evidence about which
+surrounding cells a prose checker should send for judgment.
+
+An occurrence's `source_excerpt` spans its first through last source
+fragment. Intervening syntax and code help a reader reconstruct the
+wording. Only the individual fragments support the judgment. The excerpt
+can omit opening or closing markup outside those fragments.
+
 ### HTML blocks in Markdown
 
 The text of an HTML block, such as `<details>`, shall be eligible. The element
@@ -84,7 +106,7 @@ skipped.
 | [textlint 16.1.4](https://github.com/textlint/textlint/blob/b003b44e77372376540e40739302e77e0253d308/docs/products/textlint/features/markdown-parsing/requirements.md#L301-L306)                       | Every region stays in the syntax tree, with its position.                                                                                                                                                      | Each rule decides whether to read an `Html` node, and a rule that doesn't says nothing. We extract the text once for every prose rule.                                                                                                                                                                                                                                                                                 |
 | [LTeX+ 19.0.0](https://github.com/ltex-plus/ltex-ls-plus/blob/2c822b788fc6273645a2f29a2dae4f6dff908ce8/src/main/kotlin/org/bsplines/ltexls/parsing/markdown/MarkdownAnnotatedTextBuilder.kt#L376-L397) | Nothing.                                                                                                                                                                                                       | It has no footnote extension, so it can read a footnote as a link definition and skip it. It also skips HTML blocks.                                                                                                                                                                                                                                                                                                   |
 | [LanguageTool HTTP API](https://languagetool.org/http-api/)                                                                                                                                            | Positions map back to the text with its markup.                                                                                                                                                                | The caller labels what is markup, so nothing records what was left out.                                                                                                                                                                                                                                                                                                                                                |
-| [Harper 3.4.0](https://github.com/Automattic/harper/blob/4550b4729f43b331cd24b0ec60d487e739a3b35e/harper-core/src/parsers/markdown.rs#L152-L156)                                                       | It uses the same Markdown parser with footnotes on.                                                                                                                                                            | It turns on nearly every extension. One of them makes it [drop text](https://github.com/Automattic/harper/blob/4550b4729f43b331cd24b0ec60d487e739a3b35e/harper-core/src/parsers/markdown.rs#L264-L274) next to a `:::` line. We turn on only footnotes. It also [skips HTML blocks](https://github.com/Automattic/harper/blob/4550b4729f43b331cd24b0ec60d487e739a3b35e/harper-core/src/parsers/markdown.rs#L285-L298). |
+| [Harper 3.4.0](https://github.com/Automattic/harper/blob/4550b4729f43b331cd24b0ec60d487e739a3b35e/harper-core/src/parsers/markdown.rs#L152-L156)                                                       | It uses the same Markdown parser with footnotes on.                                                                                                                                                            | It uses most extensions. One of them makes it [drop text](https://github.com/Automattic/harper/blob/4550b4729f43b331cd24b0ec60d487e739a3b35e/harper-core/src/parsers/markdown.rs#L264-L274) next to a `:::` line. We turn on only footnotes and tables. It also [skips HTML blocks](https://github.com/Automattic/harper/blob/4550b4729f43b331cd24b0ec60d487e739a3b35e/harper-core/src/parsers/markdown.rs#L285-L298). |
 
 Three other projects shaped these choices:
 

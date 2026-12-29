@@ -22,6 +22,8 @@ that no rule covers yet.
 [Add skills to your coding agent](/how-to/agent-skills/)
 to find corrections in Git, write rules or check that rules agree.
 
+[Give feedback](/how-to/give-feedback/) about a check you kept or a step that stopped you.
+
 ## Why a new linter?
 
 A focused check can be much faster and cheaper than a full AI review.

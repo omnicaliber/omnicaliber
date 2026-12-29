@@ -6,9 +6,7 @@
 //! [`super::views::lint_file`] runs the stage for hosts with plugins. A host that
 //! runs a file's other rules itself, such as the browser, calls
 //! [`lint_linked_source`] or [`lint_linked_source_async`].
-#[cfg(not(target_arch = "wasm32"))]
-use std::path::Path;
-use std::{future::Future, sync::Arc};
+use std::{future::Future, path::Path, sync::Arc};
 
 use super::{
     capture::CheckSink,
@@ -166,8 +164,27 @@ pub struct ValueCheck {
     pub snapshot: Option<Snapshot>,
 }
 
+/// Match a literal path or a leading star in the final path component.
+#[must_use]
+pub fn matches_member(pattern: &str, path: &str) -> bool {
+    let (dir, leaf) = pattern.rsplit_once('/').unwrap_or(("", pattern));
+    let Some(suffix) = leaf.strip_prefix('*') else {
+        return pattern == path;
+    };
+    let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+    dir == parent && !name.starts_with('.') && name.ends_with(suffix)
+}
+
 /// Bounded access to linked files.
 pub trait LinkedFiles {
+    /// List the members of a comparison, including the checked file.
+    ///
+    /// # Errors
+    /// The host cannot establish membership.
+    fn members(&self, _pattern: &str) -> Result<Vec<String>, String> {
+        Err("this host cannot list comparison files".into())
+    }
+
     /// Whether this run also checks the peer with matching rule options.
     fn checks_separately(
         &self,
@@ -177,6 +194,9 @@ pub trait LinkedFiles {
     ) -> bool {
         false
     }
+
+    /// Mark this rule as empty when the file triggers no configured targets.
+    fn report_empty_targets(&self, _reason: &'static str) {}
 
     /// Report a shared finding once across checked members with the same inputs.
     /// Use only when every member reports the same evidence in the message.
@@ -189,7 +209,6 @@ pub trait LinkedFiles {
     }
 
     /// Read document evidence, including plain text without source annotations.
-    #[cfg(not(target_arch = "wasm32"))]
     fn read_document(&self, path: &str) -> Linked {
         self.read(path)
     }
@@ -277,6 +296,19 @@ pub fn linked_file(path: &str, text: &str) -> Linked {
     linked_facts(path, text, source_facts(path, text))
 }
 
+/// A UTF-8 document with no source annotations.
+#[must_use]
+pub fn linked_text(path: &str, text: &str) -> Linked {
+    linked_facts(
+        path,
+        text,
+        Ok(Some(SourceFacts {
+            declarations: None,
+            comments: Vec::new(),
+        })),
+    )
+}
+
 /// [`linked_file`], with facts that the host already extracted, for example
 /// through [`Formats::facts`].
 #[must_use]
@@ -322,6 +354,10 @@ impl Limited<'_> {
 }
 
 impl LinkedFiles for Limited<'_> {
+    fn members(&self, pattern: &str) -> Result<Vec<String>, String> {
+        self.files.members(pattern)
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn approved_paths(&self, patterns: &[String]) -> Result<Vec<String>, String> {
         self.files.approved_paths(patterns)
@@ -343,7 +379,6 @@ impl LinkedFiles for Limited<'_> {
         self.read_with(path, || self.files.read(path))
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn read_document(&self, path: &str) -> Linked {
         self.read_with(path, || self.files.read_document(path))
     }
@@ -368,6 +403,12 @@ impl LinkedFiles for Limited<'_> {
     fn deleted(&self) -> Result<Vec<String>, String> {
         self.files.deleted()
     }
+}
+
+/// Whether a linked document supplies plain text without source annotations.
+#[must_use]
+pub fn is_plain_text_peer(path: impl AsRef<Path>) -> bool {
+    matches!(Format::from_path(path), None | Some(Format::Text))
 }
 
 /// Whether a first-party provider reads `path`'s extension, so
@@ -673,10 +714,12 @@ impl crate::artifacts::text::TextSource for Text<'_> {
 
 /// Records which linked files a check read, so the report can cite them.
 struct Recording<'a> {
+    text_inputs: &'a [String],
     #[cfg(not(target_arch = "wasm32"))]
     review: Option<(Format, &'a crate::generation::Client)>,
     #[cfg(not(target_arch = "wasm32"))]
     reports: std::sync::Mutex<Vec<crate::document_review::Report>>,
+    empty_targets: std::sync::OnceLock<&'static str>,
     grouped: std::sync::OnceLock<()>,
     checks: std::sync::Mutex<Vec<ValueCheck>>,
     files: &'a dyn LinkedFiles,
@@ -687,7 +730,7 @@ impl<'a> Recording<'a> {
     fn new(
         files: &'a dyn LinkedFiles,
         format: Format,
-        rule: &Rule,
+        rule: &'a Rule,
         provider: Option<&'a crate::decisions::OpenRouter>,
     ) -> Self {
         #[cfg(target_arch = "wasm32")]
@@ -703,6 +746,8 @@ impl<'a> Recording<'a> {
                 .map(|generator| (format, generator)),
             #[cfg(not(target_arch = "wasm32"))]
             reports: std::sync::Mutex::default(),
+            text_inputs: rule.text_inputs(),
+            empty_targets: std::sync::OnceLock::new(),
             grouped: std::sync::OnceLock::new(),
             checks: std::sync::Mutex::default(),
             files,
@@ -740,6 +785,14 @@ fn input(source: &str, path: String, snapshot: Option<Snapshot>) -> InputSource 
 }
 
 impl LinkedFiles for Recording<'_> {
+    fn members(&self, pattern: &str) -> Result<Vec<String>, String> {
+        self.files.members(pattern)
+    }
+
+    fn report_empty_targets(&self, reason: &'static str) {
+        self.empty_targets.get_or_init(|| reason);
+    }
+
     fn group_findings(&self) {
         self.grouped.get_or_init(|| ());
     }
@@ -797,14 +850,14 @@ impl LinkedFiles for Recording<'_> {
     }
 
     fn read(&self, path: &str) -> Linked {
+        let document = self.text_inputs.iter().any(|input| input == path);
         #[cfg(not(target_arch = "wasm32"))]
-        let linked = if self.review.is_some() {
+        let document = document || self.review.is_some();
+        let linked = if document {
             self.files.read_document(path)
         } else {
             self.files.read(path)
         };
-        #[cfg(target_arch = "wasm32")]
-        let linked = self.files.read(path);
         let snapshot = match &linked {
             Linked::Found(file) => Some(file.snapshot.clone()),
             // Never read, so not an input.
@@ -1017,7 +1070,13 @@ pub(super) async fn run(
             .filter(|_| format.is_text())
             .ok_or_else(|| NO_COMMENTS.to_owned())?;
         let source = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
-        let reader = source_format(linked.path, format).ok_or(NO_COMMENTS)?;
+        let plain = rules.iter().all(|rule| {
+            rule.text_inputs().iter().any(|path| path == linked.path)
+                || rule.descriptor().source_requirements == SourceRequirements::Document
+        });
+        let reader = source_format(linked.path, format)
+            .or_else(|| plain.then_some(Format::Text))
+            .ok_or(NO_COMMENTS)?;
         let declarations = rules.iter().any(|rule| {
             matches!(
                 rule.descriptor().source_requirements,
@@ -1025,11 +1084,7 @@ pub(super) async fn run(
                     | SourceRequirements::SourceAndDeclarations
             )
         });
-        let facts = if reader == Format::Text
-            && rules
-                .iter()
-                .all(|rule| rule.descriptor().source_requirements == SourceRequirements::Document)
-        {
+        let facts = if reader == Format::Text && plain {
             SourceFacts {
                 declarations: None,
                 comments: Vec::new(),
@@ -1161,6 +1216,7 @@ async fn check(
     let comments = directive_comments(format, file, adapted, &mut artifact);
     let suppressions = Suppressions::from_comments(document, comments).for_rules(rules);
     let mut evidence = LinkedEvidence::default();
+    let mut empty_targets = Vec::new();
     let mut completed = Vec::new();
     let mut failed = Vec::new();
     let mut unplanned = false;
@@ -1205,6 +1261,9 @@ async fn check(
                 ),
             };
             let outcome = if sink.append_complete(attribute(result, document, rule.id())) {
+                if let Some(reason) = recording.empty_targets.get() {
+                    empty_targets.push((rule.rule_id().clone(), *reason));
+                }
                 &mut completed
             } else {
                 &mut failed
@@ -1213,6 +1272,7 @@ async fn check(
             evidence.collect(rule.id(), recording);
         }
     }
+    artifact.empty_targets.extend(empty_targets);
     artifact.record_inputs(evidence.inputs);
     for id in evidence.grouped {
         artifact.group_findings(&id, file.path);

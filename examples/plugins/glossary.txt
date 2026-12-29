@@ -1,0 +1,2 @@
+Catalog	A list of products. Keep Registry in vendor names.
+Snapshot	The exact input bytes at capture time.

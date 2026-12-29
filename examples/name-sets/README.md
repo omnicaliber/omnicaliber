@@ -9,6 +9,10 @@ omnicaliber check --config examples/name-sets/omnicaliber.json examples/name-set
 The command reports four differences. Try each comparison separately
 in the playground or edit these files and run the command again.
 
+Add `--rule-coverage` to see how many distinct names each side selected.
+To catch a pattern that loses every name, set `"require_match": true`
+beside `"file"` on that side. Leave it unset for a list that can be empty.
+
 ## Supported rules
 
 - `ads-hide`
@@ -35,3 +39,98 @@ reports the missing option once.
 2. Add `--quiet` to the reference. The quickstart may include `--demo`
    as an explicit exception, and the reference may list extra options.
 3. Add `tracking-pixel` to the Python dictionary. Order doesn't matter.
+
+## Compare hooks and routes
+
+With a build from source, put these entries in
+`rules["omnicaliber/name-sets"].options.comparisons` in a separate checkout.
+
+```json
+[
+  {
+    "left": {"file": "package.json", "select": {"keys_at": "/scripts"}},
+    "relation": "subset",
+    "right": {"file": "ci.yaml", "select": {"items_at": "/jobs/docs/hooks"}}
+  },
+  {
+    "left": {"file": "server.ts", "select": {"pattern": "(GET|PUT) (/[a-z]+)"}, "require_match": true},
+    "relation": "equal",
+    "right": {"file": "specs/*.md", "select": {"pattern": "(GET|PUT) (/[a-z]+)"}}
+  }
+]
+```
+
+With scripts `alpha` and `beta`, the following workflow lacks the `beta` hook.
+
+```yaml
+title: beta
+jobs:
+  docs:
+    hooks: [alpha]
+```
+
+Run `omnicaliber check ci.yaml server.ts`. If the server lists
+`GET /projects` and the only spec lists `PUT /projects`, both operations
+appear in the report. Add `GET /projects` to another file in `specs/`.
+Only the stale PUT remains. These patterns assume uppercase methods and
+simple paths. For a parser that flags malformed lines and shares results
+across rules, see the [worker examples](../file-sets/README.md).
+
+## Compare environment keys
+
+In a fresh checkout, save this as `omnicaliber.json`. Use a build from
+source. Commit the sample with dummy values and keep local secrets out of it.
+
+```json
+{
+  "rules": {
+    "omnicaliber/name-sets": {
+      "options": {
+        "comparisons": [
+          {
+            "left": {
+              "file": ".env.example",
+              "select": {"pattern": "(?m)^([A-Z][A-Z0-9_]*)="},
+              "require_match": true
+            },
+            "relation": "equal",
+            "right": {"file": "config.ts", "select": {"keys": "CONFIG"}}
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
+```sh
+echo 'const CONFIG = {HOST: true, PORT: true};' > config.ts
+printf '%s\n' HOST=localhost PORT=80 > .env.example
+omnicaliber check config.ts .env.example
+printf '%s\n' HOST=localhost OLD_PORT=80 > .env.example
+omnicaliber check config.ts
+```
+
+The first check passes. The second reports the missing `PORT` and obsolete
+`OLD_PORT`. Naming the sample leaves `.env` out of discovery. For a list
+with one key per line, replace the left side with
+`{"file":"INVENTORY","select":{"pattern":"(?m)^([A-Z][A-Z0-9_]*)$"}}`.
+
+## Check the project lock
+
+For a project that pins `omnicaliber-worker` in `pyproject.toml`, put
+`uv.lock` in the same group. Use this configuration with a build from source.
+
+```json
+{
+  "rules": {
+    "omnicaliber/version-pins": {
+      "options": {"groups": [["pyproject.toml", "uv.lock"]]}
+    }
+  }
+}
+```
+
+Run `omnicaliber check uv.lock`. The rule compares the resolved worker
+version with the declaration. Multiple worker entries leave the check
+incomplete. A script lock such as `rules.py.lock` can join the same group.

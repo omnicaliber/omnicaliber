@@ -22,6 +22,10 @@ const COPIED: &[(&str, &str)] = &[
         include_str!("../../scripts/adr_inventory.py"),
     ),
     (
+        "scripts/benchmark_site.py",
+        "import sys\nsys.exit(sys.argv[1:] != ['--check'])\n",
+    ),
+    (
         "examples/adr-numbering.json",
         include_str!("../../examples/adr-numbering.json"),
     ),

@@ -685,6 +685,8 @@ fn language_rule(threshold: f64) -> Rule {
         "omnicaliber/ubiquitous-language-decision-model",
         serde_json::json!({"language": rules_standard::evaluation::language::LanguagePolicy {
             candidate_contains: Vec::new(),
+            require_match: false,
+            batch_size: 1,
             context_radius: None,
             glossary: "A rule is a reusable definition. A check is one execution of a rule.".into(),
             threshold,
@@ -803,7 +805,7 @@ async fn language_judges_blocks_independently_with_shared_context() {
         }
         assert_eq!(report.findings().len(), 1);
         let finding = &report.findings()[0];
-        assert!(finding.message.ends_with(&format!("{quote:?}")));
+        assert!(finding.message.contains(&format!("{quote:?}")));
         assert_eq!(finding.primary().line, line);
         let start = source.find(fragment).unwrap();
         assert_eq!(finding.primary().span, start..start + fragment.len());
@@ -1422,6 +1424,10 @@ async fn cache_coalesces_concurrent_identical_requests() {
     );
     let report = diagnostics.report();
     let events = report["events"].as_array().unwrap();
+    assert_eq!(events.iter().filter(|e| e["kind"] == "answer").count(), 12);
+    let prices: Vec<_> = events.iter().filter(|e| e["kind"] == "price").collect();
+    assert_eq!(prices.len(), 1);
+    assert_eq!(prices[0]["usd"], 1.0);
     assert_eq!(events.iter().filter(|e| e["kind"] == "attempt").count(), 1);
     assert_eq!(
         events
@@ -2028,6 +2034,8 @@ async fn accounting_attributes_concurrent_rules_retries_and_reuse() {
             "omnicaliber/ubiquitous-language-decision-model",
             serde_json::json!({"language": rules_standard::evaluation::language::LanguagePolicy {
                 candidate_contains: Vec::new(),
+                require_match: false,
+                batch_size: 1,
                 context_radius: None,
                 glossary: "Private glossary.".into(),
                 threshold: 0.9,
@@ -2516,6 +2524,8 @@ async fn structured_execution_keeps_findings_and_remote_failure_attribution() {
             "omnicaliber/ubiquitous-language-decision-model",
             serde_json::json!({"language": LanguagePolicy {
                 candidate_contains: Vec::new(),
+                require_match: false,
+                batch_size: 1,
                 context_radius: None,
                 glossary: "Use snapshot.".into(),
                 threshold: 0.8,
@@ -3331,7 +3341,7 @@ async fn cache_diagnostics_separate_prose_and_threshold_from_submitted_state() {
         if let Some(previous) = &prior {
             assert_eq!(&trace["events"][0]["inputs"], previous);
             assert_eq!(trace["events"][1]["outcome"], "disk_hit");
-            assert_eq!(trace["events"].as_array().unwrap().len(), 2);
+            assert_eq!(trace["events"][2]["kind"], "answer");
         }
         prior = Some(trace["events"][0]["inputs"].clone());
     }
@@ -3596,4 +3606,530 @@ async fn unslop_reuses_only_unchanged_context_and_question_sets() {
     let costs = ledger.report().unwrap();
     assert_eq!(costs.cached_decisions, 2);
     assert_eq!(costs.selections.len(), 5);
+}
+
+#[derive(Default)]
+struct GlossaryBatch(Mutex<Vec<Value>>);
+
+impl DecisionTransport for GlossaryBatch {
+    fn post(&self, request: Value) -> TransportFuture<'_> {
+        let mut calls = self.0.lock().unwrap();
+        calls.push(request);
+        let mut answers = json!({
+            "terminology_1":{"type":"noul","noul":0.91},
+            "terminology_2":{"type":"noul","noul":0.1},
+            "terminology_3":{"type":"noul","noul":0.99}
+        });
+        match calls.len() {
+            1 => {
+                answers.as_object_mut().unwrap().remove("terminology_2");
+            }
+            2 => answers["terminology_2"]["noul"] = json!("bad"),
+            _ => {}
+        }
+        Box::pin(async move {
+            let body = json!({"answers":answers}).to_string().into_bytes();
+            Ok(DecisionResponse {
+                status: 200,
+                retry_after: None,
+                body: Box::pin(async move { Some(body) }),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn language_batches_keep_siblings_and_cache_only_complete_answers() {
+    let id = "omnicaliber/ubiquitous-language-decision-model";
+    let host = Arc::new(GlossaryBatch::default());
+    let directory = CacheDirectory::new();
+    let ledger = account(20.0, false);
+    let client = OpenRouter::with_transport(OpenRouterConfig::default(), host.clone(), "test")
+        .unwrap()
+        .with_cache(directory.open("batch").await)
+        .with_account(ledger.clone())
+        .unwrap();
+    let rule = common::rule(
+        id,
+        json!({"language":{"glossary":"Use catalog.","batch_size":3,
+        "candidate_contains":["registry"],"threshold":0.9}}),
+    );
+    for (context, expected_calls, failures) in [
+        ("Definition", 1, 1),
+        ("Definition", 2, 1),
+        ("Definition", 3, 0),
+        ("Definition", 3, 0),
+        ("Changed", 4, 0),
+    ] {
+        let source = format!(
+            "{context}.\n\n<!-- omnicaliber-disable-next-line {id} -->\nHidden registry.\n\nFirst registry. Second registry. Third registry."
+        );
+        let report = evaluated_report(
+            lint_async(
+                &Document::parse(&source),
+                std::slice::from_ref(&rule),
+                Services::new(Some(&client)),
+                &Cancellation::default(),
+            )
+            .await,
+        );
+        assert_eq!(report.execution_errors().len(), failures);
+        assert_eq!(
+            report
+                .findings()
+                .iter()
+                .map(|f| &source[f.primary().span.clone()])
+                .collect::<Vec<_>>(),
+            ["First registry.", "Third registry."]
+        );
+        let calls = host.0.lock().unwrap();
+        assert_eq!(calls.len(), expected_calls);
+        assert_eq!(calls[0]["questions"].as_object().unwrap().len(), 3);
+        assert_eq!(
+            calls[0]["state"]["sentences"],
+            json!([
+                "Definition.",
+                "First registry.",
+                "Second registry.",
+                "Third registry."
+            ])
+        );
+    }
+    let costs = ledger.report().unwrap();
+    assert_eq!(costs.cached_decisions, 1);
+    assert_eq!(costs.entries.len(), 4);
+    assert_eq!(costs.selections[0].question_counts["terminology"], 3);
+}
+
+#[tokio::test]
+async fn language_batch_plan_counts_requests_and_rejects_ambiguous_windows() {
+    let id = "omnicaliber/ubiquitous-language-decision-model";
+    let options = |size: u8| json!({"language":{"glossary":"Use catalog.","threshold":0.9,"batch_size":size}});
+    for size in [0, 9] {
+        assert!(common::registry().configure(id, options(size)).is_err());
+    }
+    let mut window = options(2);
+    window["language"]["context_radius"] = json!(1);
+    assert!(common::registry().configure(id, window).is_err());
+    let ledger = account(0.0, true);
+    let host = Arc::new(GlossaryBatch::default());
+    let client = OpenRouter::with_transport(OpenRouterConfig::default(), host.clone(), "test")
+        .unwrap()
+        .with_account(ledger.clone())
+        .unwrap();
+    let report = lint_async(
+        &Document::parse("First sentence. Second sentence. Third sentence."),
+        &[common::rule(id, options(2))],
+        Services::new(Some(&client)),
+        &Cancellation::default(),
+    )
+    .await;
+    assert!(report.artifacts()[0].execution_errors().is_empty());
+    assert!(host.0.lock().unwrap().is_empty());
+    let costs = ledger.report().unwrap();
+    assert_eq!(costs.entries.len(), 2);
+    assert_eq!(costs.selections[0].selected, 3);
+}
+
+#[tokio::test]
+async fn language_batch_budget_refusal_leaves_every_target_incomplete() {
+    let id = "omnicaliber/ubiquitous-language-decision-model";
+    let ledger = account(0.0, false);
+    let host = Arc::new(GlossaryBatch::default());
+    let client = OpenRouter::with_transport(OpenRouterConfig::default(), host.clone(), "test")
+        .unwrap()
+        .with_account(ledger.clone())
+        .unwrap();
+    let rule = common::rule(
+        id,
+        json!({"language":{"glossary":"Use catalog.","threshold":0.9,"batch_size":4}}),
+    );
+    let report = evaluated_report(
+        lint_async(
+            &Document::parse("First sentence. Second sentence."),
+            &[rule],
+            Services::new(Some(&client)),
+            &Cancellation::default(),
+        )
+        .await,
+    );
+    assert!(host.0.lock().unwrap().is_empty());
+    assert_eq!(report.execution_errors().len(), 2);
+    let costs = ledger.report().unwrap();
+    assert_eq!(costs.budget_skipped, 1);
+    assert_zero_spend(&costs);
+}
+
+const TABLE: &str = include_str!("../examples/docs/glossary/table.md");
+
+#[tokio::test]
+async fn table_glossary_costs_and_evidence() {
+    use omnicaliber_core::reporting::{Detail, write_diagnostic};
+    for (size, calls) in [(1, 3), (2, 2), (3, 1)] {
+        for plan in [true, false] {
+            let expected = if plan { 0 } else { calls };
+            let (url, requests, worker) = server(vec![(200, "", json!("echo")); expected]);
+            let ledger = account(5.0, plan);
+            let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url)
+                .unwrap()
+                .with_account(ledger.clone())
+                .unwrap();
+            let rule = common::rule(
+                "omnicaliber/ubiquitous-language-decision-model",
+                json!({"language":{"glossary":"Use rule suite for a crate.", "threshold":0.9,
+                    "candidate_contains":["rule package"], "batch_size":size}}),
+            );
+            let run = lint_async(
+                &Document::parse(TABLE),
+                &[rule],
+                Services::new(Some(&client)),
+                &Cancellation::default(),
+            )
+            .await;
+            worker.join().unwrap();
+            let report = &run.artifacts()[0];
+            assert!(
+                report.execution_errors().is_empty(),
+                "{:?}",
+                report.execution_errors()
+            );
+            let costs = ledger.report().unwrap();
+            assert_eq!(costs.selections[0].selected, 3);
+            assert_eq!(costs.selections[0].excluded, 7);
+            assert_eq!(costs.entries.len(), calls);
+            assert!(
+                (costs.estimated_usd - f64::from(u32::try_from(calls).unwrap())).abs()
+                    < f64::EPSILON
+            );
+            let requests = requests.lock().unwrap();
+            assert_eq!(requests.len(), expected);
+            if plan {
+                continue;
+            }
+            for request in requests.iter() {
+                let state = request["state"].to_string();
+                assert!(!state.contains("src"), "{state}");
+                assert!(
+                    state.contains("Project")
+                        && state.contains("A | B")
+                        && state.contains("This rule suite")
+                );
+                assert!(!state.contains("---"));
+            }
+            assert_eq!(
+                report
+                    .findings()
+                    .iter()
+                    .map(|f| f.primary().line)
+                    .collect::<Vec<_>>(),
+                [3, 4, 5]
+            );
+            let finding = &report.findings()[0];
+            assert_eq!(finding.primary().column, 14);
+            assert_eq!(finding.primary().excerpt, "A ");
+            let excerpt = "A **rule package** checks `src` files";
+            assert!(finding.message.contains(excerpt));
+            assert!(
+                finding
+                    .fragments()
+                    .iter()
+                    .all(|f| !f.excerpt.contains("src"))
+            );
+            assert!(
+                finding
+                    .fragments()
+                    .iter()
+                    .any(|f| f.excerpt == "rule package")
+            );
+            let json = serde_json::to_value(finding).unwrap();
+            assert!(json["message"].as_str().unwrap().contains(excerpt));
+            assert_eq!(json["fragments"][0]["line"], 3);
+            let mut text = Vec::new();
+            write_diagnostic(&mut text, "table.md", finding, Detail::Readable).unwrap();
+            let text = String::from_utf8(text).unwrap();
+            assert!(text.contains("table.md:3:14") && text.contains(excerpt));
+        }
+    }
+}
+
+#[tokio::test]
+async fn table_row_suppression_removes_only_that_rows_context() {
+    let comment = "<!-- omnicaliber-disable-line omnicaliber/ubiquitous-language-decision-model: quoted wording -->";
+    let row = TABLE
+        .lines()
+        .find(|line| line.contains("defines checks"))
+        .unwrap();
+    for source in [
+        TABLE.replace("defines checks", &format!("defines checks {comment}")),
+        TABLE.replace(row, &format!("{row} {comment}")),
+    ] {
+        let (url, requests, worker) = server(vec![(200, "", json!("echo")); 2]);
+        let client =
+            OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
+        let rule = common::rule(
+            "omnicaliber/ubiquitous-language-decision-model",
+            json!({"language":{"glossary":"Use rule suite.", "threshold":0.9,"candidate_contains":["rule package"]}}),
+        );
+        let report = evaluated_report(
+            lint_async(
+                &Document::parse(&source),
+                &[rule],
+                Services::new(Some(&client)),
+                &Cancellation::default(),
+            )
+            .await,
+        );
+        worker.join().unwrap();
+        assert_eq!(
+            report
+                .findings()
+                .iter()
+                .map(|f| f.primary().line)
+                .collect::<Vec<_>>(),
+            [3, 5]
+        );
+        for request in requests.lock().unwrap().iter() {
+            let context = request["state"]["context"].as_str().unwrap();
+            assert!(!context.contains("A | B") && !context.contains("defines checks"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn trailing_enable_restores_checks_after_a_table() {
+    let id = "omnicaliber/ubiquitous-language-decision-model";
+    let source = format!(
+        "<!-- omnicaliber-disable {id}: quoted table -->\n| Key | Value |\n| --- | --- |\n| a | registry | `<!-- omnicaliber-enable {id} -->`\n| b | registry | <!-- omnicaliber-enable {id} -->\n\nOutside registry."
+    );
+    let host = Arc::new(Glossary::default());
+    let client =
+        OpenRouter::with_transport(OpenRouterConfig::default(), host.clone(), "test").unwrap();
+    let report = evaluated_report(
+        lint_async(
+            &Document::parse(&source),
+            &[language_rule(0.9)],
+            Services::new(Some(&client)),
+            &Cancellation::default(),
+        )
+        .await,
+    );
+    assert!(report.execution_errors().is_empty());
+    assert_eq!(
+        report
+            .findings()
+            .iter()
+            .map(|f| f.primary().line)
+            .collect::<Vec<_>>(),
+        [5, 7]
+    );
+    assert_eq!(host.0.lock().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn unslop_paragraph_context_stops_at_markdown_and_html_cells() {
+    use omnicaliber_core::artifacts::text::ProseArtifact;
+    let html = "<table><tr><th>Project</th><th>Description</th></tr>\n<tr><td>Café</td><td>A <b>rule package</b> checks <code>src</code> files</td></tr></table>";
+    let standalone = omnicaliber_core::artifacts::html::Document::parse(html).unwrap();
+    for document in [
+        &Document::parse(TABLE) as &dyn ProseArtifact,
+        &Document::parse(html),
+        &standalone,
+    ] {
+        let (url, requests, worker) = server(vec![(200, "", json!("echo"))]);
+        let client =
+            OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
+        let rule = common::rule(
+            "omnicaliber/unslop-decision-model",
+            json!({"context":"paragraph","detectors":{"puffery":{"candidate_contains":["package checks"]}}}),
+        );
+        let report = evaluated_report(
+            omnicaliber_core::semantic::lint_prose_async(document, &[rule], Some(&client)).await,
+        );
+        worker.join().unwrap();
+        assert!(report.execution_errors().is_empty());
+        let requests = requests.lock().unwrap();
+        let state = &requests[0]["state"];
+        assert_eq!(state["context"], json!([state["sentence"]]));
+        assert!(
+            state["sentence"]
+                .as_str()
+                .unwrap()
+                .starts_with("A rule package checks")
+        );
+        assert!(!state.to_string().contains("src"));
+    }
+}
+
+const TERMINOLOGY: &str = "omnicaliber/ubiquitous-language-decision-model";
+
+#[tokio::test]
+async fn reference_glossary_preserves_sections_evidence_and_independent_findings() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let terms = root.join("spec.md");
+    let target = root.join("review.md");
+    let config = root.join("policy.json");
+    let model = Arc::new(Glossary::default());
+    let client = OpenRouter::with_transport(OpenRouterConfig::default(), model.clone(), "test")
+        .unwrap()
+        .with_account(account(100., false))
+        .unwrap();
+    let run = |glossary: Value| {
+        let config = config.clone();
+        let target = target.clone();
+        let client = client.clone();
+        async move {
+            let policy = common::only(json!({"sources":{"terms":"spec.md"},"rules":{
+                TERMINOLOGY:{"options":{"language":{"glossary":glossary,"threshold":0.9}}},
+                "omnicaliber/no-em-dash":{}
+            }}));
+            fs::write(&config, policy.to_string()).unwrap();
+            common::Checker::load(common::registry(), &config)
+                .unwrap()
+                .with_models(client)
+                .run(&[target], &[], false, &Cancellation::default())
+                .await
+                .unwrap()
+        }
+    };
+    let section = json!({"source":"terms","section":"Terms"});
+    let text = "Use the registry\u{2014}today.";
+    fs::write(&target, text).unwrap();
+    for bad in [
+        None,
+        Some(&b""[..]),
+        Some(b"\xff"),
+        Some(b"# Terms\n  \n# Other\nsecret"),
+        Some(b"# Other\nsecret"),
+        Some(b"# Terms\nA\n# Terms\nB"),
+    ] {
+        if let Some(bytes) = bad {
+            fs::write(&terms, bytes).unwrap();
+        }
+        let report = run(section.clone()).await;
+        assert!(!report.artifacts()[0].failures().is_empty(), "{report:?}");
+        assert_eq!(report.artifacts()[0].findings().len(), 1);
+    }
+    assert!(model.0.lock().unwrap().is_empty());
+    let body = "Only in reports, use catalog.\n### Exceptions\nKeep Registry in product names.\n";
+    let source = format!("# Secret\nprivate\n## **Terms**\n{body}## Unrelated\nprivate");
+    fs::write(&terms, &source).unwrap();
+    let report = run(section).await;
+    let artifact = &report.artifacts()[0];
+    assert!(artifact.failures().is_empty(), "{report:?}");
+    assert_eq!(artifact.findings().len(), 2);
+    assert!(artifact.path().ends_with("review.md"));
+    let evidence = &report.details().unwrap()["reference_views"][0];
+    assert_eq!(evidence["file"], "spec.md");
+    let span = &evidence["spans"][0];
+    let range: std::ops::Range<usize> = serde_json::from_value(span.clone()).unwrap();
+    assert_eq!(&source[range], body);
+    assert_eq!(model.0.lock().unwrap()[0]["glossary"], body);
+    let whole = run(json!({"source":"terms"})).await;
+    assert!(whole.artifacts()[0].failures().is_empty());
+    assert_eq!(model.0.lock().unwrap()[1]["glossary"], source);
+}
+
+#[tokio::test]
+async fn reference_glossary_collects_once_per_run_and_prices_the_actual_requests() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for name in ["glossary.json", "glossary-policy.json", "glossary.txt"] {
+        fs::copy(repo.join("examples/plugins").join(name), root.join(name)).unwrap();
+    }
+    let script = include_str!("../examples/plugins/glossary.py").replace(
+        "    offset = 0",
+        "    open(__file__ + '.calls','a').write('x')\n    offset = 0",
+    );
+    fs::write(
+        root.join("glossary.py"),
+        format!(
+            "import sys\nsys.path.insert(0,{})\n{script}",
+            json!(repo.join("python"))
+        ),
+    )
+    .unwrap();
+    let config = root.join("glossary-policy.json");
+    let mut policy: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    policy["semantic_views"]["alias"] = policy["semantic_views"]["catalog"].clone();
+    let mut options = policy["rules"][TERMINOLOGY].clone();
+    options["options"]["language"]["glossary"]["view"] = json!("alias");
+    policy["overrides"] = json!([{"files":["b.md"], "rules":{TERMINOLOGY:options}}]);
+    fs::write(&config, policy.to_string()).unwrap();
+    let targets = ["a.md", "b.md"].map(|file| {
+        let path = root.join(file);
+        fs::write(&path, format!("Use the registry in {file} today.")).unwrap();
+        path
+    });
+    let model = Arc::new(Glossary::default());
+    let storage = CacheDirectory::new();
+    let client = OpenRouter::with_transport(OpenRouterConfig::default(), model.clone(), "test")
+        .unwrap()
+        .with_cache(storage.open("reference").await);
+    let checker = common::Checker::load(common::registry(), &config).unwrap();
+    let plan = account(100., true);
+    let estimate = checker
+        .with_models(client.clone().with_account(plan.clone()).unwrap())
+        .run(&targets, &[], true, &Cancellation::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        estimate.completion(),
+        omnicaliber_core::execution::run_results::Completion::Planned,
+        "{estimate:?}"
+    );
+    assert_eq!(plan.report().unwrap().entries.len(), 2);
+    assert!(model.0.lock().unwrap().is_empty());
+    assert_ne!(
+        estimate.artifacts()[0].target_selections()[0].configuration,
+        estimate.artifacts()[1].target_selections()[0].configuration
+    );
+    let provider = root.join("glossary.py");
+    let code = fs::read_to_string(&provider).unwrap();
+    fs::write(provider, format!("{code}\n# New provider revision\n")).unwrap();
+    let ledger = account(100., false);
+    let checker = common::Checker::load(common::registry(), &config)
+        .unwrap()
+        .with_models(client.with_account(ledger.clone()).unwrap());
+    let terms = root.join("glossary.txt");
+    for (iteration, expected) in [2, 2, 4, 4].into_iter().enumerate() {
+        if iteration == 2 {
+            fs::write(&terms, "Catalog\tOnly for hardware.\n").unwrap();
+        }
+        if iteration == 3 {
+            fs::write(&terms, "Catalog\tValid.\nIncomplete\n").unwrap();
+        }
+        let report = checker
+            .run(&targets, &[], false, &Cancellation::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("glossary.py.calls"))
+                .unwrap()
+                .len(),
+            iteration + 2
+        );
+        assert_eq!(model.0.lock().unwrap().len(), expected);
+        for file in report.artifacts() {
+            assert_eq!(!file.failures().is_empty(), iteration == 3, "{report:?}");
+        }
+        if iteration == 0 {
+            assert_ne!(
+                estimate.details().unwrap()["reference_views"][0]["identity"],
+                report.details().unwrap()["reference_views"][0]["identity"]
+            );
+            assert_eq!(ledger.report().unwrap().entries.len(), 2);
+            assert_eq!(
+                ledger.report().unwrap().estimated_usd,
+                plan.report().unwrap().estimated_usd
+            );
+        }
+    }
+    assert_eq!(
+        model.0.lock().unwrap()[2]["glossary"],
+        "Catalog: Only for hardware."
+    );
 }

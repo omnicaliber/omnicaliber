@@ -41,6 +41,8 @@ fn every_provider_gated_prose_rule_fails_loud_without_its_capability() {
                 "omnicaliber/ubiquitous-language-decision-model",
                 serde_json::json!({"language": LanguagePolicy {
                     candidate_contains: Vec::new(),
+                    require_match: false,
+                    batch_size: 1,
                     context_radius: None,
                     glossary: "Use customer for a buyer.".into(),
                     threshold: 0.5,

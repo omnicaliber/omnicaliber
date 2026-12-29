@@ -34,7 +34,9 @@ findings and exits 2.
 
 Use `--output-format text` for the built-in text reporter, `omnicaliber describe`
 to see plugin versions and effective rule options, or `--plan` to report selected
-work without running adapters, rules, or the reporter. Planning needs a
+work. Estimates run adapters, deterministic rules and input planning. Trust
+the commands as you would for a check. The host skips model callbacks and
+the reporter. Planning needs a
 `--budget` file, even when no rule calls a model.
 
 ```sh
@@ -225,7 +227,7 @@ show the same suite before and after the change.
 For a file-set rule, supply the whole set as `files` and include the primary
 `path` in each expectation. The [two-rule suite](../file-sets/rules.cases.json)
 shows how to test workflows and a flag registry under one configuration.
-The [walkthrough](../file-sets/README.md#test-both-rules-in-one-suite) explains
+The [walkthrough](../file-sets/README.md#test-the-rules-in-one-suite) explains
 which workflow gets the finding.
 
 The same case table runs against the Python, Rust, and JavaScript workers,
@@ -346,6 +348,46 @@ The host does not install dependencies, search packages, or resolve version
 ranges. Commit the package manager's lockfile and install dependencies before
 running lint. A version pin checks metadata; it is not a signature or content
 checksum.
+
+### Report which targets you checked
+
+Choose the unit your rule tests and document it beside the selector.
+A rule that checks every link examines zero targets on a page without
+links. A rule that asks whether the page has a link examines one page
+and can report a missing link. Comparing two empty lists also counts as
+one comparison if the rule tested the lists as a whole.
+
+In Python, call `document.report_targets(count)` once per check. See
+[the model example](model_observation.py) for a file-wide check that
+counts a cached answer. On the wire, return `targets_examined` alongside
+`findings` in the result for each export. For example, a link rule can
+return either of these results.
+
+| Result                                 | Meaning                       |
+| -------------------------------------- | ----------------------------- |
+| `{"targets_examined":0,"findings":[]}` | The selector found no links.  |
+| `{"targets_examined":3,"findings":[]}` | The rule checked three links. |
+
+Omit the count when unknown. If a read or evaluation failed, report
+`errors` and keep any reliable count and independent findings. Never infer
+a count from requests, charges or findings. A refused request can leave a
+selected target unevaluated. Discovery and input selection examine no targets.
+See [how workers count targets](../../docs/requirements/rules.md#how-workers-count-targets).
+
+Allow empty selections by default. If the policy needs a nonempty
+selection, declare a boolean `require_match` in the selector's options
+schema and check it in the worker. Report an error for an unmet requirement
+so the command exits 2. Document whether the requirement applies to each
+file or to a collection. A document worker sees one call at a time. For a
+minimum across files, use a file-set comparison with complete membership.
+The host doesn't apply built-in selector options to worker results.
+
+Test a valid empty selection, a populated clean check, a violation and a
+failed input. Check `worker_targets` with `--rule-coverage`. The host
+reports completed document worker coverage as `unknown` because it cannot
+verify the count. An empty `expect` in `plugin test-suite` checks findings.
+A [project policy test](../../docs/requirements/rules.md#project-policy-tests)
+with `lines: []` also requires a positive count for that file.
 
 ## Select rules
 
@@ -650,8 +692,8 @@ operands, extraction errors, timeouts, and cancellation remain errors, with exit
 Each plan allows 32 inputs and 128 total scalar selectors, with 16384 selector
 bytes and 64 bytes per name. Source captures use `source_memory_mib`; each request
 and each answer is limited to 8 MiB. Workers are trusted local programs, not
-sandboxed plugins. `omnicaliber describe` and `--plan` do not launch them, so dynamic
-requirements remain unresolved in those modes. See the
+sandboxed plugins. `omnicaliber describe` leaves dynamic requirements
+unresolved. Use `--plan` to exercise input planning. See the
 [golden contract](../../docs/requirements/rules.md#bounded-worker-planning).
 
 ## Code-first business checks
@@ -857,9 +899,9 @@ both sources; unsupported or ambiguous promises leave the check incomplete.
 Preview selected coverage without credentials or paid calls:
 
 ```sh
-cargo run --locked -p omnicaliber-cli -- check \
+PYTHONPATH=python cargo run --locked -p omnicaliber-cli -- check \
   --config examples/plugins/proposal-policy.json --plan \
-  examples/plugins/proposal-contradiction.json
+  --budget examples/plugins/proposal-budget.json5 examples/plugins/proposal-contradiction.json
 ```
 
 To evaluate, configure the workspace decision model and `OPENROUTER_API_KEY`.
@@ -961,3 +1003,30 @@ The example code defines the prompts and thresholds.
 illustrate fixed-input and planning exchanges for authors implementing another
 language's SDK. They are low-level protocol examples. Adapters and reporters also
 retain their own protocol handling; this invocation API is for named-input rules.
+
+## Read a tab-separated glossary
+
+[The policy](glossary-policy.json) binds `"glossary": {"view": "catalog"}`
+to the `reference` role of `terms/read`. The [manifest](glossary.json)
+declares string facts for `omnicaliber/glossary@1`. Each row in
+[glossary.txt](glossary.txt) pairs a term with guidance.
+[The worker](glossary.py) keeps the exception for vendor names and points
+each definition back to its row. A malformed row fails the lookup.
+
+Run these plans from the repository root after building the CLI. Each plan
+checks the same tutorial. The first reads the project's adopted glossary.
+The second selects one section of the terms page. The third starts the
+Python worker. None calls a model.
+
+```sh
+for policy in examples/ubiquitous-language.json \
+  examples/docs/glossary/section.json examples/plugins/glossary-policy.json
+do
+  PYTHONPATH="$PWD/python" target/debug/omnicaliber check --no-env-file \
+    --config "$policy" --budget examples/budget.json5 --plan \
+    docs-site/src/content/docs/tutorials/first-check.md
+done
+```
+
+Review the selected text and the example prices before removing `--plan`.
+A live check sends definitions and reviewed prose to the configured model.

@@ -1503,13 +1503,13 @@
         "Exception": {
           "anyOf": [
             {
-              "type": "string"
+              "$ref": "#/$defs/options:omnicaliber~1name-sets/$defs/Name"
             },
             {
               "additionalProperties": false,
               "properties": {
                 "name": {
-                  "type": "string"
+                  "$ref": "#/$defs/options:omnicaliber~1name-sets/$defs/Name"
                 },
                 "reason": {
                   "type": "string"
@@ -1520,6 +1520,19 @@
                 "reason"
               ],
               "type": "object"
+            }
+          ]
+        },
+        "Name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ]
         },
@@ -1554,6 +1567,30 @@
             {
               "additionalProperties": false,
               "properties": {
+                "items_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "items_at"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "keys_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "keys_at"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
                 "keys": {
                   "type": "string"
                 }
@@ -1577,8 +1614,12 @@
               "type": "array"
             },
             "file": {
-              "description": "Slash-separated path from the checkout root.",
+              "description": "Checkout path or a group such as `specs/*.md`.",
               "type": "string"
+            },
+            "require_match": {
+              "description": "Require at least one distinct name on this side.",
+              "type": "boolean"
             },
             "select": {
               "$ref": "#/$defs/options:omnicaliber~1name-sets/$defs/Selector"
@@ -1993,10 +2034,31 @@
     },
     "options:omnicaliber/ubiquitous-language-decision-model": {
       "$defs": {
+        "Glossary": {
+          "anyOf": [
+            {
+              "description": "Definitions written in the policy.",
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/options:omnicaliber~1ubiquitous-language-decision-model/$defs/Reference",
+              "description": "Definitions supplied by the host for this run."
+            }
+          ],
+          "description": "Project definitions and their qualifications."
+        },
         "LanguagePolicy": {
           "additionalProperties": false,
           "description": "Glossary text and the minimum model score that produces a finding.",
           "properties": {
+            "batch_size": {
+              "default": 1,
+              "description": "Maximum sentences per full-context request. One disables batching.",
+              "format": "uint8",
+              "maximum": 8,
+              "minimum": 1,
+              "type": "integer"
+            },
             "candidate_contains": {
               "description": "Judge only sentences containing any listed substring, ignoring case.",
               "items": {
@@ -2014,8 +2076,12 @@
               ]
             },
             "glossary": {
-              "description": "Definitions and exceptions supplied by the project.",
-              "type": "string"
+              "$ref": "#/$defs/options:omnicaliber~1ubiquitous-language-decision-model/$defs/Glossary",
+              "description": "Definitions and exceptions supplied by the project."
+            },
+            "require_match": {
+              "description": "Require a matching sentence across the files checked with these options.",
+              "type": "boolean"
             },
             "threshold": {
               "description": "Inclusive threshold in (0, 1]; this score is not calibrated confidence.",
@@ -2028,6 +2094,46 @@
             "threshold"
           ],
           "type": "object"
+        },
+        "Reference": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "description": "A named source, optionally restricted to a Markdown section.",
+              "properties": {
+                "section": {
+                  "description": "Exact decoded heading outside containers.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "source": {
+                  "description": "Name in the configuration's sources map.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "An explicitly bound semantic provider.",
+              "properties": {
+                "view": {
+                  "description": "Name in the configuration's semantic views.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "view"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "How the project supplies complete reference text."
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2118,6 +2224,10 @@
               },
               "type": "array"
             },
+            "require_match": {
+              "description": "Require a matching sentence across the files checked with these options.",
+              "type": "boolean"
+            },
             "threshold": {
               "description": "Count a match at or above this score. Omit to keep the detector default.",
               "format": "double",
@@ -2147,6 +2257,10 @@
             "object",
             "null"
           ]
+        },
+        "require_match": {
+          "description": "Require a matching sentence across the files checked with these options.",
+          "type": "boolean"
         }
       },
       "title": "Options",

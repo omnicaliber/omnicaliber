@@ -140,7 +140,7 @@ struct Arguments {
     /// Read JSON5 prices. Checks summarize requests and cost on stderr even with --quiet.
     #[arg(long, value_name = "FILE.json5")]
     budget: Option<PathBuf>,
-    /// Estimate selected remote work without API calls or credentials. Requires --budget.
+    /// Estimate model costs without host model calls. Runs configured workers. Requires --budget.
     #[arg(long, requires = "budget", conflicts_with_all = ["baseline", "write_baseline", "accounting_report"])]
     plan: bool,
     /// With --plan, estimate savings from reusing files unchanged since this Git commit.
@@ -241,7 +241,7 @@ struct Arguments {
     #[arg(long, value_name="FILE", requires="trace_salt", conflicts_with_all=["no_cache","plan","enabled"])]
     #[arg(group = "study")]
     decision_trace: Option<PathBuf>,
-    /// Write private view and decision diagnostics for one file.
+    /// Write private diagnostics for rule evaluations, views and decisions.
     #[arg(long,value_name="FILE",requires="trace_salt",conflicts_with_all=["plan","enabled","fix","fix_dry_run","decision_trace"])]
     #[arg(group = "study")]
     cache_diagnostics: Option<PathBuf>,
@@ -470,6 +470,7 @@ async fn run(command: plugin_cli::Command) -> Result<u8, String> {
             budget,
             case,
             list,
+            verbose,
             fresh_trials,
             trial_json,
         } => project_tests::run(
@@ -477,6 +478,7 @@ async fn run(command: plugin_cli::Command) -> Result<u8, String> {
             budget,
             case.as_deref(),
             list,
+            verbose,
             fresh_trials,
             trial_json,
         )
@@ -600,14 +602,14 @@ async fn lint_cached(
     let Some(path) = &args.cache_diagnostics else {
         return Box::pin(lint_once(args, selected, cwd, network)).await;
     };
-    let [input] = selected.inputs.as_slice() else {
-        return Err("--cache-diagnostics requires exactly one input".into());
-    };
+    let mut names: Vec<_> = selected.inputs.iter().map(RunInput::key).collect();
+    names.sort_unstable();
+    let scope = serde_json::json!(names).to_string();
     let salt = std::fs::read(args.trace_salt.as_ref().ok_or("missing trace salt")?)
         .map_err(|_| "cannot read trace salt")?
         .try_into()
         .map_err(|_| "trace salt must contain 32 bytes")?;
-    let diagnostics = omnicaliber_core::cache_diagnostics::Diagnostics::new(salt, input.key());
+    let diagnostics = omnicaliber_core::cache_diagnostics::Diagnostics::new(salt, &scope);
     let mut options = std::fs::OpenOptions::new();
     options.create_new(true).write(true);
     #[cfg(unix)]
@@ -867,19 +869,54 @@ fn audit_comparison_files(
             }
         };
         for (index, pair) in pairs.iter().enumerate() {
+            let groups = pair
+                .each_ref()
+                .map(|pattern| checkout.audit_members(pattern));
             let mut active = false;
-            for path in pair {
-                match config.uses_rule_options(&root.join(path), ID, source) {
-                    Ok(applies) => active |= applies,
-                    Err(error) => notes.error(error),
+            for (pattern, paths) in pair.iter().zip(&groups) {
+                let Ok(paths) = paths else {
+                    // The failed listing might contain the only applicable override.
+                    active = true;
+                    continue;
+                };
+                let candidates = if paths.is_empty() {
+                    std::slice::from_ref(pattern)
+                } else {
+                    paths.as_slice()
+                };
+                for path in candidates {
+                    match config.uses_rule_options(&root.join(path), ID, source) {
+                        Ok(applies) => active |= applies,
+                        Err(error) => notes.error(error),
+                    }
                 }
             }
             if active {
-                for (side, path) in ["left", "right"].into_iter().zip(pair) {
-                    if let Err(error) = check_comparison_file(root, path, &mut directories) {
+                for ((side, pattern), paths) in ["left", "right"].into_iter().zip(pair).zip(groups)
+                {
+                    let mut failure = |path: &str, error: String| {
                         notes.error(format!(
                             "{prefix}{ID} comparisons[{index}].{side}.file {path:?}: {error}"
                         ));
+                    };
+                    match paths {
+                        Err(error) => failure(pattern, error),
+                        Ok(paths) if paths.is_empty() => failure(pattern, "no files match".into()),
+                        Ok(paths)
+                            if paths.len()
+                                > omnicaliber_core::execution::linked_source::MAX_LINKED_FILES =>
+                        {
+                            failure(pattern, "too many files".into());
+                        }
+                        Ok(paths) => {
+                            for path in paths {
+                                if let Err(error) =
+                                    check_comparison_file(root, &path, &mut directories)
+                                {
+                                    failure(&path, error);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1020,7 +1057,7 @@ async fn fix_or_check(
     } else {
         interruptible(
             &cancel,
-            check_run(prepared, network, settings, presentation)?,
+            check_run(args, prepared, network, settings, presentation)?,
         )
         .await
     }
@@ -1028,12 +1065,17 @@ async fn fix_or_check(
 
 /// Set up the check of each file, and return its work, which prints as it goes.
 fn check_run(
+    args: &Arguments,
     PreparedRun { plan, models }: PreparedRun,
     network: Network,
     settings: RunSettings,
     presentation: &Presentation,
 ) -> Result<impl Future<Output = Result<RunOutcome, String>>, String> {
     let streams = presentation.streams(plan.host());
+    let evaluations = args
+        .diagnostics
+        .as_ref()
+        .map(|d| d.evaluations(&plan, args.format.as_deref()));
     let planning = settings.planning;
     let run = Run::new(plan, models.into_services(network), settings)?;
     Ok(Box::pin(async move {
@@ -1042,6 +1084,9 @@ fn check_run(
             .check(print_file(presentation, streams, planning, &mut groups))
             .await;
         groups.print(presentation.verbose);
+        if let (Some(record), Ok(outcome)) = (evaluations, &result) {
+            record(&outcome.report);
+        }
         result
     }))
 }
@@ -1418,7 +1463,7 @@ enum AccountingOutput<'a> {
     SessionLedger,
     Check {
         unpriced: &'a std::collections::BTreeMap<String, usize>,
-        file_sets: &'a [omnicaliber_core::execution::run_results::FileSetRecord],
+        run: &'a RunReport,
         git_baseline: Option<&'a git_plan::GitBaseline>,
     },
 }
@@ -1431,7 +1476,7 @@ impl<'a> AccountingOutput<'a> {
     ) -> Self {
         Self::Check {
             unpriced,
-            file_sets: report.file_sets(),
+            run: report,
             git_baseline,
         }
     }
@@ -1568,13 +1613,17 @@ async fn write_accounting(
         if args.plan
             && let AccountingOutput::Check {
                 unpriced,
-                file_sets,
+                run,
                 git_baseline,
             } = output
         {
             mark_unpriced(&mut report, unpriced);
-            if !file_sets.is_empty() {
-                report["file_sets"] = serde_json::json!(file_sets);
+            let selections = run.selection_totals();
+            if !selections.is_empty() {
+                report["target_selections"] = serde_json::json!(selections);
+            }
+            if !run.file_sets().is_empty() {
+                report["file_sets"] = serde_json::json!(run.file_sets());
             }
             if let Some(baseline) = git_baseline {
                 report["git_baseline"] = serde_json::json!({"commit": baseline.commit,
@@ -2209,9 +2258,10 @@ async fn prepare_run(
     loaded: Option<(Config, PathBuf)>,
     account: Option<&omnicaliber_core::accounting::Account>,
     cache: &model_services::SharedCache,
-    fixture: Option<(&Texts, &project_tests::Policy<'_>)>,
+    fixture: Option<(&Texts, &project_tests::Policy<'_>, &[String])>,
 ) -> Result<PreparedRun, String> {
-    let (host, providers, search, fixture) = if let Some((texts, policy)) = fixture {
+    let selected = fixture.map_or(args.selected.as_slice(), |(_, _, rules)| rules);
+    let (host, providers, search, fixture) = if let Some((texts, policy, _)) = fixture {
         (
             policy.workers.case_host()?,
             policy.providers.clone(),
@@ -2249,7 +2299,7 @@ async fn prepare_run(
     let request = PlanRequest {
         inputs: inputs.to_vec(),
         arguments: Some(&requested),
-        selected: &args.selected,
+        selected,
         // A planning run previews model spend, so it offers only the services
         // that it can price. A rule that needs another one has nothing to
         // preview, and must not reach the network during a dry run (ADR 0028).
@@ -2264,6 +2314,7 @@ async fn prepare_run(
         },
         shows_skips: true,
         reject: match args.selection {
+            _ if fixture.is_some() && !selected.is_empty() => Reject::PolicyCase,
             Selection::Strict => Reject::Plan,
             Selection::Configured => Reject::SkipDisabled,
         },
@@ -3021,7 +3072,7 @@ omnicaliber rule list
 omnicaliber run-diff <old> <new> output-format=text|json
 omnicaliber server allow-config-commands root
 omnicaliber suggest <files> budget cache cache-namespace config env-file generation-config max-candidates model no-env-file no-ignore output-format=text|json plan rule
-omnicaliber test <suite> budget case fresh-trials list trial-json"
+omnicaliber test <suite> budget case fresh-trials list trial-json verbose"
         );
     }
 

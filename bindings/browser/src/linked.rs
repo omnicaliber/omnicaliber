@@ -4,8 +4,8 @@ use omnicaliber_core::{
     execution::{
         Services,
         linked_source::{
-            Linked, LinkedFiles, LinkedInputs, has_source_facts, linked_file, lint_linked_source,
-            lint_linked_source_async,
+            Linked, LinkedFiles, LinkedInputs, has_source_facts, linked_file, linked_text,
+            lint_linked_source, lint_linked_source_async,
         },
     },
     formats::Format,
@@ -19,6 +19,24 @@ use super::stages::Stage;
 struct Loaded<'a>(&'a super::RunOptions);
 
 impl LinkedFiles for Loaded<'_> {
+    fn members(&self, pattern: &str) -> Result<Vec<String>, String> {
+        use omnicaliber_core::execution::linked_source::{MAX_LINKED_FILES, matches_member};
+        let paths = self
+            .0
+            .files
+            .keys()
+            .map(String::as_str)
+            .chain([checked_path(self.0)])
+            .filter(|path| matches_member(pattern, path))
+            .collect::<std::collections::BTreeSet<_>>();
+        if paths.is_empty() || paths.len() > MAX_LINKED_FILES {
+            return Err(format!(
+                "expected 1 to {MAX_LINKED_FILES} loaded files matching {pattern}"
+            ));
+        }
+        Ok(paths.into_iter().map(str::to_owned).collect())
+    }
+
     fn checks_separately(
         &self,
         path: &str,
@@ -29,6 +47,16 @@ impl LinkedFiles for Loaded<'_> {
     }
 
     fn read(&self, path: &str) -> Linked {
+        self.load(path, linked_file)
+    }
+
+    fn read_document(&self, path: &str) -> Linked {
+        self.load(path, linked_text)
+    }
+}
+
+impl Loaded<'_> {
+    fn load(&self, path: &str, read: fn(&str, &str) -> Linked) -> Linked {
         match self.0.files.get(path) {
             // The playground holds only the files a person loaded, so an
             // absent name says nothing about the repository.
@@ -38,7 +66,7 @@ impl LinkedFiles for Loaded<'_> {
             Some(text) if text.len() > super::MAX_BYTES => {
                 Linked::Unreadable("larger than the 256 KiB UTF-8 limit".into())
             }
-            Some(text) => linked_file(path, text),
+            Some(text) => read(path, text),
         }
     }
 }
@@ -51,18 +79,42 @@ pub(super) fn split(rules: &[Rule]) -> (Vec<Rule>, Vec<Rule>) {
         .partition(|rule| rule.metadata().analysis() == Analysis::LinkedSource)
 }
 
-/// Run the linked-source rules among `rules`, and return the others. Rules run
-/// only when a first-party provider reads the file's comments; other files are
-/// outside their scope, so the rules stay out of the file's coverage.
+pub(super) fn exact_text(rules: &[Rule], options: &super::RunOptions) -> bool {
+    let path = checked_path(options);
+    options.path.is_some()
+        && Format::from_path(path).is_none()
+        && rules
+            .iter()
+            .any(|rule| rule.text_inputs().iter().any(|input| input == path))
+}
+
+fn for_path(rules: &[Rule], options: &super::RunOptions) -> Vec<Rule> {
+    let path = checked_path(options);
+    let fallback = exact_text(rules, options);
+    let supported = has_source_facts(path);
+    rules
+        .iter()
+        .filter(|rule| {
+            (!fallback && rule.metadata().analysis() != Analysis::LinkedSource)
+                || supported
+                || rule.text_inputs().iter().any(|input| input == path)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Run the applicable linked-source rules and return the others.
 pub(super) fn run(
     format: Format,
     source: &str,
     rules: &[Rule],
     options: &super::RunOptions,
 ) -> (Stage, Vec<Rule>) {
-    let (linked, others) = split(rules);
     let path = checked_path(options);
-    if !has_source_facts(path) {
+    let selected = for_path(rules, options);
+    let rules = &selected;
+    let (linked, others) = split(rules);
+    if linked.is_empty() {
         return (Stage::default(), others);
     }
     let files = Loaded(options);
@@ -84,9 +136,11 @@ pub(super) async fn run_with(
     services: Services<'_>,
     cancel: &Cancellation,
 ) -> (Stage, Vec<Rule>) {
-    let (linked, others) = split(rules);
     let path = checked_path(options);
-    if !has_source_facts(path) {
+    let selected = for_path(rules, options);
+    let rules = &selected;
+    let (linked, others) = split(rules);
+    if linked.is_empty() {
         return (Stage::default(), others);
     }
     let files = Loaded(options);

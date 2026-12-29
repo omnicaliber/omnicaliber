@@ -993,43 +993,35 @@ async fn planning_timeout_cancellation_and_duplicate_wire_keys_fail_closed() {
 }
 
 #[tokio::test]
-async fn input_planning_is_not_run_under_plan_and_cancels_in_flight() {
+async fn input_planning_cancels_in_flight_during_cost_estimates_and_checks() {
     let fixture = planning_fixture("marketplace-margin");
     fs::write(fixture.0.join("planning.py"), "from pathlib import Path\nimport time\nPath(__file__).with_suffix('.started').touch()\ntime.sleep(10)\n").unwrap();
     let path = fixture.0.join("input.json");
     let host = fixture.host();
-    let report = host
-        .run(
-            std::slice::from_ref(&path),
-            &[],
-            true,
-            &Cancellation::default(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(report.artifacts()[0].completed(), [""; 0]);
-    assert!(!fixture.0.join("planning.started").exists());
-    fs::write(&path, "{}").unwrap();
-    let cancellation = Cancellation::default();
-    let cancel = async {
-        for _ in 0..1000 {
-            if fixture.0.join("planning.started").exists() {
-                cancellation.cancel();
-                return;
+    for planning in [true, false] {
+        let _ = fs::remove_file(fixture.0.join("planning.started"));
+        fs::write(&path, "{}").unwrap();
+        let cancellation = Cancellation::default();
+        let cancel = async {
+            for _ in 0..1000 {
+                if fixture.0.join("planning.started").exists() {
+                    cancellation.cancel();
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-        panic!("worker did not start");
-    };
-    let paths = [path];
-    let (report, ()) = tokio::join!(host.run(&paths, &[], false, &cancellation), cancel);
-    let report = report.unwrap();
-    assert_eq!(report.gate(), Gate::Error);
-    assert!(
-        report.artifacts()[0].failures()[0]
-            .message
-            .contains("cancelled")
-    );
+            panic!("worker did not start");
+        };
+        let paths = std::slice::from_ref(&path);
+        let (report, ()) = tokio::join!(host.run(paths, &[], planning, &cancellation), cancel);
+        let report = report.unwrap();
+        assert_eq!(report.gate(), Gate::Error);
+        assert!(
+            report.artifacts()[0].failures()[0]
+                .message
+                .contains("cancelled")
+        );
+    }
 }
 
 #[tokio::test]
@@ -2171,6 +2163,27 @@ async fn record_projection_errors_survive_workers_that_omit_them() {
         .run("input.json", r#"{"rows":[{"value":25},{"value":[]}]}"#)
         .await;
     assert_eq!(report.gate(), Gate::Error, "{report:#?}");
+
+    fixture.edit("facts.json", |manifest| {
+        manifest["rules"]["records"]["services"] = json!(["omnicaliber/decisions@1"]);
+    });
+    let estimate = fixture
+        .host()
+        .run(
+            &[fixture.0.join("input.json")],
+            &[],
+            true,
+            &Cancellation::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(estimate.gate(), Gate::Error);
+    assert!(
+        estimate.artifacts()[0]
+            .failures()
+            .iter()
+            .any(|failure| failure.message.contains("selected a collection"))
+    );
 }
 
 fn declarations_fixture() -> Fixture {

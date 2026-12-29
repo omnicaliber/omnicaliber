@@ -3,6 +3,7 @@
   "cases": [
     {
       "name": "exclude the index",
+      "rules": ["omnicaliber/required-sections"],
       "path": "adrs/README.md",
       "text": "## Decision\n\nUse SQLite.",
       "expect": [{ "rule": "omnicaliber/required-sections", "out_of_scope": true }]

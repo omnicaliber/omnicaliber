@@ -15,8 +15,28 @@ use std::{
     path::Path,
 };
 
+// Native bindings run first. Keep only their responses for later aliases and
+// file-set consumers. Each consumer still validates and locates its own facts.
+type Response = Result<Value, String>;
+
+#[derive(Default)]
+pub(super) struct ReferenceCollections(std::sync::Mutex<BTreeMap<String, Response>>);
+
+impl ReferenceCollections {
+    pub(super) fn clear(&self) {
+        self.responses().clear();
+    }
+
+    fn responses(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Response>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// One file of a set, with the inputs that the set requires.
 pub(crate) struct CollectInput<'a> {
+    pub(crate) native_reference: bool,
     pub(crate) view: Option<&'a super::semantic_views::ResolvedView>,
     pub(crate) set: &'a str,
     /// The file's path from the configuration's directory.
@@ -160,7 +180,27 @@ impl Host {
             declarations: input.declarations.cloned(),
             references: input.references.cloned(),
         };
-        let mut result = self.call(worker, request, cancellation, None).await?;
+        let key = view.filter(|_| input.set == "reference").map(|view| {
+            crate::execution::identity::digest(
+                "reference-response",
+                &json!([view.key, input.path, input.snapshot]),
+            )
+        });
+        let responses = &self.inputs.references;
+        let cached = key
+            .as_ref()
+            .and_then(|key| responses.responses().get(key).cloned());
+        let mut result = if let Some(result) = cached {
+            result?
+        } else {
+            let result = self.call(worker, request, cancellation, None).await;
+            if input.native_reference
+                && let Some(key) = key
+            {
+                responses.responses().insert(key, result.clone());
+            }
+            result?
+        };
         let facts = take(&mut result, "facts")
             .ok_or("invalid collect result: a facts array is required")?;
         let mut errors = Vec::new();
@@ -282,6 +322,24 @@ impl Host {
         fingerprint(&files, &self.root, cancellation, &self.digests)
     }
 
+    pub(crate) fn provider_identity(
+        &self,
+        view: &super::semantic_views::ResolvedView,
+        cancellation: &Cancellation,
+    ) -> Result<Value, String> {
+        let provider = &view.binding.provider;
+        let producer = self.plugins.rule_worker(provider)?;
+        let definition = self.rule_definition(provider)?;
+        let mut identity = json!({
+            "binding": view.key,
+            "schema": definition.provides.as_ref().and_then(|cap| producer.manifest.view_schemas.get(cap)),
+            "plugin": self.plugin_facts(producer, cancellation),
+            "manifest": definition,
+        });
+        self.record_implementation(&mut identity, producer, Some(definition), cancellation);
+        Ok(identity)
+    }
+
     /// What a file-set rule's judgments depend on, for baseline matching. The patterns
     /// count and the files that they match don't, so a new file keeps accepted findings.
     pub(crate) fn file_set_identity(
@@ -305,16 +363,7 @@ impl Host {
         });
         self.record_implementation(&mut facts, worker, Some(rule), cancellation);
         for (role, view) in self.bound_views(id.as_str()) {
-            let provider = &view.binding.provider;
-            let producer = self.plugins.rule_worker(provider)?;
-            let definition = self.rule_definition(provider)?;
-            let mut identity = json!({
-                "binding": view.key,
-                "schema": definition.provides.as_ref().and_then(|cap| producer.manifest.view_schemas.get(cap)),
-                "plugin": self.plugin_facts(producer, cancellation),
-                "manifest": definition,
-            });
-            self.record_implementation(&mut identity, producer, Some(definition), cancellation);
+            let identity = self.provider_identity(view, cancellation)?;
             facts["semantic_views"][role] = identity;
         }
         if self.may_use_adapter(id)? {

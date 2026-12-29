@@ -66,7 +66,8 @@ so an editing session cannot spend.
   detection (by extension) and path-scoped configuration. The path identity does
   not require the file to exist on disk.
 - A file with a missing or [unknown extension](cli.md#unknown-extensions) shall
-  get one whole-document error. An `untitled:` buffer with no extension was never
+  get one whole-document error unless a rule declares it as an
+  [exact text input](rules.md#exact-text-inputs). An `untitled:` buffer with no extension was never
   saved, so it shall read as Markdown.
 - [`omnicaliber/sync`](rules.md#synced-values) reads linked files from open
   buffers before the disk, so an unsaved edit to a target is compared. The
@@ -78,7 +79,10 @@ so an editing session cannot spend.
   supports `workspace/diagnostic/refresh`, declared in
   `workspace.diagnostics.refreshSupport`, the server shall send it when a
   buffer opens, changes, or closes and another document's checks can read that
-  file, so the client re-pulls every open document.
+  file, so the client re-pulls every open document. Include plain text and
+  unknown formats because another buffer can name them in a comparison.
+  Refresh even in untrusted workspaces. Built-in comparisons need no
+  external program.
 
 ## Diagnostics
 

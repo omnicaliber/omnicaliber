@@ -393,6 +393,55 @@ fn malformed_group_requirements_keep_valid_pins_from_either_file() {
 }
 
 #[test]
+fn project_lock_compares_the_unique_resolution_from_either_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = "app/uv.lock";
+    let config = common::only(json!({"rules":{"omnicaliber/version-pins":{
+        "options":{"groups":[[PROJECT, lock]]}
+    }}}));
+    let explicit = |member, code| run_config(&dir, &[member], &config, &["--no-ignore"], code);
+    fs::create_dir(dir.path().join("app")).unwrap();
+    fs::write(
+        dir.path().join(PROJECT),
+        "[project]\ndependencies=['omnicaliber-worker==0.17.0']",
+    )
+    .unwrap();
+    let path = dir.path().join(lock);
+    explicit(PROJECT, 2);
+    let package = "[[package]]\nname='OmniCaliber_worker'\nversion='0.17.0'\n";
+    let source = format!(
+        "version=1\n[[package]]\nname='app'\ndependencies=[{{name='omnicaliber-worker'}}]\n{package}"
+    );
+    fs::write(&path, &source).unwrap();
+    for member in [PROJECT, lock] {
+        assert_eq!(
+            explicit(member, 0)["artifacts"].as_array().unwrap().len(),
+            1
+        );
+    }
+    fs::write(&path, source.replace("0.17.0", "0.16.0")).unwrap();
+    for member in [PROJECT, lock] {
+        let report = explicit(member, 1);
+        assert!(
+            findings(&report)[0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("0.16.0 at app/uv.lock:7"),
+            "{report}"
+        );
+    }
+    for invalid in [
+        "[[package".to_owned(),
+        format!("{source}{package}"),
+        source.replace("OmniCaliber_worker", "other"),
+        source.replace("'0.17.0'", "17"),
+    ] {
+        fs::write(&path, invalid).unwrap();
+        explicit(PROJECT, 2);
+    }
+}
+
+#[test]
 fn lock_only_edits_compare_resolved_packages_and_keep_peer_evidence() {
     let dir = tempfile::tempdir().unwrap();
     let lock = "rule.py.lock";

@@ -1,6 +1,9 @@
 //! Evaluate a configured glossary rule against labeled synthetic Markdown cases.
+#[path = "support/decision_cache.rs"]
+mod decision_cache;
 mod support;
 use omnicaliber_core::execution::Services;
+use omnicaliber_core::execution::{reference_view::Collection, run::read_log::ReadLog};
 use std::{error::Error, path::PathBuf, process::ExitCode};
 
 use clap::Parser;
@@ -21,18 +24,31 @@ struct Case {
 }
 
 async fn evaluate(args: Args) -> Result<ExitCode, Box<dyn Error>> {
-    let config: Config = serde_json::from_str(&std::fs::read_to_string(args.config)?)?;
-    let rules = config.select(
+    let config: Config = serde_json::from_str(&std::fs::read_to_string(&args.config)?)?;
+    let host = omnicaliber_core::plugins::Host::load(&support::registry()?, &args.config)?;
+    let mut rules = config.select(
         &support::registry()?,
         &["omnicaliber/ubiquitous-language-decision-model".into()],
     )?;
+    Collection::default()
+        .bind(
+            &host,
+            &mut rules,
+            &ReadLog::default(),
+            &omnicaliber_core::cancellation::Cancellation::default(),
+        )
+        .await;
     dotenvy::dotenv().ok();
     let key = if let Some(variable) = config.decisions.credential_variable() {
         std::env::var(variable)?
     } else {
         String::new()
     };
-    let client = config.decisions.clone().build(&key)?;
+    let client = config
+        .decisions
+        .clone()
+        .build(&key)?
+        .with_cache(decision_cache::open("evaluate-language-v1").await?);
     println!("model: {}", config.decisions.settings.model);
     let mut false_positives = 0;
     let mut missed = 0;

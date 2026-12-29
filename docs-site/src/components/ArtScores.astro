@@ -1,0 +1,96 @@
+---
+import { readFileSync } from 'node:fs';
+
+interface Exhibit {
+  id: string;
+  label?: string;
+  collection?: 'results' | 'comparisons' | 'follow-up';
+}
+interface Props {
+  works: readonly [Exhibit] | readonly [Exhibit, Exhibit];
+}
+const { works } = Astro.props;
+const columns = works.map(({ id, label, collection = 'results' }) => {
+  const data: typeof import('../../public/art/results.json') = JSON.parse(
+    readFileSync(`public/art/${collection}.json`, 'utf8')
+  );
+  const work = data.works.find((item) => item.id === id);
+  if (!work) throw new Error(`Missing artwork ${id}`);
+  return { label, scores: work.scores, threshold: data.threshold };
+});
+const checks = [
+  ['anatomy', 'Bad anatomy'],
+  ['emphasis', 'Unclear focus'],
+  ['contrast', 'Low contrast'],
+  ['balance', 'Poor balance'],
+] as const;
+---
+{Astro.slots.has('images') && <div class:list={['pair', { single: works.length === 1 }]}><slot name="images" /></div>}
+<div class="result">
+  {columns.every(({ scores }) => !scores) ? <p class="incomplete">Check incomplete. Jev returned no scores.</p> : (
+    <table class="art-scores" aria-label="Jev scores">
+      <thead>
+        <tr>
+          <th scope="col">Problem</th>
+          {columns.map(({ label }) => <th scope="col">{label ?? 'Score'}</th>)}
+        </tr>
+      </thead>
+      <tbody>
+        {checks.map(([check, label]) => (
+          <tr>
+            <th scope="row">{label}</th>
+            {columns.map(({ scores, threshold }) => (
+              <td>
+                {scores ? (
+                  scores[check] >= threshold
+                    ? <strong>Warning {scores[check].toFixed(2)}</strong>
+                    : scores[check].toFixed(2)
+                ) : 'Incomplete'}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )}
+  <slot />
+  <slot name="credits" />
+</div>
+<style>
+  .pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: clamp(.65rem, 2vw, 1.5rem);
+    margin-block: 1.25rem;
+  }
+  .single { grid-template-columns: 1fr; max-width: 22rem; margin-inline: auto; }
+  .single :global(figure img) { aspect-ratio: auto; }
+  .pair :global(figure) { margin: 0; }
+  .pair :global(figure a) { display: block; }
+  .pair :global(.square img) { aspect-ratio: 1; }
+  .pair :global(img) {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 4 / 5;
+    object-fit: contain;
+    background: var(--sl-color-gray-6);
+  }
+  .pair :global(figcaption) { margin-top: .4rem; font-weight: 600; font-size: .95rem; }
+  .result :global(small) { display: block; color: var(--sl-color-gray-2); line-height: 1.5; }
+  .result .art-scores {
+    display: table;
+    table-layout: fixed;
+    width: 100%;
+    font-size: .9rem;
+    font-variant-numeric: tabular-nums;
+    margin-block: 1rem;
+  }
+  .art-scores :is(th, td) { text-align: right; padding: .35rem .15rem; vertical-align: middle; }
+  .art-scores th:first-child { text-align: left; }
+  .art-scores tbody th { font-weight: 400; }
+  .art-scores strong { color: var(--sl-color-orange-high); }
+  @media (max-width: 30rem) {
+    .result .art-scores { font-size: .8rem; }
+  }
+</style>

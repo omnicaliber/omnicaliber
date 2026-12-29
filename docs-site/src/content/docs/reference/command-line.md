@@ -209,7 +209,7 @@ These conditions also apply:
 - **Media and baselines.** In 0.10.0, both baseline options allow media that all selected rules skip.
   This includes images, PDFs, DOCX files, audio and website captures.
   If a selected rule needs the media, the CLI exits with code 2 and leaves the baseline unchanged.
-- **Cost estimate.** With `--plan`, the CLI does not check the files. Exit code 0
+- **Cost estimate.** With `--plan`, the CLI hides findings. Exit code 0
   shows only that the CLI made the estimate. `--plan` also requires `--budget`. See
   [Cost estimate](#cost-estimate).
 - **Files that the CLI cannot parse.** An example is a JSON file with comments. The
@@ -348,10 +348,30 @@ omnicaliber check --rule-coverage document.md
 With `--output-format json`, the report includes `rule_coverage` by rule ID.
 Other formats send the summary to standard error. Use `--verbose` for skip details.
 
+### Check what a selector matched
+
+<!-- TODO(release:0.21.0): Verify that selector counts and requirements shipped. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for selector counts and requirements.
+If your release lacks these options, [build the CLI from `main`](/how-to/build-cli/).
+
+Two empty lists can agree even when a pattern no longer matches.
+Use `--rule-coverage` to see how many distinct names each side selected.
+In JSON, look for `target_selections` in the coverage entry for the rule.
+Each artifact also includes its counts without `--rule-coverage`.
+
+For `omnicaliber/name-sets`, put `"require_match": true` beside `file` on each side that needs at least one name.
+If that side selects no names, the check exits with code 2.
+By default, zero matches can give exit code 0.
+An unrelated file still shows `empty` because it starts no comparison.
+
+For a glossary, set `language.require_match` to `true` to require a sentence across files with the same rule options.
+The [sentence counts](#sentence-selection-counts) show how many sentences the filter excluded.
+
 ## Test the project policy
 
 Run `omnicaliber test suite.json`.
-The CLI checks each example with all the rules for its path.
+By default, the CLI checks each example with all the rules for its path.
 To [test one rule](/how-to/python-rule/#test-a-rule) in isolation, use `omnicaliber plugin test-suite`.
 
 To try the **Markdown · Check the title, skip the note** playground example locally,
@@ -407,6 +427,26 @@ For workers, [report a positive target count](/how-to/python-rule/#report-rule-c
 Other findings do not fail the case. Exit code 1 means an expectation failed.
 Invalid input or an unexpected incomplete check takes precedence and gives exit code 2.
 
+### Test a sentence filter
+
+<!-- TODO(release:0.21.0): Verify that the assertion shipped. -->
+
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks this assertion, [build the CLI from `main`](/how-to/build-cli/).
+
+For glossary and Unslop model rules, use `"lines": []` when the rule must judge a sentence.
+A cached answer counts. If `candidate_contains` excludes every sentence, the test fails.
+
+To test the filter itself, use this expectation on a sentence without the configured terms.
+
+```json
+{ "rule": "omnicaliber/unslop-decision-model", "filtered": true }
+```
+
+The filter must exclude at least one sentence and select none.
+The case gives no model score.
+
 ### Run one policy case
 
 Run `omnicaliber test suite.json --case 'check the title'` to select an exact name.
@@ -416,6 +456,36 @@ Save that file beside the suite. Keep `path` as `post.md` so the same overrides 
 With CLI 0.18.0 or later, run `omnicaliber test --list suite.json` to see the case names in order.
 The command checks the suite without loading the configuration or reading fixture files.
 Run a separate command to use `--case` or `--budget`. The CLI rejects either option with `--list`.
+
+### Select rules for a case
+
+<!-- TODO(release:0.21.0): Verify that rule selection and verbose output shipped. -->
+
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks these options, [build the CLI from `main`](/how-to/build-cli/).
+
+Use `--case` to choose a case. Add `rules` to that case to limit which rules run.
+Omit `rules` to check the full policy. Use `expect` to check the results.
+
+For example, this case needs no files for unrelated comparisons.
+
+```json
+{
+  "name": "dash",
+  "path": "a.md",
+  "rules": ["omnicaliber/no-em-dash"],
+  "files": [{ "path": "a.md", "text": "Here — there." }],
+  "expect": [{ "rule": "omnicaliber/no-em-dash", "lines": [1] }]
+}
+```
+
+Use `omnicaliber test suite.json --case dash --verbose` to see completed and skipped rules.
+List each ID once. Include every rule in `expect` or `stop` in the selection.
+Path overrides still apply.
+
+For the comparison below, add `"rules": ["omnicaliber/name-sets"]` to check only the setting names.
+Use `"rules": ["omnicaliber/name-sets", "omnicaliber/no-em-dash"]` to check both names and prose.
 
 ### Isolate a comparison or repeat a model check
 
@@ -471,9 +541,17 @@ Each JSON row gives the case, rule, round, expected label, outcome, decision cou
 For batched reviews, inspect each entry in `decisions`.
 Its `answers` list pairs each question with a score.
 Match `request_id` to the ledger for that run.
-Glossary and Unslop decisions include the document word count and a byte range in extracted prose.
+For a single glossary or Unslop sentence, `target` gives the document word count and a byte range in extracted prose.
 The end offset is exclusive.
 Other decisions have a null `target`.
+
+<!-- TODO(release:0.21.0): Verify that glossary trials report ranges for each question. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for glossary batching.
+If your release lacks this feature, [build the CLI from `main`](/how-to/build-cli/).
+
+For a glossary batch, `target` is null.
+Use the question ID in `targets` to find the byte range for each answer.
 
 The Python script compares cutoffs without calling the model.
 It counts each judged round once and lists excluded rounds by reason.
@@ -646,7 +724,7 @@ The CLI discards the workers after a failed assertion, cancellation or incomplet
 Fix checks and separate suites always start new workers.
 
 For `omnicaliber test`, put the same `reuse_workers` list beside `config` in the project suite.
-Each case still checks the full policy.
+Worker reuse does not change which rules run.
 The CLI starts new processes for plugins outside the list.
 
 ## Inspect a rule's dependencies
@@ -857,6 +935,34 @@ An `absent` entry has no recorded cause. Matching fingerprints alone cannot prov
 Use request IDs only within one report. Across reports, match decisions by rule and artifact fingerprint.
 If several candidates match, isolate one candidate before repeating the experiment.
 
+### Trace rule evaluations across files
+
+<!-- TODO(release:0.21.0): Verify that multi-file cache diagnostics shipped. -->
+
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks this feature, [build the CLI from `main`](/how-to/build-cli/).
+
+Add `--cache-diagnostics` and `--trace-salt` to each check.
+Use a new report name each time. Keep the same salt and input names.
+For example, continue in the directory from the previous example.
+
+```sh
+printf '%s\n' 'Another sentence.' > other.md
+omnicaliber check --trace-salt salt --cache-diagnostics first.json note.md other.md
+printf '%s\n' 'An edit.' > other.md
+omnicaliber check --trace-salt salt --cache-diagnostics second.json note.md other.md
+```
+
+In version 2 reports, match each `evaluation` by `artifact` and `step`.
+Only one `inputs.source` value changes here.
+Check `inputs.policy` for rule changes and `result` for changes to findings.
+If `complete` is false, the trace cannot establish reuse.
+
+An `answer` event identifies a model result by its fingerprint.
+A `price` event gives the reported or estimated cost in USD when available.
+Reports can contain prices even when you omit the accounting report.
+
 ## Watch mode
 
 `omnicaliber check --watch docs` checks the files in `docs` and runs the checks again
@@ -925,8 +1031,20 @@ For HTTP 5xx, check the service status before you try again.
 
 ## Cost estimate
 
-`--plan` estimates the cost of the rules that call a model. It makes no API calls.
-It requires `--budget`, which gives the path of a JSON5 file. The file gives the price
+`--plan` estimates model costs. The host makes no model requests.
+Command workers can read files, write files and use the network with your permissions.
+Run estimates only with commands you trust. Use `--sandbox-only` to reject command plugins.
+
+<!-- TODO(release:0.21.0): Verify that cost estimates run workers. -->
+
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release skips workers during estimates, [build the CLI from `main`](/how-to/build-cli/).
+
+Estimates run deterministic workers and prepare inputs for worker rules that need a model.
+The cost of those rules stays unknown.
+
+The estimate requires `--budget`, which gives the path of a JSON5 file. The file gives the price
 of each model and the source of that price:
 
 ```sh

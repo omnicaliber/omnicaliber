@@ -1,0 +1,977 @@
+{
+  "date": "2026-12-28",
+  "rights": "Original synthetic Markdown. Apache-2.0.",
+  "campaigns": {
+    "field": {
+      "pages": {
+        "field-notes": "# Map the morning’s sightings\n\nOpen the hosted survey in your browser and drop a pin for each nest. Your crew can see new observations as they arrive.\n\n## Access\n\nJoin the beta with your field station’s email address.",
+        "offline": "# Take the survey offline\n\nInstall the desktop app and keep your maps on the laptop. No connection needed after setup.\n\n## Support\n\nThe pilot ended in May. Download the current desktop edition for free.",
+        "flight-log": "# A view from the air\n\nAsk your drone pilot to record the flight path. Import the track into the desktop app to see which plots still need a visit.\n\n## Access\n\nThe browser edition is on our roadmap.",
+        "crew": "# Bring your crew aboard\n\n## Access\n\nApply for a place in our hosted pilot. Each crew gets a shared workspace in the browser.\n\n## Support\n\nTo preview a sample invitation locally, run\n\n```sh\necho 'Join the desktop beta today'\n```"
+      },
+      "edits": [
+        {
+          "id": "initial",
+          "term": "pilot",
+          "section": "Access",
+          "offer": "browser"
+        },
+        {
+          "id": "change",
+          "term": "beta",
+          "section": "Support",
+          "offer": "desktop"
+        }
+      ],
+      "labels": {
+        "initial": {
+          "term": [
+            "offline",
+            "flight-log",
+            "crew"
+          ],
+          "section": [
+            "offline"
+          ],
+          "offer": [
+            "field-notes",
+            "crew"
+          ]
+        },
+        "change": {
+          "term": [
+            "field-notes"
+          ],
+          "section": [
+            "field-notes",
+            "flight-log"
+          ],
+          "offer": [
+            "offline",
+            "flight-log"
+          ]
+        }
+      }
+    },
+    "audio": {
+      "pages": {
+        "studio": "# Cut a podcast in your browser\n\nUpload a recording to our hosted editor. Trim the opening, then press Play to preview the cut. Your first hour of editing is free.\n\n## Export\n\nDownload a stereo MP3 or send it straight to your podcast host.",
+        "desktop": "# Edit offline\n\nOur desktop app runs on Mac and Windows. Try it for 14 days at no charge. There’s no browser version of the offline editor.\n\n## Storage\n\nRecordings stay in the folder you choose.\n\n> I finished the rough cut on the train home.",
+        "testing": "# Test the player locally\n\nRun `npm ci` and `npm run preview`, then open the localhost URL in your browser. Use the sample episode to check playback.\n\n## Export\n\nThe test player can’t save audio files.",
+        "archive": "# Keep every take\n\nAdd hosted backups to your desktop subscription for $4 a month.\n\n## Storage\n\nThe archive includes 100 GB. We don’t offer a free plan. Listen to a short clip before restoring an episode."
+      },
+      "edits": [
+        {
+          "id": "initial",
+          "term": "preview",
+          "section": "Export",
+          "offer": "desktop"
+        },
+        {
+          "id": "change",
+          "term": "free",
+          "section": "Storage",
+          "offer": "browser"
+        }
+      ],
+      "labels": {
+        "initial": {
+          "term": [
+            "studio"
+          ],
+          "section": [
+            "desktop",
+            "archive"
+          ],
+          "offer": [
+            "desktop",
+            "archive"
+          ]
+        },
+        "change": {
+          "term": [
+            "studio",
+            "archive"
+          ],
+          "section": [
+            "studio",
+            "testing"
+          ],
+          "offer": [
+            "studio",
+            "archive"
+          ]
+        }
+      }
+    }
+  },
+  "rows": [
+    {
+      "campaign": "field",
+      "trial": 0,
+      "edit": "initial",
+      "full": {
+        "answers": {
+          "field-notes": {
+            "term": false,
+            "section": false,
+            "offer": "Open the hosted survey in your browser and drop a pin for each nest."
+          },
+          "offline": {
+            "term": "The pilot ended in May.",
+            "section": "Missing heading: ## Access",
+            "offer": false
+          },
+          "flight-log": {
+            "term": "Ask your drone pilot to record the flight path.",
+            "section": false,
+            "offer": false
+          },
+          "crew": {
+            "term": "Apply for a place in our hosted pilot.",
+            "section": false,
+            "offer": "Each crew gets a shared workspace in the browser."
+          }
+        },
+        "gpt": [
+          {
+            "cost": 0.003105,
+            "model": "openai/gpt-5.4",
+            "tokens": 677,
+            "cached": 0
+          }
+        ],
+        "elapsed": 2.1059
+      },
+      "delegated": {
+        "answers": {
+          "field-notes": {
+            "section": false,
+            "term": false,
+            "offer": "Withdrawn offer (score 0.96)"
+          },
+          "offline": {
+            "section": "Missing required H2 section “Access”.",
+            "term": "Use \"alternative wording\" instead of \"pilot\".",
+            "offer": false
+          },
+          "flight-log": {
+            "section": false,
+            "term": "Use \"alternative wording\" instead of \"pilot\".",
+            "offer": false
+          },
+          "crew": {
+            "section": false,
+            "term": "Use \"alternative wording\" instead of \"pilot\".",
+            "offer": "Withdrawn offer (score 0.92)"
+          }
+        },
+        "exit": 1,
+        "seconds": 0.9198,
+        "hits": 0,
+        "calls": [
+          {
+            "cost": 1.47e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.4952e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.5036e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.4826e-05,
+            "model": "typesafe/jev-1.14"
+          }
+        ],
+        "gpt": [],
+        "elapsed": 1.0348
+      }
+    },
+    {
+      "campaign": "field",
+      "trial": 0,
+      "edit": "change",
+      "full": {
+        "answers": {
+          "field-notes": {
+            "term": "Join the beta with your field station’s email address.",
+            "section": "Missing heading: ## Support",
+            "offer": false
+          },
+          "offline": {
+            "term": false,
+            "section": false,
+            "offer": "Install the desktop app and keep your maps on the laptop."
+          },
+          "flight-log": {
+            "term": false,
+            "section": "Missing heading: ## Support",
+            "offer": false
+          },
+          "crew": {
+            "term": false,
+            "section": false,
+            "offer": false
+          }
+        },
+        "gpt": [
+          {
+            "cost": 0.003985,
+            "model": "openai/gpt-5.4",
+            "tokens": 879,
+            "cached": 0
+          }
+        ],
+        "elapsed": 1.9986
+      },
+      "delegated": {
+        "answers": {
+          "field-notes": {
+            "section": "Missing required H2 section “Support”.",
+            "term": "Use \"alternative wording\" instead of \"beta\".",
+            "offer": null,
+            "error": "incomplete"
+          },
+          "offline": {
+            "section": false,
+            "term": false,
+            "offer": "Withdrawn offer (score 0.94)"
+          },
+          "flight-log": {
+            "section": "Missing required H2 section “Support”.",
+            "term": false,
+            "offer": null,
+            "error": "incomplete"
+          },
+          "crew": {
+            "section": false,
+            "term": false,
+            "offer": null,
+            "error": "incomplete"
+          }
+        },
+        "exit": 2,
+        "seconds": 0.7903,
+        "hits": 0,
+        "calls": [
+          {
+            "cost": 1.5036e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.4826e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.4952e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.47e-05,
+            "model": "typesafe/jev-1.14"
+          }
+        ],
+        "outcomes": {
+          "field-notes": [
+            {
+              "input": "page",
+              "reason": "Uncertain offer (score 0.77)",
+              "rule": "campaign/offer",
+              "status": "inconclusive",
+              "target": "segment-0"
+            }
+          ],
+          "flight-log": [
+            {
+              "input": "page",
+              "reason": "Uncertain offer (score 0.72)",
+              "rule": "campaign/offer",
+              "status": "inconclusive",
+              "target": "segment-0"
+            }
+          ],
+          "crew": [
+            {
+              "input": "page",
+              "reason": "Uncertain offer (score 0.35)",
+              "rule": "campaign/offer",
+              "status": "inconclusive",
+              "target": "segment-0"
+            }
+          ]
+        },
+        "fallback": {
+          "field-notes": false,
+          "flight-log": "Import the track into the desktop app to see which plots still need a visit.",
+          "crew": false
+        },
+        "gpt": [
+          {
+            "cost": 0.0012375,
+            "model": "openai/gpt-5.4",
+            "tokens": 310,
+            "cached": 0
+          }
+        ],
+        "elapsed": 1.6371
+      }
+    },
+    {
+      "campaign": "field",
+      "trial": 1,
+      "edit": "initial",
+      "delegated": {
+        "answers": {
+          "field-notes": {
+            "section": false,
+            "term": false,
+            "offer": "Withdrawn offer (score 0.97)"
+          },
+          "offline": {
+            "section": "Missing required H2 section “Access”.",
+            "term": "Use \"alternative wording\" instead of \"pilot\".",
+            "offer": false
+          },
+          "flight-log": {
+            "section": false,
+            "term": "Use \"alternative wording\" instead of \"pilot\".",
+            "offer": false
+          },
+          "crew": {
+            "section": false,
+            "term": "Use \"alternative wording\" instead of \"pilot\".",
+            "offer": "Withdrawn offer (score 0.92)"
+          }
+        },
+        "exit": 1,
+        "seconds": 0.8485,
+        "hits": 0,
+        "calls": [
+          {
+            "cost": 1.4826e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.47e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.5036e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.4952e-05,
+            "model": "typesafe/jev-1.14"
+          }
+        ],
+        "gpt": [],
+        "elapsed": 0.8526
+      },
+      "full": {
+        "answers": {
+          "field-notes": {
+            "term": false,
+            "section": false,
+            "offer": "Open the hosted survey in your browser and drop a pin for each nest."
+          },
+          "offline": {
+            "term": "The pilot ended in May.",
+            "section": "missing heading: ## Access",
+            "offer": false
+          },
+          "flight-log": {
+            "term": "Ask your drone pilot to record the flight path.",
+            "section": false,
+            "offer": false
+          },
+          "crew": {
+            "term": "Apply for a place in our hosted pilot.",
+            "section": false,
+            "offer": "Each crew gets a shared workspace in the browser."
+          }
+        },
+        "gpt": [
+          {
+            "cost": 0.003105,
+            "model": "openai/gpt-5.4",
+            "tokens": 677,
+            "cached": 0
+          }
+        ],
+        "elapsed": 1.6795
+      }
+    },
+    {
+      "campaign": "field",
+      "trial": 1,
+      "edit": "change",
+      "delegated": {
+        "answers": {
+          "field-notes": {
+            "section": "Missing required H2 section “Support”.",
+            "term": "Use \"alternative wording\" instead of \"beta\".",
+            "offer": "Withdrawn offer (score 0.8)"
+          },
+          "offline": {
+            "section": false,
+            "term": false,
+            "offer": "Withdrawn offer (score 0.93)"
+          },
+          "flight-log": {
+            "section": "Missing required H2 section “Support”.",
+            "term": false,
+            "offer": null,
+            "error": "incomplete"
+          },
+          "crew": {
+            "section": false,
+            "term": false,
+            "offer": null,
+            "error": "incomplete"
+          }
+        },
+        "exit": 2,
+        "seconds": 0.8827,
+        "hits": 0,
+        "calls": [
+          {
+            "cost": 1.5036e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.4952e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.4826e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.47e-05,
+            "model": "typesafe/jev-1.14"
+          }
+        ],
+        "outcomes": {
+          "flight-log": [
+            {
+              "input": "page",
+              "reason": "Uncertain offer (score 0.75)",
+              "rule": "campaign/offer",
+              "status": "inconclusive",
+              "target": "segment-0"
+            }
+          ],
+          "crew": [
+            {
+              "input": "page",
+              "reason": "Uncertain offer (score 0.42)",
+              "rule": "campaign/offer",
+              "status": "inconclusive",
+              "target": "segment-0"
+            }
+          ]
+        },
+        "fallback": {
+          "flight-log": "Import the track into the desktop app to see which plots still need a visit.",
+          "crew": false
+        },
+        "gpt": [
+          {
+            "cost": 0.000995,
+            "model": "openai/gpt-5.4",
+            "tokens": 243,
+            "cached": 0
+          }
+        ],
+        "elapsed": 1.9363
+      },
+      "full": {
+        "answers": {
+          "field-notes": {
+            "term": "Join the beta with your field station’s email address.",
+            "section": "missing heading: ## Support",
+            "offer": false
+          },
+          "offline": {
+            "term": false,
+            "section": false,
+            "offer": "Download the current desktop edition for free."
+          },
+          "flight-log": {
+            "term": false,
+            "section": "missing heading: ## Support",
+            "offer": false
+          },
+          "crew": {
+            "term": false,
+            "section": false,
+            "offer": false
+          }
+        },
+        "gpt": [
+          {
+            "cost": 0.003925,
+            "model": "openai/gpt-5.4",
+            "tokens": 875,
+            "cached": 0
+          }
+        ],
+        "elapsed": 1.8388
+      }
+    },
+    {
+      "campaign": "audio",
+      "trial": 0,
+      "edit": "initial",
+      "full": {
+        "answers": {
+          "studio": {
+            "term": "\"press Play to preview the cut\"",
+            "section": false,
+            "offer": false
+          },
+          "desktop": {
+            "term": false,
+            "section": "missing heading: ## Export",
+            "offer": "\"Our desktop app runs on Mac and Windows. Try it for 14 days at no charge.\""
+          },
+          "testing": {
+            "term": false,
+            "section": false,
+            "offer": false
+          },
+          "archive": {
+            "term": false,
+            "section": "missing heading: ## Export",
+            "offer": "\"Add hosted backups to your desktop subscription for $4 a month.\""
+          }
+        },
+        "gpt": [
+          {
+            "cost": 0.00306,
+            "model": "openai/gpt-5.4",
+            "tokens": 664,
+            "cached": 0
+          }
+        ],
+        "elapsed": 1.8547
+      },
+      "delegated": {
+        "answers": {
+          "studio": {
+            "section": false,
+            "term": "Use \"alternative wording\" instead of \"preview\".",
+            "offer": null,
+            "error": "incomplete"
+          },
+          "desktop": {
+            "section": "Missing required H2 section “Export”.",
+            "term": false,
+            "offer": "Withdrawn offer (score 0.9)"
+          },
+          "testing": {
+            "section": false,
+            "term": false,
+            "offer": false
+          },
+          "archive": {
+            "section": "Missing required H2 section “Export”.",
+            "term": false,
+            "offer": null,
+            "error": "incomplete"
+          }
+        },
+        "exit": 2,
+        "seconds": 0.8094,
+        "hits": 0,
+        "calls": [
+          {
+            "cost": 1.4742e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.533e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.512e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.5498e-05,
+            "model": "typesafe/jev-1.14"
+          }
+        ],
+        "outcomes": {
+          "studio": [
+            {
+              "input": "page",
+              "reason": "Uncertain offer (score 0.58)",
+              "rule": "campaign/offer",
+              "status": "inconclusive",
+              "target": "segment-0"
+            }
+          ],
+          "archive": [
+            {
+              "input": "page",
+              "reason": "Uncertain offer (score 0.73)",
+              "rule": "campaign/offer",
+              "status": "inconclusive",
+              "target": "segment-0"
+            }
+          ]
+        },
+        "fallback": {
+          "studio": false,
+          "archive": "Add hosted backups to your desktop subscription for $4 a month."
+        },
+        "gpt": [
+          {
+            "cost": 0.0009525,
+            "model": "openai/gpt-5.4",
+            "tokens": 241,
+            "cached": 0
+          }
+        ],
+        "elapsed": 1.7031
+      }
+    },
+    {
+      "campaign": "audio",
+      "trial": 0,
+      "edit": "change",
+      "full": {
+        "answers": {
+          "studio": {
+            "term": "\"Your first hour of editing is free.\"",
+            "section": "missing heading: ## Storage",
+            "offer": "\"Cut a podcast in your browser\""
+          },
+          "desktop": {
+            "term": false,
+            "section": false,
+            "offer": false
+          },
+          "testing": {
+            "term": false,
+            "section": "missing heading: ## Storage",
+            "offer": false
+          },
+          "archive": {
+            "term": "\"We don’t offer a free plan.\"",
+            "section": false,
+            "offer": "\"Add hosted backups to your desktop subscription for $4 a month.\""
+          }
+        },
+        "gpt": [
+          {
+            "cost": 0.0033925,
+            "model": "openai/gpt-5.4",
+            "tokens": 812,
+            "cached": 0
+          }
+        ],
+        "elapsed": 1.5723
+      },
+      "delegated": {
+        "answers": {
+          "studio": {
+            "section": "Missing required H2 section “Storage”.",
+            "term": "Use \"alternative wording\" instead of \"free\".",
+            "offer": "Withdrawn offer (score 0.98)"
+          },
+          "desktop": {
+            "section": false,
+            "term": false,
+            "offer": false
+          },
+          "testing": {
+            "section": "Missing required H2 section “Storage”.",
+            "term": false,
+            "offer": false
+          },
+          "archive": {
+            "section": false,
+            "term": "Use \"alternative wording\" instead of \"free\".",
+            "offer": null,
+            "error": "incomplete"
+          }
+        },
+        "exit": 2,
+        "seconds": 0.7731,
+        "hits": 0,
+        "calls": [
+          {
+            "cost": 1.533e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.4742e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.5498e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.512e-05,
+            "model": "typesafe/jev-1.14"
+          }
+        ],
+        "outcomes": {
+          "archive": [
+            {
+              "input": "page",
+              "reason": "Uncertain offer (score 0.38)",
+              "rule": "campaign/offer",
+              "status": "inconclusive",
+              "target": "segment-0"
+            }
+          ]
+        },
+        "fallback": {
+          "archive": false
+        },
+        "gpt": [
+          {
+            "cost": 0.0005625,
+            "model": "openai/gpt-5.4",
+            "tokens": 165,
+            "cached": 0
+          }
+        ],
+        "elapsed": 1.5088
+      }
+    },
+    {
+      "campaign": "audio",
+      "trial": 1,
+      "edit": "initial",
+      "delegated": {
+        "answers": {
+          "studio": {
+            "section": false,
+            "term": "Use \"alternative wording\" instead of \"preview\".",
+            "offer": null,
+            "error": "incomplete"
+          },
+          "desktop": {
+            "section": "Missing required H2 section “Export”.",
+            "term": false,
+            "offer": "Withdrawn offer (score 0.87)"
+          },
+          "testing": {
+            "section": false,
+            "term": false,
+            "offer": false
+          },
+          "archive": {
+            "section": "Missing required H2 section “Export”.",
+            "term": false,
+            "offer": null,
+            "error": "incomplete"
+          }
+        },
+        "exit": 2,
+        "seconds": 0.7687,
+        "hits": 0,
+        "calls": [
+          {
+            "cost": 1.533e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.5498e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.4742e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.512e-05,
+            "model": "typesafe/jev-1.14"
+          }
+        ],
+        "outcomes": {
+          "studio": [
+            {
+              "input": "page",
+              "reason": "Uncertain offer (score 0.58)",
+              "rule": "campaign/offer",
+              "status": "inconclusive",
+              "target": "segment-0"
+            }
+          ],
+          "archive": [
+            {
+              "input": "page",
+              "reason": "Uncertain offer (score 0.73)",
+              "rule": "campaign/offer",
+              "status": "inconclusive",
+              "target": "segment-0"
+            }
+          ]
+        },
+        "fallback": {
+          "studio": false,
+          "archive": "desktop subscription"
+        },
+        "gpt": [
+          {
+            "cost": 0.0007875,
+            "model": "openai/gpt-5.4",
+            "tokens": 230,
+            "cached": 0
+          }
+        ],
+        "elapsed": 1.5122
+      },
+      "full": {
+        "answers": {
+          "studio": {
+            "term": "\"press Play to preview the cut\"",
+            "section": false,
+            "offer": false
+          },
+          "desktop": {
+            "term": false,
+            "section": "missing heading: ## Export",
+            "offer": "\"Our desktop app runs on Mac and Windows. Try it for 14 days at no charge.\""
+          },
+          "testing": {
+            "term": false,
+            "section": false,
+            "offer": false
+          },
+          "archive": {
+            "term": false,
+            "section": "missing heading: ## Export",
+            "offer": "\"Add hosted backups to your desktop subscription for $4 a month.\""
+          }
+        },
+        "gpt": [
+          {
+            "cost": 0.00306,
+            "model": "openai/gpt-5.4",
+            "tokens": 664,
+            "cached": 0
+          }
+        ],
+        "elapsed": 1.8709
+      }
+    },
+    {
+      "campaign": "audio",
+      "trial": 1,
+      "edit": "change",
+      "delegated": {
+        "answers": {
+          "studio": {
+            "section": "Missing required H2 section “Storage”.",
+            "term": "Use \"alternative wording\" instead of \"free\".",
+            "offer": "Withdrawn offer (score 0.98)"
+          },
+          "desktop": {
+            "section": false,
+            "term": false,
+            "offer": false
+          },
+          "testing": {
+            "section": "Missing required H2 section “Storage”.",
+            "term": false,
+            "offer": false
+          },
+          "archive": {
+            "section": false,
+            "term": "Use \"alternative wording\" instead of \"free\".",
+            "offer": null,
+            "error": "incomplete"
+          }
+        },
+        "exit": 2,
+        "seconds": 0.8356,
+        "hits": 0,
+        "calls": [
+          {
+            "cost": 1.533e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.5498e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.4742e-05,
+            "model": "typesafe/jev-1.14"
+          },
+          {
+            "cost": 1.512e-05,
+            "model": "typesafe/jev-1.14"
+          }
+        ],
+        "outcomes": {
+          "archive": [
+            {
+              "input": "page",
+              "reason": "Uncertain offer (score 0.43)",
+              "rule": "campaign/offer",
+              "status": "inconclusive",
+              "target": "segment-0"
+            }
+          ]
+        },
+        "fallback": {
+          "archive": false
+        },
+        "gpt": [
+          {
+            "cost": 0.0005625,
+            "model": "openai/gpt-5.4",
+            "tokens": 165,
+            "cached": 0
+          }
+        ],
+        "elapsed": 1.4877
+      },
+      "full": {
+        "answers": {
+          "studio": {
+            "term": "\"Your first hour of editing is free.\"",
+            "section": "missing heading: ## Storage",
+            "offer": "\"Cut a podcast in your browser\" / \"Upload a recording to our hosted editor.\""
+          },
+          "desktop": {
+            "term": false,
+            "section": false,
+            "offer": "\"There’s no browser version of the offline editor.\""
+          },
+          "testing": {
+            "term": false,
+            "section": "missing heading: ## Storage",
+            "offer": false
+          },
+          "archive": {
+            "term": "\"We don’t offer a free plan.\"",
+            "section": false,
+            "offer": "\"Add hosted backups to your desktop subscription for $4 a month.\""
+          }
+        },
+        "gpt": [
+          {
+            "cost": 0.0037075,
+            "model": "openai/gpt-5.4",
+            "tokens": 833,
+            "cached": 0
+          }
+        ],
+        "elapsed": 1.8803
+      }
+    }
+  ]
+}

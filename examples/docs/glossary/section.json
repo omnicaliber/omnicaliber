@@ -1,0 +1,15 @@
+{
+  "sources": {"manual": "../../../docs-site/src/content/docs/reference/terms.md"},
+  "rules": {
+    "omnicaliber/ubiquitous-language-decision-model": {
+      "options": {
+        "language": {
+          "glossary": {"source": "manual", "section": "Rules and checks"},
+          "threshold": 0.9,
+          "candidate_contains": ["rule", "check"],
+          "batch_size": 4
+        }
+      }
+    }
+  }
+}

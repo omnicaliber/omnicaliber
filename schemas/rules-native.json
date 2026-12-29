@@ -2077,9 +2077,10 @@
     "fix_safety": null,
     "id": "omnicaliber/name-sets",
     "limitations": [
-      "Check either checkout-relative file to compare both sets. Findings cite the file where the name occurs. The linked file limits of `omnicaliber/sync` apply.",
-      "Use `equal`, `subset` or `superset` from left to right. Names match exactly. On each side, `allow_extra` accepts exact names or objects with `name` and `reason`.",
-      "Select one regex capture in raw text, optionally under a unique Markdown heading, or static top-level keys of a named JavaScript, TypeScript or TSX object or Python dictionary. Later writes through a simple alias can make the registry ambiguous. Unresolved keys prevent claims of absence on that side."
+      "Check any member to compare both sets. A path such as `specs/*.md` combines all matching files in that directory. Findings cite the file where the name occurs. The linked file limits of `omnicaliber/sync` apply.",
+      "Use `equal`, `subset` or `superset` from left to right. Names match exactly. On each side, `allow_extra` accepts strings, arrays of captures or objects with `name` and `reason`.",
+      "An exact path with a pattern and no section can read plain UTF-8 text, including .env.example or an extensionless inventory. This does not expand discovery.",
+      "Compare all regex captures in order per match, optionally under a unique Markdown heading. Use `items_at` or `keys_at` with a JSON Pointer in YAML or JSON. Use `keys` for a named JavaScript, TypeScript or TSX object or Python dictionary. Later writes through a simple alias can make the registry ambiguous. Unresolved keys prevent claims of absence on that side."
     ],
     "locality": "project",
     "maintainer": "OmniCaliber",
@@ -2110,13 +2111,13 @@
         "Exception": {
           "anyOf": [
             {
-              "type": "string"
+              "$ref": "#/$defs/Name"
             },
             {
               "additionalProperties": false,
               "properties": {
                 "name": {
-                  "type": "string"
+                  "$ref": "#/$defs/Name"
                 },
                 "reason": {
                   "type": "string"
@@ -2127,6 +2128,19 @@
                 "reason"
               ],
               "type": "object"
+            }
+          ]
+        },
+        "Name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ]
         },
@@ -2161,6 +2175,30 @@
             {
               "additionalProperties": false,
               "properties": {
+                "items_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "items_at"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "keys_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "keys_at"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
                 "keys": {
                   "type": "string"
                 }
@@ -2184,8 +2222,12 @@
               "type": "array"
             },
             "file": {
-              "description": "Slash-separated path from the checkout root.",
+              "description": "Checkout path or a group such as `specs/*.md`.",
               "type": "string"
+            },
+            "require_match": {
+              "description": "Require at least one distinct name on this side.",
+              "type": "boolean"
             },
             "select": {
               "$ref": "#/$defs/Selector"
@@ -2215,7 +2257,7 @@
       "type": "object"
     },
     "rationale": "A registry and its documentation can drift even when they list names in different orders.",
-    "semantics": "2",
+    "semantics": "4",
     "services": [],
     "severity": "error",
     "suite": "engineering",
@@ -2685,7 +2727,7 @@
       "type": "object"
     },
     "rationale": "Verbatim repetition is usually an editing or generation artifact that wastes the reader's time.",
-    "semantics": "1",
+    "semantics": "2",
     "services": [],
     "severity": "warning",
     "suite": "unslop",
@@ -3245,7 +3287,7 @@
     "id": "omnicaliber/ubiquitous-language-decision-model",
     "limitations": [
       "A candidate filter can miss unexpected synonyms. A context limit can hide distant definitions.",
-      "The model scores the whole passage quoted in the finding. The highlight marks its first source fragment. The model does not identify the exact word.",
+      "The model scores the decoded sentence. A separate source excerpt can include code the model never saw. The highlight marks its first source fragment. The model does not identify the exact word.",
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
@@ -3254,10 +3296,31 @@
     "on_by_default": false,
     "options_schema": {
       "$defs": {
+        "Glossary": {
+          "anyOf": [
+            {
+              "description": "Definitions written in the policy.",
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/Reference",
+              "description": "Definitions supplied by the host for this run."
+            }
+          ],
+          "description": "Project definitions and their qualifications."
+        },
         "LanguagePolicy": {
           "additionalProperties": false,
           "description": "Glossary text and the minimum model score that produces a finding.",
           "properties": {
+            "batch_size": {
+              "default": 1,
+              "description": "Maximum sentences per full-context request. One disables batching.",
+              "format": "uint8",
+              "maximum": 8,
+              "minimum": 1,
+              "type": "integer"
+            },
             "candidate_contains": {
               "description": "Judge only sentences containing any listed substring, ignoring case.",
               "items": {
@@ -3275,8 +3338,12 @@
               ]
             },
             "glossary": {
-              "description": "Definitions and exceptions supplied by the project.",
-              "type": "string"
+              "$ref": "#/$defs/Glossary",
+              "description": "Definitions and exceptions supplied by the project."
+            },
+            "require_match": {
+              "description": "Require a matching sentence across the files checked with these options.",
+              "type": "boolean"
             },
             "threshold": {
               "description": "Inclusive threshold in (0, 1]; this score is not calibrated confidence.",
@@ -3289,6 +3356,46 @@
             "threshold"
           ],
           "type": "object"
+        },
+        "Reference": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "description": "A named source, optionally restricted to a Markdown section.",
+              "properties": {
+                "section": {
+                  "description": "Exact decoded heading outside containers.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "source": {
+                  "description": "Name in the configuration's sources map.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "An explicitly bound semantic provider.",
+              "properties": {
+                "view": {
+                  "description": "Name in the configuration's semantic views.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "view"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "How the project supplies complete reference text."
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3305,7 +3412,7 @@
       "type": "object"
     },
     "rationale": "Inconsistent terminology confuses readers and erodes the shared vocabulary a project's docs depend on.",
-    "semantics": "2",
+    "semantics": "4",
     "services": [
       "decision-model"
     ],
@@ -3432,6 +3539,10 @@
               },
               "type": "array"
             },
+            "require_match": {
+              "description": "Require a matching sentence across the files checked with these options.",
+              "type": "boolean"
+            },
             "threshold": {
               "description": "Count a match at or above this score. Omit to keep the detector default.",
               "format": "double",
@@ -3461,13 +3572,17 @@
             "object",
             "null"
           ]
+        },
+        "require_match": {
+          "description": "Require a matching sentence across the files checked with these options.",
+          "type": "boolean"
         }
       },
       "title": "Options",
       "type": "object"
     },
     "rationale": "These patterns leave prose vague and padded; catching them tightens writing in ways a deterministic rule cannot judge.",
-    "semantics": "2",
+    "semantics": "3",
     "services": [
       "decision-model"
     ],
@@ -3663,7 +3778,7 @@
     "id": "omnicaliber/version-pins",
     "limitations": [
       "By default, only the root `.pre-commit-config.yaml` participates. List each required file in `groups`. The rule checks all dependency groups in project TOML. A malformed requirement leaves the check incomplete even when the pins agree.",
-      "The check reads exact declarations and resolved worker versions in configured uv script locks. It cannot establish installed versions or runtime compatibility.",
+      "The check reads exact declarations and resolved worker versions in configured uv.lock and .py.lock files. It cannot establish installed versions or runtime compatibility.",
       "For commit pins, supply verified full hashes in `revisions`. Unknown revisions and ranges leave the check incomplete."
     ],
     "locality": "project",
@@ -3702,7 +3817,7 @@
       "type": "object"
     },
     "rationale": "An update to the hook can leave a Python rule on an older worker.",
-    "semantics": "4",
+    "semantics": "5",
     "services": [],
     "severity": "error",
     "suite": "engineering",

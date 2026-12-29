@@ -171,7 +171,8 @@ fn local_result<T>(run: impl Future<Output = T>) -> Result<T, String> {
 fn lint_config(source: &str, config: Config, options: &RunOptions) -> Result<Value, String> {
     options.validate()?;
     let (config, rules, policy) = prepare(source, config)?;
-    let (stage, mut rules) = stages::run(stages::format(options), source, &rules, options);
+    let format = stages::format(options, &rules);
+    let (stage, mut rules) = stages::run(format, source, &rules, options);
     if let Some(language) = code_language(options)? {
         let report = local_result(lint_code(
             source,
@@ -183,8 +184,7 @@ fn lint_config(source: &str, config: Config, options: &RunOptions) -> Result<Val
         let report = stage.combine(report, &mut rules);
         return serialize_plain(source, report, &rules, &policy, options);
     }
-    if is_plain_text(options) {
-        // A `.txt` file has no comments, so linked-source rules don't apply.
+    if format == Format::Text {
         let document = content::Transcript::plain_text(source)?;
         let report = core::execution::lint_prose_sync(&document, &rules);
         let report = stage.combine(report, &mut rules);
@@ -224,11 +224,6 @@ fn parse<'a>(
         InputDocument::Markdown(document) => Ok(document),
         _ => Err("the file has no Markdown document".into()),
     }
-}
-
-/// Whether the CLI would read the artifact path as plain text.
-fn is_plain_text(options: &RunOptions) -> bool {
-    options.path.as_deref().and_then(Format::from_path) == Some(Format::Text)
 }
 
 /// The linked grammar selected by the artifact path's extension, if any.
@@ -305,7 +300,7 @@ pub async fn lint_local_json(
         issues,
         ..core::execution::Services::default()
     };
-    let format = stages::format(options);
+    let format = stages::format(options, &rules);
     let (stage, mut rules) =
         stages::run_with(format, source, &rules, options, services, cancel).await;
     if let Some(language) = code_language(options)? {
@@ -320,8 +315,7 @@ pub async fn lint_local_json(
         let report = stage.combine(report, &mut rules);
         return serialize_plain(source, report, &rules, &policy, options);
     }
-    if is_plain_text(options) {
-        // A `.txt` file has no comments, so linked-source rules don't apply.
+    if format == Format::Text {
         let document = content::Transcript::plain_text(source)?;
         let report = core::execution::lint_prose_sync(&document, &rules);
         let report = stage.combine(report, &mut rules);
@@ -371,7 +365,7 @@ async fn lint_remote_config(
         outcome.record_skipped(UNNAMED, skipped);
         return content::serialize_extracted(&document, outcome, &rules, &policy, options);
     }
-    let format = stages::format(options);
+    let format = stages::format(options, &rules);
     let (stage, mut rules) =
         stages::run_with(format, source, &rules, options, services, cancel).await;
     if let Some(language) = language {
@@ -386,7 +380,7 @@ async fn lint_remote_config(
         let report = stage.combine(report, &mut rules);
         return serialize_plain(source, report, &rules, &policy, options);
     }
-    if is_plain_text(options) {
+    if format == Format::Text {
         let document = content::Transcript::plain_text(source)?;
         let outcome = core::semantic::lint_prose_async(&document, &rules, Some(provider)).await;
         let outcome = stage.combine(outcome, &mut rules);

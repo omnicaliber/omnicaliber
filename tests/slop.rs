@@ -330,3 +330,23 @@ fn repetition_uses_svg_and_ocr_evidence_without_format_specific_matching() {
         2
     );
 }
+
+#[test]
+fn repetition_compares_sentences_across_cells_without_joining_labels() {
+    let source = format!(
+        "| Release | Summary |\n| --- | --- |\n| First four ordinary words | followed by four more. |\n| First four ordinary words | followed by four more. |\n| A | {SENTENCE} |\n| B | {SENTENCE} |"
+    );
+    let findings = common::raw_prose(
+        &Document::parse(&source),
+        &[common::rule(
+            "omnicaliber/repeated-sentence",
+            serde_json::json!({}),
+        )],
+    );
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].span().start, source.rfind(SENTENCE).unwrap());
+    assert_eq!(
+        same_span(&findings[0].related[0]).start,
+        source.find(SENTENCE).unwrap()
+    );
+}

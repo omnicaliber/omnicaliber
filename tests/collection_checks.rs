@@ -425,6 +425,7 @@ async fn native_collection_checks_compose_with_record_rules_and_attribute_errors
         fn check(&self, records: &[Record<'_>]) -> CheckResult {
             assert_eq!(records.len(), 2);
             CheckResult {
+                target_selections: Vec::new(),
                 claim_analyses: Vec::new(),
                 unread: Vec::new(),
                 findings: vec![],

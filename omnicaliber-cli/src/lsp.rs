@@ -398,13 +398,17 @@ impl Session {
     /// Whether checks of other documents can read this one, so that a change to
     /// it can change their diagnostics.
     fn others_read(&self, uri: &Uri) -> bool {
-        uri.as_str().starts_with("file://")
-            && (omnicaliber_core::execution::linked_source::has_source_facts(uri.as_str())
-                || self.trusted.workspace_trusted()
-                    && crate::server_context::names_source(
-                        &self.workspace_root,
-                        &uri_to_path(uri, &self.workspace_root),
-                    ))
+        use omnicaliber_core::execution::linked_source::{has_source_facts, is_plain_text_peer};
+        if !uri.as_str().starts_with("file://") {
+            return false;
+        }
+        let path = uri_to_path(uri, &self.workspace_root);
+        // A rule on another document can name this file even when overrides
+        // disable the rule here. Refresh on eligible paths without running plugins.
+        is_plain_text_peer(&path)
+            || has_source_facts(&path.to_string_lossy())
+            || self.trusted.workspace_trusted()
+                && crate::server_context::names_source(&self.workspace_root, &path)
     }
 
     /// Answer from the documents as they were when the request arrived. One
@@ -1091,28 +1095,55 @@ mod tests {
         handle.join().unwrap();
     }
 
-    // Editing a sync target re-checks the file that links it: the server asks
-    // the client to re-pull, and linked files resolve to unsaved buffers.
     #[test]
     fn editing_a_linked_buffer_refreshes_the_linking_file() {
+        check_linked_refresh(
+            "limits.ts",
+            r#"{"rules":{"omnicaliber/sync":{}}}"#,
+            "// omnicaliber-sync: limits.ts\npub const MAX: u64 = 10_000_000;\n",
+            "export const MAX = 20_000_000;\n",
+            "export const MAX = 1e7;\n",
+            "omnicaliber/sync",
+        );
+    }
+
+    #[test]
+    fn an_exact_text_peer_refreshes_without_workspace_trust() {
+        check_linked_refresh(
+            "INVENTORY",
+            r#"{"rules":{"omnicaliber/name-sets":{"options":{"comparisons":[{
+                "left":{"file":"limits.rs","select":{"pattern":"(MAX)"}},
+                "right":{"file":"INVENTORY","select":{"pattern":"(MAX)"}},
+                "relation":"equal"
+            }]}}}}"#,
+            "pub const MAX: u64 = 1;",
+            "",
+            "MAX",
+            "omnicaliber/name-sets",
+        );
+    }
+
+    fn check_linked_refresh(
+        peer: &str,
+        config: &str,
+        source: &str,
+        stale: &str,
+        current: &str,
+        rule: &str,
+    ) {
         use lsp_server::{
             Connection, Message, Notification as WireNotification, Request as WireRequest,
             RequestId,
         };
         use serde_json::json;
 
-        let root =
-            std::env::temp_dir().join(format!("omnicaliber-lsp-sync-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(
-            root.join("omnicaliber.json"),
-            r#"{"rules": {"omnicaliber/sync": {"enabled": true}}}"#,
-        )
-        .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        std::fs::write(root.join("omnicaliber.json"), config).unwrap();
+        std::fs::write(root.join(peer), stale).unwrap();
         let root = root.canonicalize().unwrap();
         let source_uri = format!("file://{}", root.join("limits.rs").display());
-        let target_uri = format!("file://{}", root.join("limits.ts").display());
+        let target_uri = format!("file://{}", root.join(peer).display());
         let (server, client) = Connection::memory();
         let server_root = root.clone();
         let handle = std::thread::spawn(move || {
@@ -1124,6 +1155,16 @@ mod tests {
                 method.to_owned(),
                 params,
             )));
+        };
+        let expect_refresh = || {
+            let Message::Request(request) = client
+                .receiver
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap()
+            else {
+                panic!("expected a diagnostic refresh");
+            };
+            assert_eq!(request.method, "workspace/diagnostic/refresh");
         };
         let codes = |id: i32| {
             send(Message::Request(WireRequest::new(
@@ -1159,34 +1200,36 @@ mod tests {
         notify(
             "textDocument/didOpen",
             json!({ "textDocument": { "uri": source_uri, "languageId": "rust", "version": 1,
-                "text": "// omnicaliber-sync: limits.ts\npub const MAX: u64 = 10_000_000;\n" } }),
+                "text": source } }),
         );
+        expect_refresh();
         notify(
             "textDocument/didOpen",
-            json!({ "textDocument": { "uri": target_uri, "languageId": "typescript", "version": 1,
-                "text": "export const MAX = 20_000_000;\n" } }),
+            json!({ "textDocument": { "uri": target_uri, "languageId": "plaintext", "version": 1,
+                "text": stale } }),
         );
-        assert_eq!(codes(2), ["omnicaliber/sync"]);
+        expect_refresh();
+        assert_eq!(codes(2), [rule]);
         notify(
             "textDocument/didChange",
             json!({ "textDocument": { "uri": target_uri, "version": 2 },
-                "contentChanges": [{ "text": "export const MAX = 1e7;\n" }] }),
+                "contentChanges": [{ "text": current }] }),
         );
-        let refresh = loop {
-            if let Message::Request(request) = client.receiver.recv().unwrap() {
-                break request;
-            }
-        };
-        assert_eq!(refresh.method, "workspace/diagnostic/refresh");
+        expect_refresh();
         assert_eq!(codes(3), [""; 0]);
+        notify(
+            "textDocument/didClose",
+            json!({"textDocument":{"uri":target_uri}}),
+        );
+        expect_refresh();
+        assert_eq!(codes(4), [rule]);
         send(Message::Request(WireRequest::new(
-            RequestId::from(4),
+            RequestId::from(5),
             "shutdown".to_owned(),
             json!(null),
         )));
         notify("exit", json!(null));
         handle.join().unwrap();
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     // A bare `exit` (no preceding `shutdown`) must end the loop on its own, not

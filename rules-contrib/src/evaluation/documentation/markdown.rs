@@ -36,7 +36,10 @@ pub(super) fn blocks(document: &Document<'_>) -> Result<Vec<Block>, ProseError> 
             if block.is_none()
                 && matches!(
                     ancestor.kind(),
-                    NodeKind::Paragraph | NodeKind::Item | NodeKind::Heading(_)
+                    NodeKind::Paragraph
+                        | NodeKind::TableCell
+                        | NodeKind::Item
+                        | NodeKind::Heading(_)
                 )
             {
                 block = Some(id);

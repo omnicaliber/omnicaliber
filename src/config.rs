@@ -1683,8 +1683,14 @@ impl ScopedConfig {
 
     /// Validate identities even if no input reaches per-path selection.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn check_selected_ids(&self, selected: &[String]) -> Result<(), String> {
-        self.check_file_sets(selected)?;
+    pub(crate) fn check_selected_ids(
+        &self,
+        selected: &[String],
+        allow_disabled_sets: bool,
+    ) -> Result<(), String> {
+        if !allow_disabled_sets {
+            self.check_file_sets(selected)?;
+        }
         for id in selected {
             if self.registry.get(id).is_none() && self.plugins.rule(id).is_err() {
                 return Err(unselectable(id));
@@ -1709,7 +1715,12 @@ impl ScopedConfig {
         selected: &'a [String],
         only_enabled: bool,
     ) -> impl FnMut(Option<&Path>) -> Result<PathSelection, String> + 'a {
-        let valid = self.check_file_sets(selected);
+        // Callers collecting disabled rules already validated IDs before planning paths.
+        let valid = if only_enabled {
+            Ok(())
+        } else {
+            self.check_file_sets(selected)
+        };
         let mut prepared = BTreeMap::new();
         move |path| {
             valid.clone()?;
@@ -1725,6 +1736,13 @@ impl ScopedConfig {
                         selected,
                         only_enabled.then_some(&mut disabled),
                     )?;
+                    if only_enabled {
+                        for id in selected {
+                            if self.plugins.compares_files(id) && !self.base.enables(id) {
+                                disabled.push(RuleId::new(id)?);
+                            }
+                        }
+                    }
                     Ok(PathSelection {
                         rules,
                         fields: config.structured.compile()?.has_fields(),

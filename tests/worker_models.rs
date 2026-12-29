@@ -204,7 +204,29 @@ async fn planning_and_deterministic_selection_do_not_need_models() {
         .await
         .unwrap();
     assert_eq!(plan.completion(), Completion::Planned);
-    let local = host
+    let artifact = &plan.artifacts()[0];
+    let rule = "proposal/capabilities";
+    assert_eq!(artifact.inputs()[rule].len(), 2);
+    assert!(!artifact.completed().iter().any(|id| id.as_str() == rule));
+
+    let (client, ledger, fake) = provider("success", 5.0);
+    let connected = host.with_models(client);
+    let plan = connected
+        .run(&paths, &[], true, &Cancellation::default())
+        .await
+        .unwrap();
+    assert_eq!(plan.completion(), Completion::Planned);
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+    assert!(ledger.report().unwrap().entries.is_empty());
+
+    fs::remove_file(dir.path().join("capabilities.json")).unwrap();
+    let missing = connected
+        .run(&paths, &[], true, &Cancellation::default())
+        .await
+        .unwrap();
+    assert_eq!(missing.gate(), Gate::Error);
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+    let local = connected
         .run(&paths, &selected, false, &Cancellation::default())
         .await
         .unwrap();

@@ -148,6 +148,9 @@ pub struct LocalFailureContext {
 /// A failure with caller attribution and the origin of shared work, when known.
 #[derive(Clone, Debug, Serialize)]
 pub struct ExecutionError {
+    /// Validated scores from siblings of failed questions in a prose batch.
+    #[serde(skip)]
+    pub partial_scores: Option<Box<std::collections::BTreeMap<String, f64>>>,
     /// Explanation without provider response bodies or credentials.
     pub message: String,
     /// Logical caller affected by this failure; absent for local errors.
@@ -215,8 +218,10 @@ impl ExecutionError {
         self.context = Some(Box::new(context.clone()));
         self
     }
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn from_request(message: String, context: &RequestContext) -> Self {
         Self {
+            partial_scores: None,
             message,
             context: Some(Box::new(context.clone())),
             origin: Some(Box::new(context.clone())),
@@ -228,6 +233,7 @@ impl ExecutionError {
 impl From<String> for ExecutionError {
     fn from(message: String) -> Self {
         Self {
+            partial_scores: None,
             message,
             context: None,
             origin: None,

@@ -7,9 +7,9 @@ use crate::artifacts::markdown::{
     Document, Link, LinkKind, Node, NodeKind, ReferenceDefinition, Syntax,
 };
 
-/// CommonMark plus GFM footnotes. Without footnotes, a one-word `[^1]: note` is a
+/// CommonMark plus GFM tables and footnotes. Without footnotes, a one-word `[^1]: note` is a
 /// link definition and an indented second paragraph is code.
-pub(crate) const OPTIONS: Options = Options::ENABLE_FOOTNOTES;
+pub(crate) const OPTIONS: Options = Options::ENABLE_FOOTNOTES.union(Options::ENABLE_TABLES);
 
 pub(super) fn parse(source: &str) -> Document<'_> {
     parse_body(source, 0)
@@ -108,6 +108,10 @@ fn text(value: CowStr<'_>) -> Cow<'_, str> {
 
 fn tag_kind(tag: Tag<'_>) -> NodeKind<'_> {
     match tag {
+        Tag::Table(_) => NodeKind::Table,
+        Tag::TableHead => NodeKind::TableHead,
+        Tag::TableRow => NodeKind::TableRow,
+        Tag::TableCell => NodeKind::TableCell,
         Tag::Paragraph => NodeKind::Paragraph,
         Tag::Heading { level, .. } => NodeKind::Heading(level as u8),
         Tag::BlockQuote(_) => NodeKind::BlockQuote,

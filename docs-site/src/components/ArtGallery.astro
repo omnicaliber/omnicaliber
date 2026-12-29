@@ -1,0 +1,87 @@
+---
+import { readFileSync } from 'node:fs';
+
+import ArtScores from './ArtScores.astro';
+
+const data: typeof import('../../public/art/results.json') = JSON.parse(
+  readFileSync('public/art/results.json', 'utf8')
+);
+const exhibits = [
+  {
+    id: 'a17229', name: 'The Scream', label: 'The Scream',
+    alt: 'A figure holds both hands to its face on a bridge. Lines curve across the sky.',
+  },
+  {
+    id: 'a61128', name: 'At the Moulin Rouge', label: 'Moulin Rouge',
+    alt: 'A green face peers in from the right beside a table crowded with people in hats.',
+  },
+  {
+    id: 'a11129', name: 'The Horse Fancier', label: 'Horse Fancier',
+    alt: 'Faint lines in the middle of a cream sheet trace a man in a hat.',
+  },
+  {
+    id: 'a4579', name: 'Yvette Guilbert', label: 'Guilbert',
+    alt: 'A singer raises her chin in a faint drawing with wide paper margins.',
+  },
+  {
+    id: 'a24645', name: 'Under the Wave off Kanagawa', label: 'Wave',
+    alt: 'Foam curls above three boats. Mount Fuji is small in the distance.',
+  },
+  {
+    id: 'a84088', name: 'Violet and Silver', label: 'Violet and Silver',
+    alt: 'A small white mark appears on a dark sea below a cloudy sky.',
+  },
+  {
+    id: 'a11136', name: 'The Photographer Sescau', label: 'Sescau',
+    alt: 'A red figure fills the left side of a yellow poster. A photographer bends over a camera on the right.',
+  },
+  {
+    id: 'a28341', name: 'Madonna with the Monkey', label: 'Madonna',
+    alt: 'A seated woman holds a child above a monkey at her feet. Fine lines cover the landscape.',
+  },
+  {
+    id: 'a67170', name: 'Jane Avril', label: 'Jane Avril',
+    alt: 'A dancer lifts one leg above an orange skirt. A hand holds an instrument in the foreground.',
+  },
+  {
+    id: 'a27992', name: 'A Sunday on La Grande Jatte', label: 'La Grande Jatte',
+    alt: 'People with parasols stand and sit in the shade beside a bright river.',
+  },
+];
+interface Props {
+  left: string;
+  right: string;
+  square?: boolean;
+}
+const { left, right, square } = Astro.props;
+function exhibit(id: string) {
+  const work = data.works.find((item) => item.id === id);
+  const caption = exhibits.find((item) => item.id === id);
+  if (!work || !caption) throw new Error(`Missing artwork ${id}`);
+  return { ...work, ...caption, src: `/art/${id}.jpg` };
+}
+const works = [exhibit(left), exhibit(right)] as const;
+---
+<ArtScores works={works}>
+  <Fragment slot="images">
+    {works.map(({ id, image, src, name, width, height, alt }) => (
+      <figure class:list={{ square }}>
+        <a href={id === 'a28341' ? image : src} aria-label={`Open full image of ${name}`}>
+          <img src={src} width={width} height={height} loading="lazy" alt={alt} />
+        </a>
+        <figcaption>{name}</figcaption>
+      </figure>
+    ))}
+  </Fragment>
+  <slot />
+  <small slot="credits">
+    {works.map(({ id, name, source, artist, date, credit }) => (
+      <span>
+        <a href={source}>{name}</a> · {artist}, {date}. {credit}, {id.startsWith('a') ? 'Art Institute of Chicago' : 'The Met'}.
+      </span>
+    ))}
+  </small>
+</ArtScores>
+<style>
+  small span { display: block; margin: 0; }
+</style>

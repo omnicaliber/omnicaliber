@@ -56,7 +56,7 @@ impl Needs {
         rules: impl IntoIterator<Item = &'a Selected>,
         access: &ModelAccess,
     ) -> Result<Self, String> {
-        // A blocked or planned worker starts nothing, so it calls no model.
+        // Input preparation during an estimate has no model callbacks.
         let workers_run =
             !access.planning && !matches!(host.programs(), ConfiguredPrograms::Blocked { .. });
         let mut needs = Self::default();

@@ -4,7 +4,10 @@ use crate::{
         prose::{Occurrence, ProseView},
         text::ProseArtifact,
     },
-    execution::rule_executor::{Executor, PreparedExecutor},
+    execution::{
+        reference_view::Binding,
+        rule_executor::{Executor, PreparedExecutor},
+    },
     finding_management::suppressions::Suppressions,
     registry::OccurrencePolicy,
     rule_id::{KnownRules, RuleId},
@@ -202,6 +205,10 @@ pub trait RuleDefinition: Send + Sync + 'static {
     const GUIDANCE: Option<&'static str> = None;
     /// The host skips declarations only when every linked-source rule opts out.
     const SOURCE_REQUIREMENTS: SourceRequirements = SourceRequirements::CommentsAndDeclarations;
+    /// Exact checkout paths this rule can read as UTF-8 without a format provider.
+    fn text_inputs(_options: &Self::Options) -> Vec<String> {
+        Vec::new()
+    }
     /// Target-neutral options with defaults and structural schema derived together.
     type Options: DeserializeOwned
         + Serialize
@@ -228,6 +235,10 @@ pub trait RuleDefinition: Send + Sync + 'static {
     /// # Errors
     /// Rejects semantically invalid options independently of evaluator availability.
     fn validate(options: &mut Self::Options) -> Result<(), String>;
+    /// Supply a run-specific evaluator when the rule needs reference text.
+    fn reference(_options: &Self::Options) -> Option<Binding> {
+        None
+    }
     /// Construct the typed executor once for effective settings.
     ///
     /// # Errors
@@ -253,9 +264,11 @@ struct ParsedRule {
 /// Normalized options bound to their typed preparation function.
 #[derive(Clone)]
 pub struct ValidatedRule {
+    text_inputs: Arc<[String]>,
     options: Value,
     metadata: Metadata,
     prepare: Prepare,
+    reference: Option<Binding>,
 }
 impl ValidatedRule {
     /// Effective values including typed defaults.
@@ -492,8 +505,10 @@ fn parse<D: RuleDefinition>(value: Value) -> Result<ParsedRule, String> {
             D::validate(&mut options)?;
             let normalized = serde_json::to_value(&options).map_err(|error| error.to_string())?;
             Ok(ValidatedRule {
+                text_inputs: D::text_inputs(&options).into(),
                 options: normalized,
                 metadata: D::metadata_for(&options),
+                reference: D::reference(&options),
                 prepare: Arc::new(move || {
                     D::prepare(options.clone()).map(PreparedExecutor::into_executor)
                 }),
@@ -505,10 +520,13 @@ fn parse<D: RuleDefinition>(value: Value) -> Result<ParsedRule, String> {
 /// Prepared configuration retains its exact definition and immutable evaluator.
 #[derive(Clone)]
 pub struct ConfiguredRule {
+    text_inputs: Arc<[String]>,
     descriptor: Arc<Descriptor>,
     metadata: Metadata,
     options: Value,
-    executor: Executor,
+    pub(crate) executor: Executor,
+    pub(crate) reference: Option<Binding>,
+    pub(crate) reference_identity: Option<String>,
     derivations: Option<Arc<[&'static str]>>,
     known: Option<Arc<KnownRules>>,
     pub(crate) allow_inline_suppression: bool,
@@ -523,6 +541,12 @@ impl std::fmt::Debug for ConfiguredRule {
     }
 }
 impl ConfiguredRule {
+    /// Exact paths the rule reads as plain text, relative to the checkout.
+    #[must_use]
+    pub fn text_inputs(&self) -> &[String] {
+        &self.text_inputs
+    }
+
     /// Canonical identity used throughout configuration and evaluation.
     #[must_use]
     pub fn id(&self) -> &str {
@@ -860,8 +884,11 @@ impl Registry {
         }
         let rule = ConfiguredRule {
             descriptor: Arc::clone(descriptor),
+            text_inputs: validated.text_inputs,
             metadata: validated.metadata,
             options: validated.options,
+            reference: validated.reference,
+            reference_identity: None,
             executor: (validated.prepare)()?,
             derivations: None,
             known: None,
@@ -875,7 +902,10 @@ impl Registry {
                 "{id}: evaluator does not implement its declared analysis"
             ));
         }
-        check_locality(&rule.metadata, rule.executor.reads_other_files())?;
+        check_locality(
+            &rule.metadata,
+            rule.reference.is_some() || rule.executor.reads_other_files(),
+        )?;
         validate_occurrence_policy(&rule)?;
         cache.insert(key, rule.clone());
         Ok(rule)
@@ -912,6 +942,8 @@ pub fn configure_typed<D: RuleDefinition>(
         ));
     }
     let normalized = serde_json::to_value(&options).map_err(|error| error.to_string())?;
+    let text_inputs = D::text_inputs(&options).into();
+    let reference = D::reference(&options);
     let executor = D::prepare(options)?.into_executor();
     if !executor.supports(metadata.analysis)
         || (!metadata.services.is_empty() && !executor.asynchronous())
@@ -921,8 +953,14 @@ pub fn configure_typed<D: RuleDefinition>(
             metadata.id
         ));
     }
-    check_locality(&metadata, executor.reads_other_files())?;
+    check_locality(
+        &metadata,
+        reference.is_some() || executor.reads_other_files(),
+    )?;
     let rule = ConfiguredRule {
+        text_inputs,
+        reference,
+        reference_identity: None,
         descriptor,
         metadata,
         options: normalized,

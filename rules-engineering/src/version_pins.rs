@@ -34,6 +34,10 @@ fn default_groups() -> Vec<Vec<String>> {
     vec![vec![".pre-commit-config.yaml".into()]]
 }
 
+fn project_lock(path: &str) -> bool {
+    path.rsplit('/').next() == Some("uv.lock")
+}
+
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
@@ -53,7 +57,7 @@ impl RuleDefinition for Definition {
 For a locked script, add `rules.py.lock` to the same group. Run `uv lock --script rules.py` and then `omnicaliber check rules.py.lock`."#,
                 limitations: &[
                     "By default, only the root `.pre-commit-config.yaml` participates. List each required file in `groups`. The rule checks all dependency groups in project TOML. A malformed requirement leaves the check incomplete even when the pins agree.",
-                    "The check reads exact declarations and resolved worker versions in configured uv script locks. It cannot establish installed versions or runtime compatibility.",
+                    "The check reads exact declarations and resolved worker versions in configured uv.lock and .py.lock files. It cannot establish installed versions or runtime compatibility.",
                     "For commit pins, supply verified full hashes in `revisions`. Unknown revisions and ranges leave the check incomplete.",
                 ],
             },
@@ -67,9 +71,19 @@ For a locked script, add `rules.py.lock` to the same group. Run `uv lock --scrip
             available_in_browser: true,
             supports_comment_bodies: false,
             on_by_default: false,
-            semantics: "4".into(),
+            semantics: "5".into(),
         }
     }
+    fn text_inputs(options: &Options) -> Vec<String> {
+        options
+            .groups
+            .iter()
+            .flatten()
+            .filter(|path| project_lock(path))
+            .cloned()
+            .collect()
+    }
+
     fn validate(options: &mut Options) -> Result<(), String> {
         let mut seen = BTreeSet::new();
         if options.groups.is_empty() {
@@ -82,13 +96,14 @@ For a locked script, add `rules.py.lock` to the same group. Run `uv lock --scrip
             for path in group {
                 if path.contains(['\\', ':', '*', '?'])
                     || path.split('/').any(|s| matches!(s, "" | "." | ".."))
-                    || ![".yaml", ".yml", ".toml", ".py", ".py.lock"]
-                        .iter()
-                        .any(|suffix| path.ends_with(suffix))
+                    || (!project_lock(path)
+                        && ![".yaml", ".yml", ".toml", ".py", ".py.lock"]
+                            .iter()
+                            .any(|suffix| path.ends_with(suffix)))
                     || !seen.insert(path)
                 {
                     return Err(format!(
-                        "use a unique checkout-relative YAML, TOML, Python or .py.lock path for {path}"
+                        "use a unique checkout-relative YAML, TOML, Python, uv.lock or .py.lock path for {path}"
                     ));
                 }
             }
@@ -375,25 +390,24 @@ impl Pins<'_> {
         }
     }
 
-    fn script_lock(&mut self, source: &str) -> Result<(), String> {
+    fn uv_lock(&mut self, source: &str) -> Result<(), String> {
         let document = toml_edit::Document::parse(source).map_err(|e| e.to_string())?;
         let packages = document
             .get("package")
             .and_then(toml_edit::Item::as_array_of_tables)
-            .ok_or("expected [[package]] entries in uv script lock")?;
+            .ok_or("expected [[package]] entries in uv lock")?;
         let mut worker = None;
         for package in packages {
             let Some(name) = package.get("name").and_then(toml_edit::Item::as_str) else {
-                self.errors
-                    .push("missing package name in uv script lock".into());
+                self.errors.push("missing package name in uv lock".into());
                 continue;
             };
             if normalize(name) == "omnicaliber-worker" && worker.replace(package).is_some() {
-                return Err("ambiguous worker resolution in uv script lock".into());
+                return Err("ambiguous worker resolution in uv lock".into());
             }
         }
         let version = worker
-            .ok_or("missing omnicaliber-worker in uv script lock")?
+            .ok_or("missing omnicaliber-worker in uv lock")?
             .get("version")
             .ok_or("missing resolved worker version")?;
         let (Some(value), Some(span)) = (version.as_str(), version.span()) else {
@@ -455,7 +469,7 @@ impl Options {
         };
         let parsed = match path.rsplit_once('.').map(|(_, ext)| ext) {
             Some("yaml" | "yml") => pins.yaml(text),
-            Some("lock") => pins.script_lock(text),
+            Some("lock") => pins.uv_lock(text),
             Some("py") => pins.toml(text, true),
             Some("toml") => pins.toml(text, false),
             _ => Err("unsupported version pin file".into()),

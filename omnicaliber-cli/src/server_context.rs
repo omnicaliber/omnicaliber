@@ -361,8 +361,10 @@ pub(crate) async fn run_buffer_lint(request: BufferRequest<'_>) -> Result<Buffer
     let host = Host::new(config, programs)?.with_format(named);
     let input = RunInput::file(workspace_root, path);
     // An editor buffer is text; binary formats need their file bytes.
-    let format = host.configuration().format(named, input.path())?;
-    if !format.is_text() {
+    // The plan resolves unknown formats against exact rule inputs.
+    if let Ok(format) = host.configuration().format(named, input.path())
+        && !format.is_text()
+    {
         return Err(format!(
             "{}: {} input is not served over a text buffer; run `omnicaliber` on the file",
             input.display(),

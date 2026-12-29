@@ -19,6 +19,9 @@ pub fn evaluation_identities(rules: &[Rule]) -> Identities {
             let mut entry = json!({
                 "id": rule.id(), "semantics": rule.metadata().semantics, "options": rule.options(),
             });
+            if let Some(reference) = &rule.reference_identity {
+                entry["reference"] = json!(reference);
+            }
             // Routes change which evidence a rule sees, so they're part of its identity.
             if let Some(derivations) = rule.derivations() {
                 entry["derivations"] = json!(derivations);

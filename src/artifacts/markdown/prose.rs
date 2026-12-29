@@ -89,13 +89,7 @@ pub(super) fn extract(document: &Document<'_>) -> ProseView {
                 view.push(text, node.span())
                     .unwrap_or_else(|error| panic!("invalid Markdown prose: {error}"));
             }
-            NodeKind::HtmlBlock => {
-                view.block_break();
-                if let Err(error) = html(document, id, Select::Prose, &mut view) {
-                    view.unread(node.span(), error.to_string());
-                }
-                view.block_break();
-            }
+            NodeKind::HtmlBlock => html_block(document, id, &mut view),
             NodeKind::CodeBlock(info) => {
                 view.block_break();
                 if info.is_none()
@@ -163,10 +157,22 @@ pub(super) fn extract(document: &Document<'_>) -> ProseView {
             | NodeKind::Item
             | NodeKind::FootnoteDefinition(_)
             | NodeKind::Html(_)
+            | NodeKind::Table
+            | NodeKind::TableHead
+            | NodeKind::TableRow
+            | NodeKind::TableCell
             | NodeKind::ThematicBreak => view.block_break(),
         }
     }
     view.finish()
+}
+
+fn html_block(document: &Document<'_>, id: NodeId, view: &mut ProseBuilder<'_>) {
+    view.block_break();
+    if let Err(error) = html(document, id, Select::Prose, view) {
+        view.unread(document.nodes()[id].span(), error.to_string());
+    }
+    view.block_break();
 }
 
 fn unread_attributes(element: &Jsx<'_>, span: Range<usize>, view: &mut ProseBuilder<'_>) {

@@ -205,7 +205,7 @@ pub struct Selection {
 pub struct Report {
     /// Assumptions used for this run.
     pub assumptions: Assumptions,
-    /// True for a no-network planning run.
+    /// True when the host estimates costs without calling a model.
     pub planning: bool,
     /// Selection counts from rules that report their scope.
     #[serde(skip_serializing_if = "Vec::is_empty")]

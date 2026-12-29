@@ -22,6 +22,9 @@ enum Context {
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct DetectorOptions {
+    /// Require a matching sentence across the files checked with these options.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    require_match: bool,
     /// Select sentences containing any listed substring, ignoring case. Empty selects all.
     #[serde(default)]
     candidate_contains: Vec<String>,
@@ -33,6 +36,9 @@ struct DetectorOptions {
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Options {
+    /// Require a matching sentence across the files checked with these options.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    require_match: bool,
     /// Omit to use all detectors. Otherwise only the named detectors run.
     #[serde(skip_serializing_if = "Option::is_none")]
     detectors: Option<BTreeMap<String, DetectorOptions>>,
@@ -42,6 +48,9 @@ pub(crate) struct Options {
 }
 
 struct Policy {
+    configuration: String,
+    require_match: bool,
+    required: Vec<String>,
     detectors: Vec<(Detector, SentenceFilter)>,
     context: Context,
     filtered: bool,
@@ -77,6 +86,19 @@ impl Options {
             detectors.extend(DETECTORS.iter().map(|d| (*d, SentenceFilter::default())));
         }
         Ok(Policy {
+            configuration: omnicaliber_core::artifacts::evidence::Snapshot::new(
+                serde_json::json!(self).to_string().as_bytes(),
+            )
+            .digest()
+            .to_owned(),
+            require_match: self.require_match,
+            required: self
+                .detectors
+                .iter()
+                .flatten()
+                .filter(|(_, options)| options.require_match)
+                .map(|(id, _)| id.clone())
+                .collect(),
             detectors,
             context: self.context,
             filtered: self.detectors.as_ref().is_some_and(|config| {
@@ -120,7 +142,7 @@ impl RuleDefinition for Definition {
             available_in_browser: true,
             supports_comment_bodies: true,
             on_by_default: false,
-            semantics: "2".into(),
+            semantics: "3".into(),
         }
     }
 
@@ -348,6 +370,26 @@ async fn unslop(
         &mut scope,
         &mut result,
     );
+    if result.errors.is_empty() {
+        let total = omnicaliber_core::execution::run_results::TargetSelection::sentences(
+            omnicaliber_core::rule_id::RuleId::from_static(ID),
+            policy.configuration.clone(),
+            &scope,
+            policy.require_match,
+        );
+        result.target_selections.push(total.clone());
+        for (id, &selected) in &scope.question_counts {
+            result.target_selections.push(
+                omnicaliber_core::execution::run_results::TargetSelection {
+                    selector: format!("detectors.{id}"),
+                    selected,
+                    excluded: Some(scope.selected + scope.excluded - selected),
+                    require_match: policy.required.contains(id),
+                    ..total.clone()
+                },
+            );
+        }
+    }
     if let Err(error) = provider.record_selection(scope) {
         result.errors.push(error.into());
     }

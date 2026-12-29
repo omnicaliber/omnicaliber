@@ -183,6 +183,27 @@ impl Plugins {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl super::Host {
+    pub(crate) fn text_view(&self, name: &str, capability: &str) -> Result<&ResolvedView, String> {
+        let view = self.plugins.view(name, "reference")?;
+        let provider = &view.binding.provider;
+        let rule = self.plugins.rule(provider)?;
+        if rule.provides.as_deref() != Some(capability)
+            || self
+                .plugins
+                .rule_worker(provider)?
+                .manifest
+                .view_schemas
+                .get(capability)
+                != Some(&serde_json::json!({"type":"string"}))
+            || rule.sets["reference"].requires != ["source"]
+        {
+            return Err(format!(
+                "{name}: expected {capability} with string occurrences from source"
+            ));
+        }
+        Ok(view)
+    }
+
     pub(super) fn bound_views(&self, id: &str) -> impl Iterator<Item = (&str, &ResolvedView)> {
         self.settings()
             .rules

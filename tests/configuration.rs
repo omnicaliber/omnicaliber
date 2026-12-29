@@ -290,12 +290,12 @@ fn language_policy_validation_and_override_replacement() {
         .unwrap();
     let policy: rules_standard::evaluation::language::LanguagePolicy =
         serde_json::from_value(selected.builtin[0].options()["language"].clone()).unwrap();
-    assert_eq!(policy.glossary, "Check means execution.");
+    assert_eq!(policy.glossary, "Check means execution.".into());
     assert!((policy.threshold - 0.8).abs() < f64::EPSILON);
     let selected = compiled.select(None, &[]).unwrap();
     let policy: rules_standard::evaluation::language::LanguagePolicy =
         serde_json::from_value(selected.builtin[0].options()["language"].clone()).unwrap();
-    assert_eq!(policy.glossary, "Rule means definition.");
+    assert_eq!(policy.glossary, "Rule means definition.".into());
 }
 
 #[test]

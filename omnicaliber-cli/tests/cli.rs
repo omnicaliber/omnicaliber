@@ -5046,7 +5046,8 @@ async fn decision_http_error_in_check_and_policy_tests() {
     let source = "Private—sentence.";
     let suite = json!({"config":"omnicaliber.json","cases":[{
         "name":"remote failure","path":"input.md","text":source,
-        "expect":[{"rule":"omnicaliber/no-em-dash","lines":[1]}]
+        "expect":[{"rule":"omnicaliber/no-em-dash","lines":[1]},
+                  {"rule":"omnicaliber/unslop-decision-model","lines":[]}]
     }]});
     std::fs::write(root.path().join("omnicaliber.json"), policy.to_string()).unwrap();
     std::fs::write(root.path().join("cases.json"), suite.to_string()).unwrap();
@@ -8322,6 +8323,23 @@ fn cache_diagnostics_capture_one_private_input() {
     assert!(!check("first", &[]).status.success());
     assert!(check("hit", &[]).status.success());
     assert_eq!(view("hit")["outcome"], "hit");
+    write("second.md", b"Another sentence.");
+    assert!(check("multi", &["second.md"]).status.success());
+    let data = std::fs::read_to_string(dir.path().join("multi")).unwrap();
+    assert!(!data.contains("second.md") && !data.contains("Another sentence"));
+    let trace: serde_json::Value = serde_json::from_str(&data).unwrap();
+    let evaluations: Vec<_> = trace["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "evaluation" && e["complete"] == true)
+        .collect();
+    assert_eq!(evaluations.len(), 2);
+    assert_ne!(evaluations[0]["artifact"], evaluations[1]["artifact"]);
+    for evaluation in evaluations {
+        assert!(trace["events"].as_array().unwrap().iter().any(|event|
+            event["kind"]=="view" && event["artifact"]==evaluation["artifact"]));
+    }
     let rejected = check("invalid", &["--compare-cache", "first"]);
     assert_eq!(rejected.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("--compare-cache"));
@@ -8912,7 +8930,7 @@ fn project_policy_isolates_name_sets() {
     std::fs::write(root.join("omnicaliber.json"), policy.to_string()).unwrap();
     let run = |files: serde_json::Value, status| {
         let suite = json!({"config":"omnicaliber.json","cases":[{
-            "name":"settings","path":"README.md","files":files,
+            "name":"settings","path":"README.md","files":files,"rules":[id],
             "expect":[{"rule":id,"lines":[]}]
         }]});
         std::fs::write(root.join("cases.json"), suite.to_string()).unwrap();
@@ -8941,10 +8959,62 @@ fn project_policy_isolates_name_sets() {
     assert!(run(json!([readme, readme]), 2).contains("duplicate fixture"));
 }
 
+#[test]
+fn project_policy_sentence_filters() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = "omnicaliber/unslop-decision-model";
+    let policy = json!({
+        "decisions":{"endpoint":"http://127.0.0.1:1/decisions","model":"typesafe/jev-latest"},
+        "rules":{(id):{"options":{"detectors":{"puffery":{"candidate_contains":["zzzz"]}}}}}
+    });
+    let source = "A pivotal, revolutionary release.";
+    std::fs::write(root.join("omnicaliber.json"), policy.to_string()).unwrap();
+    std::fs::write(root.join("a.md"), source).unwrap();
+    let run = |args: &[&str], status| {
+        let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        cmd.current_dir(root)
+            .args(args)
+            .env("OPENROUTER_API_KEY", "mock");
+        let output = run_with_input(&mut cmd, b"");
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    run(&["check", "a.md"], 0);
+    let test = |text: &str, expectation, status| {
+        let suite = json!({"config":"omnicaliber.json","cases":[{
+            "name":"filtered","path":"a.md","text":text,"expect":[expectation]
+        }]});
+        std::fs::write(root.join("cases.json"), suite.to_string()).unwrap();
+        run(&["test", "cases.json"], status)
+    };
+    let error = test(source, json!({"rule":id,"lines":[]}), 1);
+    assert!(
+        error.contains("1 excluded")
+            && error.contains("candidate_contains")
+            && error.contains("filtered: true"),
+        "{error}"
+    );
+    test(source, json!({"rule":id,"filtered":true}), 0);
+    test("`code only`", json!({"rule":id,"filtered":true}), 1);
+    test("`code only`", json!({"rule":id,"lines":[]}), 1);
+    test(source, json!({"rule":id,"filtered":true,"lines":[]}), 2);
+    test(source, json!({"rule":id,"filtered":false}), 2);
+    let mut strict = policy;
+    strict["rules"][id]["options"]["detectors"]["puffery"]["require_match"] = json!(true);
+    std::fs::write(root.join("omnicaliber.json"), strict.to_string()).unwrap();
+    let error = run(&["check", "--rule-coverage", "a.md"], 2);
+    assert!(
+        error.contains("detectors.puffery: require_match")
+            && error.contains("0 selected, 1 excluded"),
+        "{error}"
+    );
+}
+
 #[tokio::test]
 async fn project_policy_fresh_trials() {
     use serde_json::json;
-    use tokio::io::AsyncWriteExt;
     use tokio::time::{Duration, timeout};
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -8952,32 +9022,24 @@ async fn project_policy_fresh_trials() {
     let endpoint = format!("http://{}/decisions", listener.local_addr().unwrap());
     let id = "omnicaliber/ubiquitous-language-decision-model";
     let policy = json!({"decisions":{"endpoint":endpoint,"model":"typesafe/jev-latest"},
-        "rules":{"omnicaliber/no-em-dash":{},(id):{"options":{"language":{"glossary":"Call the app Orbit.","threshold":0.8}}}}});
+        "rules":{"omnicaliber/no-em-dash":{},(id):{"options":{"language":{"glossary":"Call the app Orbit.","threshold":0.8,"candidate_contains":["Orbit"]}}}}});
     let budget = json!({"source":"mock","budget_usd":4,"models":{"typesafe/jev-latest":{
         "per_request":1,"input_per_million":0,"output_per_million":0,"bytes_per_token":4,"output_tokens":0}}});
     let suite = json!({"config":"omnicaliber.json","cases":[
         {"name":"allowed","path":"a.md","text":"Use Orbit.","expect":[{"rule":id,"lines":[],"score_threshold":0.8},{"rule":"omnicaliber/no-em-dash","lines":[]}]},
         {"name":"violation","path":"a.md","text":"Use Orbits.","expect":[{"rule":id,"lines":[1]}]}
     ]});
+    let focused = json!({"config":"omnicaliber.json","cases":[{
+        "name":"dash","path":"a.md","text":"Use Orbit.","rules":["omnicaliber/no-em-dash"],
+        "expect":[{"rule":"omnicaliber/no-em-dash","lines":[]}]
+    }]});
     for (file, data) in [
-        ("cases.json", suite),
+        ("cases.json", focused),
         ("omnicaliber.json", policy),
         ("budget.json", budget),
     ] {
         std::fs::write(root.join(file), data.to_string()).unwrap();
     }
-    let server = tokio::spawn(async move {
-        for score in [0.1, 0.8, 0.2, 0.7, -1.0, 0.8, 0.2, 0.7, -1.0] {
-            let mut stream = decision_request(&listener).await;
-            let body = json!({"answers":{"terminology":{"type":"noul","noul":score}}}).to_string();
-            let status = if score < 0.0 {
-                "400 Bad Request"
-            } else {
-                "200 OK"
-            };
-            stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
-        }
-    });
     let run = |args: &[&str]| {
         let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
         command
@@ -8999,6 +9061,15 @@ async fn project_policy_fresh_trials() {
             (result.status.code(), output)
         }
     };
+    let (status, out) = run(&[]).await;
+    assert_eq!(status, Some(0), "{out}");
+    std::fs::write(root.join("cases.json"), suite.to_string()).unwrap();
+    assert!(
+        timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err()
+    );
+    let server = tokio::spawn(serve_trial_scores(listener));
     for hits in [0, 1] {
         let (status, out) = run(&["--case", "allowed"]).await;
         assert_eq!(status, Some(0), "{out}");
@@ -9028,6 +9099,134 @@ async fn project_policy_fresh_trials() {
         .unwrap();
     let (status, out) = run(&["--case", "allowed"]).await;
     assert_eq!(status, Some(0), "{out}");
+
+    write_filter_cases(root, id);
+    let (status, out) = run(&["--case", "clean", "--fresh-trials", "1"]).await;
+    assert_eq!(status, Some(1), "{out}");
+    assert!(
+        out.contains("abstentions=1") && out.contains("1 excluded"),
+        "{out}"
+    );
+    let (status, out) = run(&["--case", "filter", "--fresh-trials", "1"]).await;
+    assert_eq!(status, Some(0), "{out}");
+    assert!(!out.contains("TRIALS "), "{out}");
+    let (status, out) = run(&["--case", "selected"]).await;
+    assert_eq!(status, Some(1), "{out}");
+}
+
+#[tokio::test]
+async fn project_policy_fresh_trials_keep_valid_batch_scores() {
+    use serde_json::json;
+    use tokio::{
+        io::AsyncWriteExt,
+        time::{Duration, timeout},
+    };
+    let root = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/decisions", listener.local_addr().unwrap());
+    let id = "omnicaliber/ubiquitous-language-decision-model";
+    let policy = json!({"decisions":{"endpoint":endpoint,"model":"typesafe/jev-latest"},
+        "rules":{(id):{"options":{"language":{"glossary":"Call the app Orbit.","threshold":0.8,"batch_size":2}}}}});
+    let budget = json!({"source":"mock","budget_usd":1,"models":{"typesafe/jev-latest":{
+        "per_request":1,"input_per_million":0,"output_per_million":0,"bytes_per_token":4,"output_tokens":0}}});
+    let suite = json!({"config":"omnicaliber.json","cases":[
+        {"name":"partial","path":"a.md","text":"Use Orbits. Use Orbit.","expect":[{"rule":id,"lines":[1]}]}
+    ]});
+    for (file, data) in [
+        ("cases.json", suite),
+        ("omnicaliber.json", policy),
+        ("budget.json", budget),
+    ] {
+        std::fs::write(root.path().join(file), data.to_string()).unwrap();
+    }
+    let server = tokio::spawn(async move {
+        let mut stream = decision_request(&listener).await;
+        let body = json!({"answers":{
+            "terminology_0":{"type":"noul","noul":0.95},
+            "terminology_1":{"type":"noul","noul":"bad"}
+        }})
+        .to_string();
+        stream
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+    });
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+    command
+        .current_dir(root.path())
+        .args([
+            "test",
+            "cases.json",
+            "--budget",
+            "budget.json",
+            "--fresh-trials",
+            "1",
+            "--trial-json",
+        ])
+        .env("OPENROUTER_API_KEY", "mock")
+        .kill_on_drop(true);
+    let output = timeout(Duration::from_secs(20), command.output())
+        .await
+        .unwrap()
+        .unwrap();
+    timeout(Duration::from_secs(2), server)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+    let row = &rows[0];
+    assert_eq!(row["fresh_decisions"], 1);
+    assert_eq!(row["outcome"], "failed");
+    let decision = &row["decisions"][0];
+    assert!(decision["target"].is_null());
+    assert_eq!(
+        decision["targets"],
+        json!({
+            "terminology_0":{"start":0,"end":11},"terminology_1":{"start":12,"end":22}
+        })
+    );
+    assert_eq!(decision["answers"], json!([["terminology_0", 0.95]]));
+}
+
+async fn serve_trial_scores(listener: tokio::net::TcpListener) {
+    use serde_json::json;
+    use tokio::io::AsyncWriteExt;
+    for score in [0.1, 0.8, 0.2, 0.7, -1.0, 0.8, 0.2, 0.7, -1.0] {
+        let mut stream = decision_request(&listener).await;
+        let body = json!({"answers":{"terminology":{"type":"noul","noul":score}}}).to_string();
+        let status = if score < 0.0 {
+            "400 Bad Request"
+        } else {
+            "200 OK"
+        };
+        stream
+            .write_all(
+                format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+    }
+}
+
+fn write_filter_cases(root: &std::path::Path, id: &str) {
+    use serde_json::json;
+    let filtered = json!({"config":"omnicaliber.json","cases":[
+        {"name":"clean","path":"a.md","text":"Open the app.","rules":[id],"expect":[{"rule":id,"lines":[]}]},
+        {"name":"filter","path":"a.md","text":"Open the app.","expect":[{"rule":id,"filtered":true}]},
+        {"name":"selected","path":"a.md","text":"Use Orbit.","expect":[{"rule":id,"filtered":true}]}
+    ]});
+    std::fs::write(root.join("cases.json"), filtered.to_string()).unwrap();
 }
 
 async fn assert_trial_json(root: &std::path::Path, id: &str) {
@@ -9140,5 +9339,199 @@ fn project_policy_requires_bounded_consent() {
     assert!(
         String::from_utf8_lossy(&result.stderr).contains("budget_usd"),
         "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn sentence_selection_counts_precede_cache_and_budget_admission() {
+    use serde_json::json;
+    use tokio::io::AsyncWriteExt;
+    use tokio::time::{Duration, timeout};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/decisions", listener.local_addr().unwrap());
+    let id = "omnicaliber/ubiquitous-language-decision-model";
+    let configure = |required| {
+        let policy = json!({"decisions":{"endpoint":endpoint,"model":"typesafe/jev-latest"},
+            "rules":{(id):{"options":{"language":{"glossary":"Call the app Orbit.","threshold":0.8,"candidate_contains":["Orbit"],"require_match":required}}}}});
+        std::fs::write(root.join("omnicaliber.json"), policy.to_string()).unwrap();
+    };
+    let budget = json!({"source":"mock","budget_usd":0,"models":{"typesafe/jev-latest":{
+        "per_request":1,"input_per_million":0,"output_per_million":0,"bytes_per_token":4,"output_tokens":0}}});
+    std::fs::write(root.join("budget.json"), budget.to_string()).unwrap();
+    std::fs::write(root.join("a.md"), "Nothing here.").unwrap();
+    std::fs::write(root.join("b.md"), "Use Orbit.").unwrap();
+    let run = |args: &[&str], status| {
+        let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        cmd.current_dir(root)
+            .args([
+                "check",
+                "--no-env-file",
+                "--cache-dir",
+                "cache",
+                "--cache-namespace",
+                "test",
+                "--rule",
+                id,
+            ])
+            .args(args)
+            .env("OPENROUTER_API_KEY", "mock")
+            .kill_on_drop(true);
+        async move {
+            let out = timeout(Duration::from_secs(15), cmd.output())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(status), "{out:?}");
+            out
+        }
+    };
+    let json_args = ["--rule-coverage", "--output-format", "json", "a.md"];
+    configure(false);
+    let out = run(&json_args, 0).await;
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let row = &report["rule_coverage"][id];
+    assert_eq!(row["status"], "empty", "{report}");
+    assert_eq!(row["target_selections"][0]["excluded"], 1);
+    configure(true);
+    let out = run(&["--rule-coverage", "a.md"], 2).await;
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("0 selected, 1 excluded"),
+        "{out:?}"
+    );
+    let out = run(&["--plan", "--budget", "budget.json", "a.md"], 2).await;
+    let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(plan["target_selections"][0]["selected"], 0);
+    let out = run(
+        &[&json_args[..], &["b.md", "--budget", "budget.json"]].concat(),
+        2,
+    )
+    .await;
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let row = &report["rule_coverage"][id];
+    assert_eq!(row["status"], "incomplete");
+    assert_eq!(row["target_selections"][0]["selected"], 1);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("budget"),
+        "{out:?}"
+    );
+    let server = tokio::spawn(async move {
+        let mut stream = decision_request(&listener).await;
+        let body = json!({"answers":{"terminology":{"type":"noul","noul":0.1}}}).to_string();
+        stream
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+    });
+    for _ in 0..2 {
+        let out = run(&[&json_args[..], &["b.md"]].concat(), 0).await;
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let row = &report["rule_coverage"][id];
+        assert_eq!(row["status"], "checked");
+        assert_eq!(row["target_selections"][0]["selected"], 1);
+        assert_eq!(row["target_selections"][0]["excluded"], 1);
+    }
+    timeout(Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[test]
+fn required_detector_cannot_borrow_a_match_from_an_override_or_sibling() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = "omnicaliber/unslop-decision-model";
+    let rule = |term| {
+        json!({"options":{"require_match":true,"detectors":{
+            "puffery":{"candidate_contains":[term],"require_match":true},
+            "goal_as_object":{"candidate_contains":["release"]}
+        }}})
+    };
+    let policy = json!({"rules":{(id):rule("zzz")},
+        "overrides":[{"files":["b.md"],"rules":{(id):rule("release")}}]});
+    std::fs::write(root.join("omnicaliber.json"), policy.to_string()).unwrap();
+    for path in ["a.md", "b.md"] {
+        std::fs::write(root.join(path), "A release.").unwrap();
+    }
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+    cmd.current_dir(root)
+        .args(["check", "--no-env-file", "--plan", "--budget"])
+        .arg(workspace_root().join("examples/budget.json5"))
+        .args(["a.md", "b.md"]);
+    let out = run_with_input(&mut cmd, b"");
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("detectors.puffery: require_match"),
+        "{out:?}"
+    );
+    let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let counts = plan["target_selections"].as_array().unwrap();
+    assert_eq!(counts.len(), 6);
+    assert_eq!(counts.iter().filter(|s| s["selected"] == 0).count(), 1);
+    assert_eq!(plan["entries"].as_array().unwrap().len(), 2);
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+    cmd.current_dir(root)
+        .args(["check", "--no-env-file", "--rule-coverage", "a.md", "b.md"])
+        .env("OPENROUTER_API_KEY", "mock");
+    for path in ["a.md", "b.md"] {
+        std::fs::write(root.join(path), "Nothing here.").unwrap();
+    }
+    let out = run_with_input(&mut cmd, b"");
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stderr);
+    for count in counts {
+        let key = &count["configuration"].as_str().unwrap()[..12];
+        assert!(
+            text.contains(&format!("configuration {key}, require_match=true")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("excluded, configuration {key})")),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn failed_sentence_minimum_preserves_unrelated_baseline_matches() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = "omnicaliber/ubiquitous-language-decision-model";
+    std::fs::write(root.join("a.md"), "One \u{2014} two.").unwrap();
+    let run = |required, args: &[&str], status| {
+        let policy = json!({"decisions":{"endpoint":"http://127.0.0.1:1/decisions","model":"typesafe/jev-latest"},
+            "rules":{"omnicaliber/no-em-dash":{}, (id):{"options":{"language":{"glossary":"Use Orbit.","threshold":0.9,"candidate_contains":["Orbit"],"require_match":required}}}}});
+        std::fs::write(root.join("omnicaliber.json"), policy.to_string()).unwrap();
+        let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        cmd.current_dir(root)
+            .args(["check", "--no-env-file", "a.md"])
+            .args(args)
+            .env("OPENROUTER_API_KEY", "mock");
+        let out = run_with_input(&mut cmd, b"");
+        assert_eq!(out.status.code(), Some(status), "{out:?}");
+        out.stdout
+    };
+    run(false, &["--write-baseline", "base.json"], 0);
+    let text = run(true, &["--baseline", "base.json"], 2);
+    assert!(!String::from_utf8_lossy(&text).contains("no-em-dash"));
+    let out = run(
+        true,
+        &["--baseline", "base.json", "--output-format", "json"],
+        2,
+    );
+    let report: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(
+        report["artifacts"][0]["comparison"]["matches"][0]["accepted"], true,
+        "{report}"
     );
 }

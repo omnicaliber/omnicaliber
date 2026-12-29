@@ -1,0 +1,14 @@
+{
+  "protocol": 2,
+  "id": "terms",
+  "version": "1.0.0",
+  "command": ["python3", "./glossary.py"],
+  "view_schemas": {"omnicaliber/glossary@1": {"type": "string"}},
+  "rules": {
+    "read": {
+      "provides": "omnicaliber/glossary@1",
+      "sets": {"reference": {"requires": ["source"]}},
+      "options_schema": {"type": "object", "additionalProperties": false}
+    }
+  }
+}

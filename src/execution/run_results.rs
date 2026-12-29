@@ -10,6 +10,51 @@ use crate::finding_management::run_gate;
 use crate::rule_id::RuleId;
 use serde::Serialize;
 
+/// One successful selector evaluation, before findings or model admission.
+#[derive(Clone, Debug, Serialize)]
+pub struct TargetSelection {
+    /// Rule that owns the selector.
+    pub rule: RuleId,
+    /// Option path within the rule.
+    pub selector: String,
+    /// Checkout path for a comparison side. Sentence counts belong to the artifact.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// Distinct names or matching sentences.
+    pub selected: usize,
+    /// Eligible sentences outside the filter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub excluded: Option<usize>,
+    /// Sentences suppressed before filtering.
+    pub suppressed: usize,
+    /// Whether this selector needs a match.
+    pub require_match: bool,
+    /// Identity of the effective options, without their contents.
+    pub configuration: String,
+}
+
+impl TargetSelection {
+    /// Count an eligible sentence once even when several questions share it.
+    #[must_use]
+    pub fn sentences(
+        rule: RuleId,
+        configuration: String,
+        scope: &crate::accounting::Selection,
+        require_match: bool,
+    ) -> Self {
+        Self {
+            rule,
+            configuration,
+            selector: "sentences".into(),
+            file: None,
+            selected: scope.selected,
+            excluded: Some(scope.excluded),
+            suppressed: scope.suppressed,
+            require_match,
+        }
+    }
+}
+
 /// Whether selected work finished, was only planned, or has gaps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -665,13 +710,15 @@ pub struct ArtifactReport {
     pub(crate) body_start: usize,
     /// Correspondence decisions, preserving ambiguity and previous occurrences.
     comparison: Option<crate::artifacts::revisions::Comparison>,
-    /// Original byte identity; absent for unreadable inputs and planning.
+    /// Original byte identity; absent for unreadable inputs.
     snapshot: Option<Snapshot>,
     /// Explicit effective rule selection.
     selected: Vec<RuleId>,
     /// Targets each worker says it examined, keyed by rule.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     worker_targets: std::collections::BTreeMap<RuleId, u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    target_selections: Vec<TargetSelection>,
     #[serde(skip)]
     empty_targets: std::collections::BTreeMap<RuleId, &'static str>,
     /// Rules that the host left out because they can't check this artifact.
@@ -823,7 +870,7 @@ pub struct FileSetMembers {
     /// The patterns whose files the configuration leaves out.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub exclude: Vec<String>,
-    /// Whether the host found and read every file. Planned work never did.
+    /// Whether the host found and read every file.
     pub complete: bool,
     /// Every file in path order.
     pub members: Vec<FileSetMember>,
@@ -1011,8 +1058,12 @@ impl ArtifactReport {
     pub fn snapshot(&self) -> &Option<Snapshot> {
         &self.snapshot
     }
-    /// Why a rule received no eligible targets within the artifact.
-    /// Only a completed check supports a conclusion about these targets.
+    /// Targets selected before admission, including those on incomplete checks.
+    #[must_use]
+    pub fn target_selections(&self) -> &[TargetSelection] {
+        &self.target_selections
+    }
+    /// Why the rule ran without targets.
     #[must_use]
     pub fn empty_targets(&self, rule: &RuleId) -> Option<&'static str> {
         self.empty_targets.get(rule).copied()
@@ -1368,6 +1419,71 @@ impl RunReport {
         }
         self.gate = run_gate(self.completion, &self.artifacts);
     }
+    /// Sum sentence counts across artifacts with the same rule options.
+    /// Both members can trigger the same comparison, so keep each side once.
+    #[must_use]
+    pub fn selection_totals(&self) -> Vec<TargetSelection> {
+        Self::totals(std::slice::from_ref(self))
+    }
+
+    fn totals(reports: &[Self]) -> Vec<TargetSelection> {
+        let mut totals = std::collections::BTreeMap::<_, TargetSelection>::new();
+        for count in reports
+            .iter()
+            .flat_map(Self::artifacts)
+            .flat_map(ArtifactReport::target_selections)
+        {
+            let key = (&count.rule, &count.configuration, &count.selector);
+            let Some(total) = totals.get_mut(&key) else {
+                totals.insert(key, count.clone());
+                continue;
+            };
+            if let (Some(total_excluded), Some(excluded)) = (&mut total.excluded, count.excluded) {
+                *total_excluded += excluded;
+                total.selected += count.selected;
+                total.suppressed += count.suppressed;
+            }
+        }
+        totals.into_values().collect()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn pending_sentence_requirement(&self) -> bool {
+        self.artifacts
+            .iter()
+            .flat_map(ArtifactReport::target_selections)
+            .any(|s| s.require_match && s.excluded.is_some() && s.selected == 0)
+    }
+
+    /// Enforce minimums across all inputs before matching baselines or rendering.
+    pub fn enforce_sentence_requirements(reports: &mut [Self]) {
+        for total in Self::totals(reports) {
+            let Some(excluded) = total.excluded else {
+                continue;
+            };
+            if !total.require_match || total.selected != 0 {
+                continue;
+            }
+            let message = format!(
+                "{} {}: require_match selected 0 sentences across the run ({excluded} excluded, configuration {:.12})",
+                total.rule, total.selector, total.configuration
+            );
+            for report in &mut *reports {
+                for artifact in &mut report.artifacts {
+                    if artifact
+                        .target_selections
+                        .iter()
+                        .any(|s| s.rule == total.rule && s.configuration == total.configuration)
+                    {
+                        artifact.record_failure(Failure::rule(total.rule.clone(), message.clone()));
+                        report.completion = Completion::Partial;
+                        report.gate = Gate::Error;
+                    }
+                }
+            }
+        }
+    }
+
     /// Retain a host failure without losing captured results or planning state.
     pub fn fail(&mut self, failure: Failure) {
         if let Some(artifact) = self.artifacts.first_mut() {
@@ -1577,6 +1693,7 @@ impl ArtifactReport {
         self.body_start = self.body_start.max(other.body_start);
         self.snapshot = self.snapshot.take().or(other.snapshot);
         self.worker_targets.extend(other.worker_targets);
+        self.target_selections.extend(other.target_selections);
         self.empty_targets.extend(other.empty_targets);
         self.selected.extend(other.selected);
         self.selected.sort();
@@ -1644,13 +1761,16 @@ impl ArtifactReport {
     /// Retain a host failure and invalidate completion for this artifact.
     #[must_use]
     pub fn with_failure(mut self, failure: Failure) -> Self {
+        self.record_failure(failure);
+        self
+    }
+    fn record_failure(&mut self, failure: Failure) {
         self.completed.retain(|id| !failure.stops(id));
         self.comparison = None;
         for finding in &mut self.findings {
             finding.accepted = false;
         }
         self.failures.push(failure);
-        self
     }
 }
 /// Execution-owned mutable capture, consumed when its artifact is finalized.
@@ -1663,6 +1783,7 @@ pub struct ArtifactAccumulator {
     snapshot: Option<Snapshot>,
     selected: Vec<RuleId>,
     pub(super) worker_targets: std::collections::BTreeMap<RuleId, u32>,
+    target_selections: Vec<TargetSelection>,
     pub(super) empty_targets: std::collections::BTreeMap<RuleId, &'static str>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) document_reviews: Vec<crate::document_review::Report>,
@@ -1744,6 +1865,7 @@ impl ArtifactAccumulator {
                 .collect(),
             selected,
             worker_targets: std::collections::BTreeMap::new(),
+            target_selections: Vec::new(),
             empty_targets: std::collections::BTreeMap::new(),
             returned: std::collections::BTreeSet::default(),
             execution_errors: Vec::new(),
@@ -1797,6 +1919,12 @@ impl ArtifactAccumulator {
         errors: impl IntoIterator<Item = super::ExecutionError>,
     ) {
         self.execution_errors.extend(errors);
+    }
+    pub(super) fn extend_selections(
+        &mut self,
+        selections: impl IntoIterator<Item = TargetSelection>,
+    ) {
+        self.target_selections.extend(selections);
     }
     pub(super) fn extend_claim_analyses(
         &mut self,
@@ -1963,6 +2091,7 @@ impl ArtifactAccumulator {
             snapshot: self.snapshot,
             selected: self.selected,
             worker_targets: self.worker_targets,
+            target_selections: self.target_selections,
             empty_targets: self.empty_targets,
             value_checks: self.value_checks,
             #[cfg(not(target_arch = "wasm32"))]

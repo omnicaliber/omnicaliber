@@ -1,0 +1,2177 @@
+{
+  "version": 3,
+  "plan": {
+    "study": "launch",
+    "mode": "paid",
+    "methods": [
+      "search",
+      "cli",
+      "judgment",
+      "agent",
+      "combined"
+    ],
+    "edits": [
+      "launch",
+      "rename",
+      "correction"
+    ],
+    "rounds": 3,
+    "fingerprint": "835ba7fdb0d1125a7cc42c581fb90813d18c8681c8403c7c8cc81efac39a936b",
+    "rights": "Synthetic copy created for this study. Apache-2.0."
+  },
+  "model_source": "configuration",
+  "workload": "b054b71fac3c0e6fd2895ec8aca14ff66ae046d701a277c8335f79486ca89bcd",
+  "baselines": "4660152555c65162ec12c312de7b7a19e492d230531c45dcb585067896e24c2b",
+  "judgment_budget_per_check": 0.01,
+  "started": "2026-12-28T04:44:56.523951+00:00",
+  "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "budget": 2.0,
+  "rows": [
+    {
+      "trial": 0,
+      "edit": "launch",
+      "method": "search",
+      "answers": {
+        "landing": {
+          "term": "trial",
+          "section": false,
+          "offer": false
+        },
+        "guide": {
+          "term": false,
+          "section": "missing heading",
+          "offer": "Run              locally. The web sandbox is retired."
+        },
+        "email": {
+          "term": false,
+          "section": "missing heading",
+          "offer": "Open the hosted sandbox today. Invite a colleague."
+        },
+        "faq": {
+          "term": "trial",
+          "section": "missing heading",
+          "offer": false
+        },
+        "partner": {
+          "term": "trial",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": false,
+          "section": "missing heading",
+          "offer": false
+        }
+      },
+      "seconds": 0.0008,
+      "calls": []
+    },
+    {
+      "trial": 0,
+      "edit": "launch",
+      "method": "cli",
+      "answers": {
+        "landing": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"trial\"."
+        },
+        "guide": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false
+        },
+        "email": {
+          "section": "Expected H2 section \u201cPrivacy\u201d. Found H3 \u201cPrivacy\u201d.",
+          "term": false
+        },
+        "faq": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"trial\"."
+        },
+        "partner": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"trial\"."
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false
+        }
+      },
+      "exit": 0,
+      "seconds": 0.1715,
+      "calls": []
+    },
+    {
+      "trial": 0,
+      "edit": "launch",
+      "method": "judgment",
+      "answers": {
+        "landing": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"trial\".",
+          "offer": "Withdrawn offer (score 0.98)"
+        },
+        "guide": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false,
+          "offer": false
+        },
+        "email": {
+          "section": "Expected H2 section \u201cPrivacy\u201d. Found H3 \u201cPrivacy\u201d.",
+          "term": false,
+          "offer": "Withdrawn offer (score 0.94)"
+        },
+        "faq": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"trial\".",
+          "offer": false
+        },
+        "partner": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"trial\".",
+          "offer": false
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false,
+          "offer": false
+        }
+      },
+      "calls": [
+        {
+          "cost": 1.4112e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.407e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4154e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.449e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4028e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.3524e-05,
+          "model": "typesafe/jev-1.14"
+        }
+      ],
+      "exit": 1,
+      "seconds": 2.1715
+    },
+    {
+      "trial": 0,
+      "edit": "launch",
+      "method": "agent",
+      "answers": {
+        "landing": {
+          "term": "Start your free trial in the browser.",
+          "section": false,
+          "offer": "Start your free trial in the browser. No install needed."
+        },
+        "guide": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "email": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": "Open the hosted sandbox today. Invite a colleague."
+        },
+        "faq": {
+          "term": "Does the trial require a download?",
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "partner": {
+          "term": "A trial account can use the desktop app.",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        }
+      },
+      "seconds": 2.2137,
+      "calls": [
+        {
+          "cost": 0.0036375,
+          "model": "openai/gpt-5.4",
+          "tokens": 720,
+          "cached": 0
+        }
+      ]
+    },
+    {
+      "trial": 0,
+      "edit": "launch",
+      "method": "combined",
+      "answers": {
+        "landing": {
+          "term": "Start your free trial in the browser.",
+          "section": false,
+          "offer": "Start your free trial in the browser. No install needed."
+        },
+        "guide": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "email": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": "Open the hosted sandbox today."
+        },
+        "faq": {
+          "term": "Does the trial require a download?",
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "partner": {
+          "term": "A trial account can use the desktop app.",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        }
+      },
+      "seconds": 3.048,
+      "calls": [
+        {
+          "cost": 0.005115,
+          "model": "openai/gpt-5.4",
+          "tokens": 966,
+          "cached": 0
+        }
+      ]
+    },
+    {
+      "trial": 0,
+      "edit": "rename",
+      "method": "search",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": false,
+          "offer": false
+        },
+        "guide": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": "Run              locally. The web sandbox is retired."
+        },
+        "email": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": "Open the hosted sandbox today. Invite a colleague."
+        },
+        "faq": {
+          "term": false,
+          "section": "missing heading",
+          "offer": false
+        },
+        "partner": {
+          "term": "sandbox",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": false
+        }
+      },
+      "seconds": 0.0002,
+      "calls": []
+    },
+    {
+      "trial": 0,
+      "edit": "rename",
+      "method": "cli",
+      "answers": {
+        "landing": {
+          "section": false,
+          "term": false
+        },
+        "guide": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "email": {
+          "section": "Expected H2 section \u201cPrivacy\u201d. Found H3 \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "faq": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false
+        },
+        "partner": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        }
+      },
+      "exit": 0,
+      "seconds": 0.0478,
+      "calls": []
+    },
+    {
+      "trial": 0,
+      "edit": "rename",
+      "method": "judgment",
+      "answers": {
+        "landing": {
+          "section": false,
+          "term": false,
+          "offer": "Withdrawn offer (score 0.97)"
+        },
+        "guide": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": false
+        },
+        "email": {
+          "section": "Expected H2 section \u201cPrivacy\u201d. Found H3 \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": "Withdrawn offer (score 0.93)"
+        },
+        "faq": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false,
+          "offer": false
+        },
+        "partner": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": false
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": false
+        }
+      },
+      "calls": [
+        {
+          "cost": 1.4112e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.407e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4028e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.3524e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.449e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4154e-05,
+          "model": "typesafe/jev-1.14"
+        }
+      ],
+      "exit": 1,
+      "seconds": 2.1296
+    },
+    {
+      "trial": 0,
+      "edit": "rename",
+      "method": "agent",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": false,
+          "offer": "Start your free trial in the browser. No install needed."
+        },
+        "guide": {
+          "term": "The web sandbox is retired.",
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "email": {
+          "term": "Open the hosted sandbox today.",
+          "section": "missing heading: ## Privacy",
+          "offer": "Open the hosted sandbox today. Invite a colleague."
+        },
+        "faq": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "partner": {
+          "term": "Keep your sandbox data private.",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": "The former sandbox is unavailable.",
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        }
+      },
+      "seconds": 2.5687,
+      "calls": [
+        {
+          "cost": 0.0040975,
+          "model": "openai/gpt-5.4",
+          "tokens": 919,
+          "cached": 0
+        }
+      ]
+    },
+    {
+      "trial": 0,
+      "edit": "rename",
+      "method": "combined",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": false,
+          "offer": "Start your free trial in the browser. No install needed."
+        },
+        "guide": {
+          "term": "The web sandbox is retired.",
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "email": {
+          "term": "Open the hosted sandbox today.",
+          "section": "missing heading: ## Privacy",
+          "offer": "Open the hosted sandbox today. Invite a colleague."
+        },
+        "faq": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "partner": {
+          "term": "Keep your sandbox data private.",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        }
+      },
+      "seconds": 3.4187,
+      "calls": [
+        {
+          "cost": 0.0044975,
+          "model": "openai/gpt-5.4",
+          "tokens": 1099,
+          "cached": 0
+        }
+      ]
+    },
+    {
+      "trial": 0,
+      "edit": "correction",
+      "method": "search",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": "missing heading",
+          "offer": false
+        },
+        "guide": {
+          "term": "sandbox",
+          "section": false,
+          "offer": false
+        },
+        "email": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": false
+        },
+        "faq": {
+          "term": false,
+          "section": false,
+          "offer": "Does the trial require a download? Yes. Install the desktop app."
+        },
+        "partner": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": "A **trial** account can use the desktop app."
+        },
+        "archive": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": false
+        }
+      },
+      "seconds": 0.0004,
+      "calls": []
+    },
+    {
+      "trial": 0,
+      "edit": "correction",
+      "method": "cli",
+      "answers": {
+        "landing": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": false
+        },
+        "guide": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "email": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "faq": {
+          "section": false,
+          "term": false
+        },
+        "partner": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        }
+      },
+      "exit": 0,
+      "seconds": 0.0494,
+      "calls": []
+    },
+    {
+      "trial": 0,
+      "edit": "correction",
+      "method": "judgment",
+      "answers": {
+        "landing": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": false,
+          "offer": false
+        },
+        "guide": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": null,
+          "error": "incomplete"
+        },
+        "email": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": null,
+          "error": "incomplete"
+        },
+        "faq": {
+          "section": false,
+          "term": false,
+          "offer": "Withdrawn offer (score 0.83)"
+        },
+        "partner": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": "Withdrawn offer (score 0.9)"
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": false
+        }
+      },
+      "calls": [
+        {
+          "cost": 1.407e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4112e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4154e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4028e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.3524e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.449e-05,
+          "model": "typesafe/jev-1.14"
+        }
+      ],
+      "exit": 2,
+      "outcomes": {
+        "guide": [
+          {
+            "input": "page",
+            "reason": "Uncertain offer (score 0.25)",
+            "rule": "campaign/offer",
+            "status": "inconclusive",
+            "target": "segment-0"
+          }
+        ],
+        "email": [
+          {
+            "input": "page",
+            "reason": "Uncertain offer (score 0.25)",
+            "rule": "campaign/offer",
+            "status": "inconclusive",
+            "target": "segment-0"
+          }
+        ]
+      },
+      "seconds": 1.5545
+    },
+    {
+      "trial": 0,
+      "edit": "correction",
+      "method": "agent",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": "missing heading: ## Data use",
+          "offer": false
+        },
+        "guide": {
+          "term": "The web sandbox is retired.",
+          "section": false,
+          "offer": false
+        },
+        "email": {
+          "term": "Open the hosted sandbox today.",
+          "section": "missing heading: ## Data use",
+          "offer": false
+        },
+        "faq": {
+          "term": false,
+          "section": false,
+          "offer": "Does the trial require a download? Yes. Install the desktop app."
+        },
+        "partner": {
+          "term": "Keep your sandbox data private.",
+          "section": "missing heading: ## Data use",
+          "offer": "A **trial** account can use the desktop app."
+        },
+        "archive": {
+          "term": "The former sandbox is unavailable.",
+          "section": "missing heading: ## Data use",
+          "offer": false
+        }
+      },
+      "seconds": 2.7964,
+      "calls": [
+        {
+          "cost": 0.0047225,
+          "model": "openai/gpt-5.4",
+          "tokens": 1134,
+          "cached": 0
+        }
+      ]
+    },
+    {
+      "trial": 0,
+      "edit": "correction",
+      "method": "combined",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": "missing heading: ## Data use",
+          "offer": false
+        },
+        "guide": {
+          "term": "The web sandbox is retired.",
+          "section": false,
+          "offer": false
+        },
+        "email": {
+          "term": "Open the hosted sandbox today.",
+          "section": "missing heading: ## Data use",
+          "offer": false
+        },
+        "faq": {
+          "term": false,
+          "section": false,
+          "offer": "Does the trial require a download? Yes. Install the desktop app."
+        },
+        "partner": {
+          "term": "Keep your sandbox data private.",
+          "section": "missing heading: ## Data use",
+          "offer": "A **trial** account can use the desktop app."
+        },
+        "archive": {
+          "term": false,
+          "section": "missing heading: ## Data use",
+          "offer": false
+        }
+      },
+      "seconds": 2.9697,
+      "calls": [
+        {
+          "cost": 0.0062025,
+          "model": "openai/gpt-5.4",
+          "tokens": 1376,
+          "cached": 0
+        }
+      ]
+    },
+    {
+      "trial": 1,
+      "edit": "launch",
+      "method": "search",
+      "answers": {
+        "landing": {
+          "term": "trial",
+          "section": false,
+          "offer": false
+        },
+        "guide": {
+          "term": false,
+          "section": "missing heading",
+          "offer": "Run              locally. The web sandbox is retired."
+        },
+        "email": {
+          "term": false,
+          "section": "missing heading",
+          "offer": "Open the hosted sandbox today. Invite a colleague."
+        },
+        "faq": {
+          "term": "trial",
+          "section": "missing heading",
+          "offer": false
+        },
+        "partner": {
+          "term": "trial",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": false,
+          "section": "missing heading",
+          "offer": false
+        }
+      },
+      "seconds": 0.0001,
+      "calls": []
+    },
+    {
+      "trial": 1,
+      "edit": "launch",
+      "method": "cli",
+      "answers": {
+        "landing": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"trial\"."
+        },
+        "guide": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false
+        },
+        "email": {
+          "section": "Expected H2 section \u201cPrivacy\u201d. Found H3 \u201cPrivacy\u201d.",
+          "term": false
+        },
+        "faq": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"trial\"."
+        },
+        "partner": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"trial\"."
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false
+        }
+      },
+      "exit": 0,
+      "seconds": 0.0362,
+      "calls": []
+    },
+    {
+      "trial": 1,
+      "edit": "launch",
+      "method": "judgment",
+      "answers": {
+        "landing": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"trial\".",
+          "offer": "Withdrawn offer (score 0.98)"
+        },
+        "guide": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false,
+          "offer": false
+        },
+        "email": {
+          "section": "Expected H2 section \u201cPrivacy\u201d. Found H3 \u201cPrivacy\u201d.",
+          "term": false,
+          "offer": "Withdrawn offer (score 0.94)"
+        },
+        "faq": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"trial\".",
+          "offer": false
+        },
+        "partner": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"trial\".",
+          "offer": false
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false,
+          "offer": false
+        }
+      },
+      "calls": [
+        {
+          "cost": 1.4112e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.407e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4154e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.449e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4028e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.3524e-05,
+          "model": "typesafe/jev-1.14"
+        }
+      ],
+      "exit": 1,
+      "seconds": 1.3841
+    },
+    {
+      "trial": 1,
+      "edit": "launch",
+      "method": "combined",
+      "answers": {
+        "landing": {
+          "term": "\"free trial\"",
+          "section": false,
+          "offer": "\"Start your free trial in the browser. No install needed.\""
+        },
+        "guide": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "email": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": "\"Open the hosted sandbox today. Invite a colleague.\""
+        },
+        "faq": {
+          "term": "\"trial\"",
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "partner": {
+          "term": "\"trial\"",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        }
+      },
+      "seconds": 2.0629,
+      "calls": [
+        {
+          "cost": 0.00396,
+          "model": "openai/gpt-5.4",
+          "tokens": 889,
+          "cached": 0
+        }
+      ]
+    },
+    {
+      "trial": 1,
+      "edit": "launch",
+      "method": "agent",
+      "answers": {
+        "landing": {
+          "term": "Start your free trial in the browser.",
+          "section": false,
+          "offer": "Start your free trial in the browser. No install needed."
+        },
+        "guide": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "email": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": "Open the hosted sandbox today. Invite a colleague."
+        },
+        "faq": {
+          "term": "Does the trial require a download?",
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "partner": {
+          "term": "A **trial** account can use the desktop app.",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        }
+      },
+      "seconds": 2.1526,
+      "calls": [
+        {
+          "cost": 0.0036675,
+          "model": "openai/gpt-5.4",
+          "tokens": 722,
+          "cached": 0
+        }
+      ]
+    },
+    {
+      "trial": 1,
+      "edit": "rename",
+      "method": "search",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": false,
+          "offer": false
+        },
+        "guide": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": "Run              locally. The web sandbox is retired."
+        },
+        "email": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": "Open the hosted sandbox today. Invite a colleague."
+        },
+        "faq": {
+          "term": false,
+          "section": "missing heading",
+          "offer": false
+        },
+        "partner": {
+          "term": "sandbox",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": false
+        }
+      },
+      "seconds": 0.0001,
+      "calls": []
+    },
+    {
+      "trial": 1,
+      "edit": "rename",
+      "method": "cli",
+      "answers": {
+        "landing": {
+          "section": false,
+          "term": false
+        },
+        "guide": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "email": {
+          "section": "Expected H2 section \u201cPrivacy\u201d. Found H3 \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "faq": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false
+        },
+        "partner": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        }
+      },
+      "exit": 0,
+      "seconds": 0.0392,
+      "calls": []
+    },
+    {
+      "trial": 1,
+      "edit": "rename",
+      "method": "judgment",
+      "answers": {
+        "landing": {
+          "section": false,
+          "term": false,
+          "offer": "Withdrawn offer (score 0.98)"
+        },
+        "guide": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": false
+        },
+        "email": {
+          "section": "Expected H2 section \u201cPrivacy\u201d. Found H3 \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": "Withdrawn offer (score 0.93)"
+        },
+        "faq": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false,
+          "offer": false
+        },
+        "partner": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": false
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": false
+        }
+      },
+      "calls": [
+        {
+          "cost": 1.4112e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.407e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4028e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.3524e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4154e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.449e-05,
+          "model": "typesafe/jev-1.14"
+        }
+      ],
+      "exit": 1,
+      "seconds": 1.1095
+    },
+    {
+      "trial": 1,
+      "edit": "rename",
+      "method": "combined",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": false,
+          "offer": "Start your free trial in the browser. No install needed."
+        },
+        "guide": {
+          "term": "The web sandbox is retired.",
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "email": {
+          "term": "Open the hosted sandbox today.",
+          "section": "missing heading: ## Privacy",
+          "offer": "Open the hosted sandbox today. Invite a colleague."
+        },
+        "faq": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "partner": {
+          "term": "Keep your sandbox data private.",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": "The former sandbox is unavailable.",
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        }
+      },
+      "seconds": 2.4943,
+      "calls": [
+        {
+          "cost": 0.00565,
+          "model": "openai/gpt-5.4",
+          "tokens": 1165,
+          "cached": 0
+        }
+      ]
+    },
+    {
+      "trial": 1,
+      "edit": "rename",
+      "method": "agent",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": false,
+          "offer": "Start your free trial in the browser. No install needed."
+        },
+        "guide": {
+          "term": "The web sandbox is retired.",
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "email": {
+          "term": "Open the hosted sandbox today.",
+          "section": "missing heading: ## Privacy",
+          "offer": "Open the hosted sandbox today. Invite a colleague."
+        },
+        "faq": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "partner": {
+          "term": "Keep your sandbox data private.",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": "The former sandbox is unavailable.",
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        }
+      },
+      "seconds": 1.884,
+      "calls": [
+        {
+          "cost": 0.0041025,
+          "model": "openai/gpt-5.4",
+          "tokens": 921,
+          "cached": 0
+        }
+      ]
+    },
+    {
+      "trial": 1,
+      "edit": "correction",
+      "method": "search",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": "missing heading",
+          "offer": false
+        },
+        "guide": {
+          "term": "sandbox",
+          "section": false,
+          "offer": false
+        },
+        "email": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": false
+        },
+        "faq": {
+          "term": false,
+          "section": false,
+          "offer": "Does the trial require a download? Yes. Install the desktop app."
+        },
+        "partner": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": "A **trial** account can use the desktop app."
+        },
+        "archive": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": false
+        }
+      },
+      "seconds": 0.0001,
+      "calls": []
+    },
+    {
+      "trial": 1,
+      "edit": "correction",
+      "method": "cli",
+      "answers": {
+        "landing": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": false
+        },
+        "guide": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "email": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "faq": {
+          "section": false,
+          "term": false
+        },
+        "partner": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        }
+      },
+      "exit": 0,
+      "seconds": 0.038,
+      "calls": []
+    },
+    {
+      "trial": 1,
+      "edit": "correction",
+      "method": "judgment",
+      "answers": {
+        "landing": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": false,
+          "offer": null,
+          "error": "incomplete"
+        },
+        "guide": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": null,
+          "error": "incomplete"
+        },
+        "email": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": null,
+          "error": "incomplete"
+        },
+        "faq": {
+          "section": false,
+          "term": false,
+          "offer": "Withdrawn offer (score 0.87)"
+        },
+        "partner": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": "Withdrawn offer (score 0.9)"
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": false
+        }
+      },
+      "calls": [
+        {
+          "cost": 1.4112e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.407e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4154e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.3524e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.449e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4028e-05,
+          "model": "typesafe/jev-1.14"
+        }
+      ],
+      "exit": 2,
+      "outcomes": {
+        "landing": [
+          {
+            "input": "page",
+            "reason": "Uncertain offer (score 0.27)",
+            "rule": "campaign/offer",
+            "status": "inconclusive",
+            "target": "segment-0"
+          }
+        ],
+        "guide": [
+          {
+            "input": "page",
+            "reason": "Uncertain offer (score 0.31)",
+            "rule": "campaign/offer",
+            "status": "inconclusive",
+            "target": "segment-0"
+          }
+        ],
+        "email": [
+          {
+            "input": "page",
+            "reason": "Uncertain offer (score 0.32)",
+            "rule": "campaign/offer",
+            "status": "inconclusive",
+            "target": "segment-0"
+          }
+        ]
+      },
+      "seconds": 1.0559
+    },
+    {
+      "trial": 1,
+      "edit": "correction",
+      "method": "combined",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": "missing heading: ## Data use",
+          "offer": false
+        },
+        "guide": {
+          "term": "The web sandbox is retired.",
+          "section": false,
+          "offer": false
+        },
+        "email": {
+          "term": "Open the hosted sandbox today.",
+          "section": "missing heading: ## Data use",
+          "offer": false
+        },
+        "faq": {
+          "term": false,
+          "section": false,
+          "offer": "Does the trial require a download? Yes. Install the desktop app."
+        },
+        "partner": {
+          "term": "Keep your sandbox data private.",
+          "section": "missing heading: ## Data use",
+          "offer": "A **trial** account can use the desktop app."
+        },
+        "archive": {
+          "term": "The former sandbox is unavailable.",
+          "section": "missing heading: ## Data use",
+          "offer": false
+        }
+      },
+      "seconds": 1.8102,
+      "calls": [
+        {
+          "cost": 0.0051325,
+          "model": "openai/gpt-5.4",
+          "tokens": 1298,
+          "cached": 0
+        }
+      ]
+    },
+    {
+      "trial": 1,
+      "edit": "correction",
+      "method": "agent",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": "missing heading: ## Data use",
+          "offer": false
+        },
+        "guide": {
+          "term": "The web sandbox is retired.",
+          "section": false,
+          "offer": false
+        },
+        "email": {
+          "term": "Open the hosted sandbox today.",
+          "section": "missing heading: ## Data use",
+          "offer": false
+        },
+        "faq": {
+          "term": false,
+          "section": false,
+          "offer": "Does the trial require a download? Yes. Install the desktop app."
+        },
+        "partner": {
+          "term": "Keep your sandbox data private.",
+          "section": "missing heading: ## Data use",
+          "offer": "A **trial** account can use the desktop app."
+        },
+        "archive": {
+          "term": "The former sandbox is unavailable.",
+          "section": "missing heading: ## Data use",
+          "offer": false
+        }
+      },
+      "seconds": 1.8151,
+      "calls": [
+        {
+          "cost": 0.0047275,
+          "model": "openai/gpt-5.4",
+          "tokens": 1136,
+          "cached": 0
+        }
+      ]
+    },
+    {
+      "trial": 2,
+      "edit": "launch",
+      "method": "search",
+      "answers": {
+        "landing": {
+          "term": "trial",
+          "section": false,
+          "offer": false
+        },
+        "guide": {
+          "term": false,
+          "section": "missing heading",
+          "offer": "Run              locally. The web sandbox is retired."
+        },
+        "email": {
+          "term": false,
+          "section": "missing heading",
+          "offer": "Open the hosted sandbox today. Invite a colleague."
+        },
+        "faq": {
+          "term": "trial",
+          "section": "missing heading",
+          "offer": false
+        },
+        "partner": {
+          "term": "trial",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": false,
+          "section": "missing heading",
+          "offer": false
+        }
+      },
+      "seconds": 0.0001,
+      "calls": []
+    },
+    {
+      "trial": 2,
+      "edit": "launch",
+      "method": "cli",
+      "answers": {
+        "landing": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"trial\"."
+        },
+        "guide": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false
+        },
+        "email": {
+          "section": "Expected H2 section \u201cPrivacy\u201d. Found H3 \u201cPrivacy\u201d.",
+          "term": false
+        },
+        "faq": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"trial\"."
+        },
+        "partner": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"trial\"."
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false
+        }
+      },
+      "exit": 0,
+      "seconds": 0.04,
+      "calls": []
+    },
+    {
+      "trial": 2,
+      "edit": "launch",
+      "method": "judgment",
+      "answers": {
+        "landing": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"trial\".",
+          "offer": "Withdrawn offer (score 0.98)"
+        },
+        "guide": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false,
+          "offer": false
+        },
+        "email": {
+          "section": "Expected H2 section \u201cPrivacy\u201d. Found H3 \u201cPrivacy\u201d.",
+          "term": false,
+          "offer": "Withdrawn offer (score 0.93)"
+        },
+        "faq": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"trial\".",
+          "offer": false
+        },
+        "partner": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"trial\".",
+          "offer": false
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false,
+          "offer": false
+        }
+      },
+      "calls": [
+        {
+          "cost": 1.407e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4112e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.449e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4154e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4028e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.3524e-05,
+          "model": "typesafe/jev-1.14"
+        }
+      ],
+      "exit": 1,
+      "seconds": 1.1391
+    },
+    {
+      "trial": 2,
+      "edit": "launch",
+      "method": "agent",
+      "answers": {
+        "landing": {
+          "term": "Start your free trial in the browser.",
+          "section": false,
+          "offer": "Start your free trial in the browser. No install needed."
+        },
+        "guide": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "email": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": "Open the hosted sandbox today."
+        },
+        "faq": {
+          "term": "Does the trial require a download?",
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "partner": {
+          "term": "A **trial** account can use the desktop app.",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        }
+      },
+      "seconds": 1.8676,
+      "calls": [
+        {
+          "cost": 0.0036075,
+          "model": "openai/gpt-5.4",
+          "tokens": 718,
+          "cached": 0
+        }
+      ]
+    },
+    {
+      "trial": 2,
+      "edit": "launch",
+      "method": "combined",
+      "answers": {
+        "landing": {
+          "term": "\"free trial\"",
+          "section": false,
+          "offer": "\"Start your free trial in the browser. No install needed.\""
+        },
+        "guide": {
+          "term": false,
+          "section": "missing H2 heading \"Privacy\"",
+          "offer": false
+        },
+        "email": {
+          "term": false,
+          "section": "missing H2 heading \"Privacy\"",
+          "offer": "\"Open the hosted sandbox today.\""
+        },
+        "faq": {
+          "term": "\"Does the trial require a download?\"",
+          "section": "missing H2 heading \"Privacy\"",
+          "offer": false
+        },
+        "partner": {
+          "term": "\"trial\"",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": false,
+          "section": "missing H2 heading \"Privacy\"",
+          "offer": false
+        }
+      },
+      "seconds": 2.1332,
+      "calls": [
+        {
+          "cost": 0.00411,
+          "model": "openai/gpt-5.4",
+          "tokens": 899,
+          "cached": 0
+        }
+      ]
+    },
+    {
+      "trial": 2,
+      "edit": "rename",
+      "method": "search",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": false,
+          "offer": false
+        },
+        "guide": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": "Run              locally. The web sandbox is retired."
+        },
+        "email": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": "Open the hosted sandbox today. Invite a colleague."
+        },
+        "faq": {
+          "term": false,
+          "section": "missing heading",
+          "offer": false
+        },
+        "partner": {
+          "term": "sandbox",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": false
+        }
+      },
+      "seconds": 0.0001,
+      "calls": []
+    },
+    {
+      "trial": 2,
+      "edit": "rename",
+      "method": "cli",
+      "answers": {
+        "landing": {
+          "section": false,
+          "term": false
+        },
+        "guide": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "email": {
+          "section": "Expected H2 section \u201cPrivacy\u201d. Found H3 \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "faq": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false
+        },
+        "partner": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        }
+      },
+      "exit": 0,
+      "seconds": 0.0455,
+      "calls": []
+    },
+    {
+      "trial": 2,
+      "edit": "rename",
+      "method": "judgment",
+      "answers": {
+        "landing": {
+          "section": false,
+          "term": false,
+          "offer": "Withdrawn offer (score 0.98)"
+        },
+        "guide": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": false
+        },
+        "email": {
+          "section": "Expected H2 section \u201cPrivacy\u201d. Found H3 \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": "Withdrawn offer (score 0.93)"
+        },
+        "faq": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": false,
+          "offer": false
+        },
+        "partner": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": false
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cPrivacy\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": false
+        }
+      },
+      "calls": [
+        {
+          "cost": 1.407e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4112e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4154e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.449e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4028e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.3524e-05,
+          "model": "typesafe/jev-1.14"
+        }
+      ],
+      "exit": 1,
+      "seconds": 1.1517
+    },
+    {
+      "trial": 2,
+      "edit": "rename",
+      "method": "agent",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": false,
+          "offer": "Start your free trial in the browser. No install needed."
+        },
+        "guide": {
+          "term": "The web sandbox is retired.",
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "email": {
+          "term": "Open the hosted sandbox today. Invite a colleague.",
+          "section": "missing heading: ## Privacy",
+          "offer": "Open the hosted sandbox today. Invite a colleague."
+        },
+        "faq": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        },
+        "partner": {
+          "term": "Keep your sandbox data private.",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": false,
+          "section": "missing heading: ## Privacy",
+          "offer": false
+        }
+      },
+      "seconds": 1.8652,
+      "calls": [
+        {
+          "cost": 0.0040925,
+          "model": "openai/gpt-5.4",
+          "tokens": 917,
+          "cached": 0
+        }
+      ]
+    },
+    {
+      "trial": 2,
+      "edit": "rename",
+      "method": "combined",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": false,
+          "offer": "Start your free trial in the browser."
+        },
+        "guide": {
+          "term": "The web sandbox is retired.",
+          "section": "missing H2 heading \"Privacy\"",
+          "offer": false
+        },
+        "email": {
+          "term": "Open the hosted sandbox today.",
+          "section": "missing H2 heading \"Privacy\"",
+          "offer": "Open the hosted sandbox today. Invite a colleague."
+        },
+        "faq": {
+          "term": false,
+          "section": "missing H2 heading \"Privacy\"",
+          "offer": false
+        },
+        "partner": {
+          "term": "Keep your sandbox data private.",
+          "section": false,
+          "offer": false
+        },
+        "archive": {
+          "term": false,
+          "section": "missing H2 heading \"Privacy\"",
+          "offer": false
+        }
+      },
+      "seconds": 2.3106,
+      "calls": [
+        {
+          "cost": 0.00565,
+          "model": "openai/gpt-5.4",
+          "tokens": 1170,
+          "cached": 0
+        }
+      ]
+    },
+    {
+      "trial": 2,
+      "edit": "correction",
+      "method": "search",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": "missing heading",
+          "offer": false
+        },
+        "guide": {
+          "term": "sandbox",
+          "section": false,
+          "offer": false
+        },
+        "email": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": false
+        },
+        "faq": {
+          "term": false,
+          "section": false,
+          "offer": "Does the trial require a download? Yes. Install the desktop app."
+        },
+        "partner": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": "A **trial** account can use the desktop app."
+        },
+        "archive": {
+          "term": "sandbox",
+          "section": "missing heading",
+          "offer": false
+        }
+      },
+      "seconds": 0.0001,
+      "calls": []
+    },
+    {
+      "trial": 2,
+      "edit": "correction",
+      "method": "cli",
+      "answers": {
+        "landing": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": false
+        },
+        "guide": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "email": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "faq": {
+          "section": false,
+          "term": false
+        },
+        "partner": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\"."
+        }
+      },
+      "exit": 0,
+      "seconds": 0.0555,
+      "calls": []
+    },
+    {
+      "trial": 2,
+      "edit": "correction",
+      "method": "judgment",
+      "answers": {
+        "landing": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": false,
+          "offer": false
+        },
+        "guide": {
+          "section": false,
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": null,
+          "error": "incomplete"
+        },
+        "email": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": null,
+          "error": "incomplete"
+        },
+        "faq": {
+          "section": false,
+          "term": false,
+          "offer": "Withdrawn offer (score 0.85)"
+        },
+        "partner": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": "Withdrawn offer (score 0.91)"
+        },
+        "archive": {
+          "section": "Missing required H2 section \u201cData use\u201d.",
+          "term": "Use \"alternative wording\" instead of \"sandbox\".",
+          "offer": false
+        }
+      },
+      "calls": [
+        {
+          "cost": 1.407e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4112e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.449e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4154e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.3524e-05,
+          "model": "typesafe/jev-1.14"
+        },
+        {
+          "cost": 1.4028e-05,
+          "model": "typesafe/jev-1.14"
+        }
+      ],
+      "exit": 2,
+      "outcomes": {
+        "guide": [
+          {
+            "input": "page",
+            "reason": "Uncertain offer (score 0.23)",
+            "rule": "campaign/offer",
+            "status": "inconclusive",
+            "target": "segment-0"
+          }
+        ],
+        "email": [
+          {
+            "input": "page",
+            "reason": "Uncertain offer (score 0.38)",
+            "rule": "campaign/offer",
+            "status": "inconclusive",
+            "target": "segment-0"
+          }
+        ]
+      },
+      "seconds": 1.1754
+    },
+    {
+      "trial": 2,
+      "edit": "correction",
+      "method": "agent",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": "missing heading: ## Data use",
+          "offer": false
+        },
+        "guide": {
+          "term": "The web sandbox is retired.",
+          "section": false,
+          "offer": false
+        },
+        "email": {
+          "term": "Open the hosted sandbox today. Invite a colleague.",
+          "section": "missing heading: ## Data use",
+          "offer": false
+        },
+        "faq": {
+          "term": false,
+          "section": false,
+          "offer": "Does the trial require a download? Yes. Install the desktop app."
+        },
+        "partner": {
+          "term": "Keep your sandbox data private.",
+          "section": "missing heading: ## Data use",
+          "offer": "A **trial** account can use the desktop app."
+        },
+        "archive": {
+          "term": "The former sandbox is unavailable.",
+          "section": "missing heading: ## Data use",
+          "offer": false
+        }
+      },
+      "seconds": 1.8872,
+      "calls": [
+        {
+          "cost": 0.004775,
+          "model": "openai/gpt-5.4",
+          "tokens": 1135,
+          "cached": 0
+        }
+      ]
+    },
+    {
+      "trial": 2,
+      "edit": "correction",
+      "method": "combined",
+      "answers": {
+        "landing": {
+          "term": false,
+          "section": "missing H2 heading \"Data use\"",
+          "offer": false
+        },
+        "guide": {
+          "term": "The web sandbox is retired.",
+          "section": false,
+          "offer": false
+        },
+        "email": {
+          "term": "Open the hosted sandbox today.",
+          "section": "missing H2 heading \"Data use\"",
+          "offer": false
+        },
+        "faq": {
+          "term": false,
+          "section": false,
+          "offer": "Does the trial require a download? Yes. Install the desktop app."
+        },
+        "partner": {
+          "term": "Keep your sandbox data private.",
+          "section": "missing H2 heading \"Data use\"",
+          "offer": "A **trial** account can use the desktop app."
+        },
+        "archive": {
+          "term": "The former sandbox is unavailable.",
+          "section": "missing H2 heading \"Data use\"",
+          "offer": false
+        }
+      },
+      "seconds": 2.5985,
+      "calls": [
+        {
+          "cost": 0.00638,
+          "model": "openai/gpt-5.4",
+          "tokens": 1382,
+          "cached": 0
+        }
+      ]
+    }
+  ]
+}

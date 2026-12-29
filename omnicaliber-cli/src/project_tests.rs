@@ -61,6 +61,8 @@ struct Case {
     fixture: Option<PathBuf>,
     #[serde(default, deserialize_with = "present")]
     files: Option<Vec<InlineFile>>,
+    #[serde(default, deserialize_with = "case_rules")]
+    rules: Option<Vec<String>>,
     #[serde(default)]
     expect: Vec<Expectation>,
     #[serde(default, deserialize_with = "present")]
@@ -81,6 +83,8 @@ struct Expectation {
     disabled: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     out_of_scope: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    filtered: Option<bool>,
 }
 
 #[derive(Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -96,6 +100,14 @@ fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     T::deserialize(d).map(Some)
 }
 
+fn case_rules<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
+    Vec::<String>::deserialize(d).map(Some).map_err(|_| {
+        serde::de::Error::custom(
+            "expected an array of rule IDs in rules. Omit rules for the full policy",
+        )
+    })
+}
+
 fn levels(items: &[Level]) -> String {
     items
         .iter()
@@ -104,7 +116,86 @@ fn levels(items: &[Level]) -> String {
         .join(", ")
 }
 
-type Scopes = HashMap<String, Result<RuleScope, String>>;
+#[derive(Default)]
+struct Candidates {
+    selected: usize,
+    excluded: usize,
+    suppressed: usize,
+}
+
+#[derive(Default)]
+struct Evidence {
+    skips: Vec<String>,
+    scopes: HashMap<String, Result<RuleScope, String>>,
+    candidates: HashMap<String, Candidates>,
+}
+
+fn with_findings(
+    mut summary: String,
+    findings: &[&omnicaliber_core::execution::run_results::Diagnostic],
+) -> String {
+    use std::fmt::Write;
+    for finding in findings {
+        let primary = finding.primary();
+        let _ = write!(
+            summary,
+            "; line {}:{} {}: {}",
+            primary.line,
+            primary.column,
+            finding.severity(),
+            finding.message
+        );
+    }
+    summary
+}
+
+fn clean_failure(
+    rule: &str,
+    source: &str,
+    checked: bool,
+    reason: &str,
+    candidates: Option<&Candidates>,
+) -> Option<String> {
+    if source.trim().is_empty() {
+        return Some("empty fixture".into());
+    }
+    if !checked {
+        return Some(format!("no confirmed targets ({reason})"));
+    }
+    if candidates.is_none()
+        && matches!(
+            rule,
+            "omnicaliber/unslop-decision-model" | "omnicaliber/ubiquitous-language-decision-model"
+        )
+    {
+        return Some("missing sentence selection counts".into());
+    }
+    let counts = candidates.filter(|counts| counts.selected == 0)?;
+    let hint = if counts.excluded > 0 {
+        "check candidate_contains or use filtered: true to assert exclusion"
+    } else {
+        "include an unsuppressed prose sentence"
+    };
+    Some(format!(
+        "no sentences selected ({} excluded, {} suppressed). {hint}",
+        counts.excluded, counts.suppressed
+    ))
+}
+
+#[test]
+fn completed_sentence_rules_need_selection_evidence() {
+    let missing = |rule| clean_failure(rule, "Hello.", true, "", None);
+    for rule in [
+        "omnicaliber/unslop-decision-model",
+        "omnicaliber/ubiquitous-language-decision-model",
+    ] {
+        assert_eq!(
+            missing(rule).as_deref(),
+            Some("missing sentence selection counts")
+        );
+    }
+    assert_eq!(missing("omnicaliber/no-em-dash"), None);
+}
 
 impl Case {
     fn label(&self, round: Option<u8>) -> String {
@@ -113,6 +204,37 @@ impl Case {
             Some(n) => format!("{label} trial {n}"),
             None => label,
         }
+    }
+
+    fn validate_selection(&self) -> Result<(), String> {
+        if let Some(ids) = &self.rules {
+            let mut unique = HashSet::new();
+            if ids.is_empty() {
+                return Err(
+                    "expected at least one ID in rules. Omit rules for the full policy".into(),
+                );
+            }
+            for id in ids {
+                if id.trim().is_empty() || !unique.insert(id) {
+                    return Err(format!(
+                        "expected distinct, nonblank IDs in rules, got {id:?}"
+                    ));
+                }
+            }
+            for rule in self
+                .expect
+                .iter()
+                .map(|e| &e.rule)
+                .chain(self.stop.iter().map(|s| &s.rule))
+            {
+                if !unique.contains(rule) {
+                    return Err(format!(
+                        "assertion for {rule:?} is outside rules. Add it to rules or omit rules for the full policy"
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn validate(&mut self) -> Result<(), String> {
@@ -145,6 +267,7 @@ impl Case {
         if let Some(stop) = &self.stop {
             stop.validate()?;
         }
+        self.validate_selection()?;
         let mut rules = HashSet::new();
         for assertion in &mut self.expect {
             if assertion.rule.trim().is_empty() || !rules.insert(&assertion.rule) {
@@ -162,8 +285,9 @@ impl Case {
                 &mut assertion.findings,
                 assertion.disabled,
                 assertion.out_of_scope,
+                assertion.filtered,
             ) {
-                (Some(lines), None, None, None) => {
+                (Some(lines), None, None, None, None) => {
                     if lines.contains(&0) {
                         return Err("line numbers start at 1".into());
                     }
@@ -172,7 +296,7 @@ impl Case {
                     }
                     lines.sort_unstable();
                 }
-                (None, Some(items), None, None) => {
+                (None, Some(items), None, None, None) => {
                     if items.is_empty() {
                         return Err(
                             r#"findings cannot be empty. For a clean case use "lines": []"#.into(),
@@ -183,14 +307,15 @@ impl Case {
                     }
                     items.sort_unstable();
                 }
-                (None, None, Some(true), None) | (None, None, None, Some(true)) => {
+                (None, None, None, None, Some(true)) if !same_rule => {}
+                (None, None, Some(true), None, None) | (None, None, None, Some(true), None) => {
                     if same_rule {
                         return Err("a stopped rule cannot be disabled or out of scope".into());
                     }
                 }
                 _ => {
                     return Err(
-                        "use exactly one of lines, findings, disabled: true or out_of_scope: true"
+                        "use exactly one of lines, findings, disabled: true, out_of_scope: true or filtered: true"
                             .into(),
                     );
                 }
@@ -237,18 +362,29 @@ impl Case {
         cancel: Cancellation,
         account: Option<&omnicaliber_core::accounting::Account>,
         cache: &model_services::SharedCache,
-    ) -> Result<(RunReport, Scopes), String> {
+    ) -> Result<(RunReport, Evidence), String> {
         let root = &policy.root;
         let input = RunInput::file(root, &self.path);
         if !inputs::is_text(None, &input) {
             return Err("expected a text fixture".into());
         }
-        let PreparedRun { plan, models } =
-            prepare_run(args, &[input], None, account, cache, Some((&texts, policy))).await?;
-        let mut scopes = Scopes::new();
+        let PreparedRun { plan, mut models } = prepare_run(
+            args,
+            &[input],
+            None,
+            account,
+            cache,
+            Some((&texts, policy, self.rules.as_deref().unwrap_or_default())),
+        )
+        .await?;
+        let selections = models
+            .provider
+            .as_mut()
+            .map(omnicaliber_core::decisions::OpenRouter::observe_selections);
+        let mut evidence = Evidence::default();
         for assertion in &self.expect {
             if assertion.disabled.is_some() || assertion.out_of_scope.is_some() {
-                scopes.insert(
+                evidence.scopes.insert(
                     assertion.rule.clone(),
                     rule_scope(plan.host(), &root.join(&self.path), &assertion.rule),
                 );
@@ -268,11 +404,41 @@ impl Case {
         };
         let run = Run::new(plan, models.into_services(network(args)?), settings)?;
         let mut outcome = run.check(|_, _| Ok(())).await?;
+        evidence.skips = outcome
+            .skips
+            .groups(&outcome.report)
+            .into_iter()
+            .map(|group| {
+                let paths = if group.paths.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}: ", group.paths.join(", "))
+                };
+                format!(
+                    "{paths}skipped {}: {}",
+                    group.rules.join(", "),
+                    group.reason
+                )
+            })
+            .collect();
         outcome.skips.record(&mut outcome.report);
-        Ok((outcome.report, scopes))
+        if let Some(selections) = selections {
+            for selection in selections.try_iter() {
+                if Path::new(&selection.context.artifact) == self.path {
+                    let counts = evidence
+                        .candidates
+                        .entry(selection.context.rule_id)
+                        .or_default();
+                    counts.selected += selection.selected;
+                    counts.excluded += selection.excluded;
+                    counts.suppressed += selection.suppressed;
+                }
+            }
+        }
+        Ok((outcome.report, evidence))
     }
 
-    fn compare(&self, source: &str, report: &RunReport, scopes: &Scopes) -> Vec<String> {
+    fn compare(&self, source: &str, report: &RunReport, evidence: &Evidence) -> Vec<String> {
         let mut errors = Vec::new();
         let path = self.path.to_string_lossy();
         for assertion in &self.expect {
@@ -315,22 +481,8 @@ impl Case {
                 })
                 .collect();
             actual.sort_unstable();
-            let mismatch = |mut summary: String| {
-                use std::fmt::Write;
-                for finding in &findings {
-                    let primary = finding.primary();
-                    let _ = write!(
-                        summary,
-                        "; line {}:{} {}: {}",
-                        primary.line,
-                        primary.column,
-                        finding.severity(),
-                        finding.message
-                    );
-                }
-                summary
-            };
-            if let Some(scope) = scopes.get(rule) {
+            let mismatch = |summary| with_findings(summary, &findings);
+            if let Some(scope) = evidence.scopes.get(rule) {
                 let (expected, label) = if assertion.disabled.is_some() {
                     (RuleScope::Disabled, "disabled by configuration")
                 } else {
@@ -342,6 +494,18 @@ impl Case {
                         errors.push(mismatch(format!("{rule}: expected {label} for {path}")));
                     }
                     Ok(_) => {}
+                }
+                continue;
+            }
+            let candidates = evidence.candidates.get(rule);
+            if assertion.filtered.is_some() {
+                if !checked
+                    || !actual.is_empty()
+                    || !candidates.is_some_and(|c| c.selected == 0 && c.excluded > 0)
+                {
+                    errors.push(mismatch(format!(
+                        "{rule}: expected the candidate filter to exclude all eligible sentences"
+                    )));
                 }
                 continue;
             }
@@ -362,12 +526,10 @@ impl Case {
                 errors.push(mismatch(format!(
                     "{rule}: expected lines {lines:?}, actual {actual:?}"
                 )));
-            } else if actual.is_empty() && source.trim().is_empty() {
-                errors.push(format!("{rule}: expected clean, empty fixture"));
-            } else if actual.is_empty() && !checked {
-                errors.push(format!(
-                    "{rule}: expected clean, no confirmed targets ({reason})"
-                ));
+            } else if actual.is_empty()
+                && let Some(problem) = clean_failure(rule, source, checked, reason, candidates)
+            {
+                errors.push(format!("{rule}: expected clean, {problem}"));
             }
         }
         errors
@@ -424,6 +586,7 @@ pub(super) async fn run(
     budget: Option<PathBuf>,
     selected: Option<&str>,
     list: bool,
+    verbose: bool,
     fresh_trials: Option<u8>,
     trial_json: bool,
 ) -> Result<u8, String> {
@@ -436,7 +599,7 @@ pub(super) async fn run(
         }
         return Ok(0);
     }
-    execute(path, budget, suite, fresh_trials, trial_json).await
+    execute(path, budget, suite, verbose, fresh_trials, trial_json).await
 }
 
 fn trial_settings(
@@ -467,6 +630,7 @@ async fn execute(
     path: &Path,
     budget: Option<PathBuf>,
     suite: Suite,
+    verbose: bool,
     fresh_trials: Option<u8>,
     trial_json: bool,
 ) -> Result<u8, String> {
@@ -531,7 +695,7 @@ async fn execute(
             let complete = result
                 .as_ref()
                 .is_ok_and(|(report, _)| report.completion() == Completion::Complete);
-            let errors = check_result(case, &source, &label, result, &mut status);
+            let errors = check_result(case, &source, &label, result, &mut status, verbose);
             policy
                 .workers
                 .finish_case(complete && errors.is_empty(), &cancel);
@@ -567,19 +731,49 @@ async fn execute(
     Ok(status)
 }
 
+fn show_rules(label: &str, report: &RunReport, skips: &[String]) {
+    for file in report.artifacts() {
+        let path = if report.artifacts().len() > 1 {
+            format!(" [{}]", escape_line(file.path().as_str()))
+        } else {
+            String::new()
+        };
+        let completed = file
+            .completed()
+            .iter()
+            .map(omnicaliber_core::rule_id::RuleId::as_str)
+            .collect::<Vec<_>>();
+        eprintln!(
+            "{label}{path} completed: {}",
+            if completed.is_empty() {
+                "none".into()
+            } else {
+                completed.join(", ")
+            }
+        );
+    }
+    for skip in skips {
+        eprintln!("{label} {}", escape_line(skip));
+    }
+}
+
 fn check_result(
     case: &Case,
     source: &str,
     label: &str,
-    result: Result<(RunReport, Scopes), String>,
+    result: Result<(RunReport, Evidence), String>,
     status: &mut u8,
+    verbose: bool,
 ) -> Vec<String> {
     match result {
-        Ok((report, scopes)) => {
-            if scopes.values().any(Result::is_err) {
+        Ok((report, evidence)) => {
+            if verbose {
+                show_rules(label, &report, &evidence.skips);
+            }
+            if evidence.scopes.values().any(Result::is_err) {
                 *status = 2;
             }
-            let mut errors = case.compare(source, &report, &scopes);
+            let mut errors = case.compare(source, &report, &evidence);
             let matched = case
                 .stop
                 .as_ref()
@@ -709,6 +903,7 @@ fn record(
                         "target": request.prose_target.as_ref().map(|(span, words)| serde_json::json!({
                             "start": span.start, "end": span.end, "words": words
                         })),
+                        "targets": request.prose_targets,
                         "answers": answers,
                     }));
                     stats.fresh += 1;
@@ -810,7 +1005,7 @@ async fn cancellation_retires_idle_workers_before_the_next_policy_case() -> Resu
         let policy = Policy::load(&args, &ids)?;
         for interrupted in [true, false] {
             let cancel = Cancellation::default();
-            let (report, scopes) = tokio::time::timeout(
+            let (report, evidence) = tokio::time::timeout(
                 Duration::from_secs(15),
                 Box::pin(case.check(
                     case.inputs(root, root, "good")?,
@@ -824,7 +1019,10 @@ async fn cancellation_retires_idle_workers_before_the_next_policy_case() -> Resu
             .await
             .map_err(|_| "policy case timed out")??;
             assert_eq!(report.completion(), Completion::Complete);
-            assert_eq!(case.compare("good", &report, &scopes), Vec::<String>::new());
+            assert_eq!(
+                case.compare("good", &report, &evidence),
+                Vec::<String>::new()
+            );
             // Cancellation can arrive after the last reply but before the case ends.
             if interrupted {
                 cancel.cancel();

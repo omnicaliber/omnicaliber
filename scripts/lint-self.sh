@@ -51,21 +51,43 @@ print(f"{name} plan: {questions} questions, {selected} selected, {excluded} excl
 '
 done
 
+python3 scripts/benchmark_site.py --check
+
 # The public mirror omits the two indexes and the publication inventory.
 if [[ -f scripts/publication/inventory.json ]]; then
   internal_check() {
     uv run --locked --only-group dev cargo run --locked --quiet --package omnicaliber-cli --bin omnicaliber -- "$@"
   }
   python3 -m unittest discover -s scripts -p calibration_tests.py
+  python3 -m unittest discover -s scripts -p "*benchmark_tests.py"
   internal_check check --no-env-file --config scripts/calibration-policy.json \
-    --budget plugins/code-comments/budget.json --plan docs-site/src/content/docs/reference/terms.md |
+    --budget plugins/code-comments/budget.json --plan \
+    docs-site/src/content/docs/reference/terms.md docs-site/src/content/docs/tutorials/first-check.md |
     python3 -c '
 import json, sys
 plan = json.load(sys.stdin)
-questions = {key: n for s in plan["selections"] for key, n in s["question_counts"].items()}
+from collections import Counter
+questions = Counter()
+for scope in plan["selections"]:
+    questions.update(scope["question_counts"])
+glossary = [s for s in plan["selections"] if "terminology" in s["question_counts"]]
+requests = [e for e in plan["entries"] if e["context"]["rule_id"] == "omnicaliber/ubiquitous-language-decision-model"]
+if len(glossary) != 2 or not all(s["selected"] for s in glossary):
+    sys.exit("Expected glossary coverage on both project pages")
+if len(requests) != sum((s["selected"] + 3) // 4 for s in glossary):
+    sys.exit("Expected glossary batches of four within each page")
+if not all(e["model"] == "typesafe/jev-1.14" for e in requests):
+    sys.exit("Expected Jev for the project glossary")
 if not all(questions.get(key) for key in ("terminology", "goal_as_object", "puffery")):
     sys.exit("Missing project calibration questions")
 print("Project review plan:", questions, "estimated USD", plan["estimated_usd"])
+'
+  internal_check check --no-env-file --config examples/docs/glossary/section.json \
+    --budget examples/budget.json5 --plan docs-site/src/content/docs/tutorials/first-check.md |
+    python3 -c '
+import json, sys
+if not json.load(sys.stdin)["entries"]:
+    sys.exit("Expected the Rules and checks section to cover the first-check tutorial")
 '
   internal_check test scripts/conventions.cases.json
   internal_check plugin test-suite scripts/unslop.cases.json scripts/agent-instructions.cases.json

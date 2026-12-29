@@ -25,6 +25,7 @@ struct Shared {
 #[derive(Default)]
 pub(super) struct Inputs {
     shared: Mutex<Option<Arc<Shared>>>,
+    pub(super) references: super::set_calls::ReferenceCollections,
     texts: Texts,
 }
 
@@ -80,7 +81,12 @@ impl Host {
             .shared
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
+        self.inputs.references.clear();
         self.pool.retire();
+    }
+
+    pub(crate) fn reference_sources(&self) -> SourceCache {
+        self.shared().sources.clone()
     }
 
     fn shared(&self) -> Arc<Shared> {

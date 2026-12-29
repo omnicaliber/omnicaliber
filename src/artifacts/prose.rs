@@ -105,6 +105,15 @@ pub struct Occurrence {
     pub spans: Vec<Range<usize>>,
 }
 
+impl Occurrence {
+    /// Source between the first and last fragments, including intervening syntax.
+    /// Use this only for display. The fragments identify the judged text.
+    #[must_use]
+    pub fn source_excerpt<'a>(&self, source: &'a str) -> Option<&'a str> {
+        source.get(self.spans.first()?.start..self.spans.last()?.end)
+    }
+}
+
 /// Source that may hold prose but that the adapter couldn't identify as prose.
 /// Expected exclusions, such as ordinary code blocks, are not listed.
 #[derive(Clone, Debug, PartialEq, Eq)]

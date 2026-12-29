@@ -307,14 +307,13 @@ give no accuracy or cost comparison for our Markdown examples.
 ## Ubiquitous language
 
 `omnicaliber/ubiquitous-language-decision-model` checks decoded prose against a project-supplied glossary.
-It is opt-in and has document locality. Its `language` option requires nonblank
-`glossary` text and a finite `threshold` in `(0, 1]`. Validation applies to disabled
+It is opt-in. Its `language` option requires a `glossary` and a finite `threshold` in `(0, 1]`. Validation applies to disabled
 rules too. Other rules reject this option. Path overrides replace the complete
 `language` object; omitted or null objects inherit it. The rule rejects schema,
 length, and frequency settings. The default rule selection remains unchanged.
 
-The rule uses the existing async provider client and one Noul question named
-`terminology` per candidate. The rule applies the
+The rule asks one Noul question per candidate through the async provider client.
+It applies the
 [sentence boundaries](#sentence-boundaries-for-vocabulary-and-claims) to each
 [prose block](prose.md) and skips empty candidates.
 A heading without punctuation and the paragraph below it produce separate
@@ -324,6 +323,34 @@ Code and other content excluded by the prose adapter stay excluded. Suppression
 uses the candidate's first source fragment, as with `omnicaliber/unslop-decision-model`; suppressed
 candidates make no requests and do not appear in context. Empty eligible input
 makes no requests. Async invocation still requires a provider when selected.
+
+For [tables](prose.md#table-cells), judge sentences within cells. Headers
+participate like other cells. A context window can exclude them. Attaching
+the header to every candidate would repeat labels and could reintroduce
+suppressed text. Unslop paragraph context stays inside the cell. Shared
+claim extraction uses the same boundaries and skips punctuation-only text.
+The approved-source review below selects Markdown paragraphs, so it skips
+tables. Its recovery of inline code does not apply to glossary requests.
+
+[TaPas](https://aclanthology.org/2020.acl-main.398/) selects cells in the
+context of a table and can aggregate their values. We likewise separate the
+target from the evidence around it. Aggregating answers would lose the
+location of each violation. The authors evaluated question answering, so
+their results cannot tell us whether row context improves glossary accuracy.
+
+Glossary diagnostics anchor at the first fragment and retain the remaining
+fragments as related evidence. Text and JSON messages quote the decoded
+candidate and, when different, the original source excerpt. Treat reports
+as source material. The excerpt can include inline code excluded from
+the request.
+
+The [example table](../../examples/docs/glossary/table.md) has ten eligible
+cells. Without cell boundaries its unpunctuated text formed one candidate.
+Filtering for `rule package` selects three sentences. With full context
+and no cache hits, batch sizes 1, 2 and 3 require three, two and one
+requests respectively. At a test price of $1 per request with no token
+charges, the plans cost $3, $2 and $1. Real prices also depend on how
+often requests repeat context.
 
 Two optional fields in `language` control which sentences to judge and what
 evidence to send. For example, a policy about how instructions address an
@@ -349,6 +376,25 @@ document order, crossing block boundaries. Keep the candidate itself even
 at zero. Omission or null uses the entire eligible document. Unmatched
 sentences remain available as context. A short window can miss a definition
 several paragraphs away. Keep full context when that definition matters.
+
+Set `language.batch_size` to an integer from 1 through 8. The default is 1.
+Group selected sentences in document order within one prose input.
+A singleton, including a final remainder, asks `terminology`.
+For larger groups, send the glossary and eligible sentences once. Ask
+`terminology_N` for each selected zero-based index N in that sentence list.
+Apply the threshold and report the first source fragment independently.
+Reject a numeric `context_radius` with a batch size above 1 because neighboring
+targets could reveal prose outside the configured window.
+
+Cache only a complete set of valid answers. The ordered context, glossary
+and indexed questions determine reuse. A missing or invalid score fails
+that target and leaves valid sibling findings reportable. A transport
+failure affects every target in that request. See [accounting](accounting.md#planning).
+
+We allow small groups to share repeated context while preserving separate
+decisions. [BatchPrompt](https://arxiv.org/abs/2309.00384) found that order
+can affect accuracy. Keep grouping opt-in and check results against size 1
+before relying on fewer requests. Filtering can exclude a synonym entirely.
 
 We adapt [Vale's explicit scope](https://vale.sh/docs/scopes) to individual
 sentences and separate selection from reporting. Filtering after analysis
@@ -397,9 +443,21 @@ remote findings survive other failures. Synchronous runners reject the rule.
 The Markdown, HTML, SVG, and OCR CLI paths support it. Python
 and JavaScript bindings do not expose this remote rule.
 
-The [example configuration](../../examples/ubiquitous-language.json) contains a
-copy of [the adopted glossary](../../UBIQUITOUS_LANGUAGE.md). A test requires the
-copy to stay synchronized. Its threshold of 0.9 is provisional, not calibrated
+A nonblank inline string keeps the check document-local. A
+[native text reference](rules.md#native-text-references) makes it project-local.
+The [example configuration](../../examples/ubiquitous-language.json) reads
+[the adopted glossary](../../UBIQUITOUS_LANGUAGE.md) through
+`"glossary": {"source": "terms"}`. The [section example](../../examples/docs/glossary/section.json)
+adds `"section": "Rules and checks"`. The [worker example](../../examples/plugins/glossary-policy.json)
+uses `"glossary": {"view": "catalog"}` for a tab-separated file.
+
+Each `omnicaliber/glossary@1` string shall give enough guidance to interpret its
+terms, including scope, exceptions and examples. A preferred-name map would
+discard qualifications. Free text keeps them but costs tokens and leaves conflict
+detection to the model. Send the assembled text with the usual candidate and
+context. Treat all three as data. Ask for no mismatch when definitions conflict
+or meaning is ambiguous. Order confers no precedence. Findings still point to
+the reviewed prose. The example threshold of 0.9 is provisional, not calibrated
 confidence. For example, calling a reusable rule definition a check is a target
 violation; describing Vale's use of "style" is allowed.
 
@@ -438,10 +496,58 @@ errors. It missed the use of "style" for a ruleset. The same cases informed one
 revision to the question, so this is a development result, not an independent
 accuracy estimate. The rule remains opt-in.
 
+### How other systems supply terminology
+
+- [Vale vocabularies](https://docs.vale.sh/keys/vocabularies) let a project
+  select reusable acceptance and rejection lists. Named inputs suit multiple
+  consumers. A word list alone cannot explain why a quotation is exempt.
+- [DeepL translation](https://developers.deepl.com/api-reference/translate/request-translation)
+  selects a hosted glossary by ID and language pair.
+  [Dictionary edits](https://developers.deepl.com/api-reference/multilingual-glossaries/edit-glossary-details)
+  can change entries under one ID. A name alone cannot identify the guidance
+  a check used. OmniCaliber captures local bytes and keys judgments on the
+  actual request so projects can review definition changes alongside prose.
+- [Dinu et al. (ACL 2019)](https://aclanthology.org/P19-1294/) supply dictionary
+  translations at inference time alongside the relevant source words. This
+  supports changing terminology independently of training. Matching words first
+  could miss a prohibited synonym. We send the selected guidance in full.
+
+The paper measures translation quality. These sources do not establish lint
+accuracy on scoped exceptions or how each system invalidates cached judgments.
+
+### Sentence selection across files
+
+Set `language.require_match` for a glossary, `options.require_match` for
+Unslop as a whole or `detectors.puffery.require_match` for one detector.
+Each defaults to false. Require one selected sentence across the requested
+files that ran with the same rule options. Different filters in overrides
+cannot satisfy each other. A release note can mention a product that the
+other files never name, so a per-file minimum would reject valid runs.
+Skipped checks supply no evidence. A failed check stays incomplete.
+
+Count each unsuppressed sentence once for the rule if any detector selects
+it. Count it separately for each matching detector. Other eligible sentences
+count as excluded for that detector. Use the same selection for planning,
+[coverage](cli.md#what-a-selector-matched) and evaluation. A cache hit or
+budget refusal leaves the count intact. A refusal still prevents completion.
+
+Follow the opt-in minimum in
+[Azure Pipelines VSTest](https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/vstest-v2).
+Counting executed requests would penalize cache hits and hide shared questions.
+Keep [pytest's distinction](https://docs.pytest.org/en/stable/reference/exit-codes.html)
+between collecting nothing and passing. Use the existing incomplete-check
+exit code for a required minimum because callers already handle that outcome.
+[Beer et al.](https://research.ibm.com/publications/efficient-detection-of-vacuity-in-temporal-model-checking)
+show how an unsatisfied premise can make an implication trivially true.
+A match rules out that particular failure here. None of these sources
+establishes that one match is enough to detect a partly broken filter.
+
 ## Cost accounting
 
-Optional assumptions, no-network planning, shared admission budgets, and usage
-reports follow the [accounting contract](accounting.md).
+Price assumptions, shared budgets and usage reports follow the
+[accounting contract](accounting.md). During a cost estimate the host makes
+no model requests. Command workers retain network access under the
+[worker threat model](rules.md#worker-threat-model).
 
 `OpenRouter::decide_with_context` shall accept an explicit `RequestContext` and
 return structured `ExecutionError`s. Each logical call requires a fresh context;
