@@ -42,6 +42,12 @@ Bundled adr@1 has no digest. Approve executable plugins separately with plugin a
         /// Write individual labeled rounds and question scores as JSON on stdout.
         #[arg(long, requires = "fresh_trials")]
         trial_json: bool,
+        /// Estimate selected cases and rounds without host model calls or assertions. Warn over budget.
+        #[arg(long, requires = "budget", conflicts_with_all = ["trial_json", "ledger_json", "list"])]
+        plan: bool,
+        /// Write the execution ledger to stdout. Add --trial-json to include scores.
+        #[arg(long, requires = "budget", conflicts_with = "list")]
+        ledger_json: bool,
         /// Share a model budget across cases.
         #[arg(long)]
         budget: Option<PathBuf>,

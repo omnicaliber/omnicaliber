@@ -350,11 +350,6 @@ Other formats send the summary to standard error. Use `--verbose` for skip detai
 
 ### Check what a selector matched
 
-<!-- TODO(release:0.21.0): Verify that selector counts and requirements shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for selector counts and requirements.
-If your release lacks these options, [build the CLI from `main`](/how-to/build-cli/).
-
 Two empty lists can agree even when a pattern no longer matches.
 Use `--rule-coverage` to see how many distinct names each side selected.
 In JSON, look for `target_selections` in the coverage entry for the rule.
@@ -429,12 +424,6 @@ Invalid input or an unexpected incomplete check takes precedence and gives exit 
 
 ### Test a sentence filter
 
-<!-- TODO(release:0.21.0): Verify that the assertion shipped. -->
-
-**Unreleased.** This notice applies before publication.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks this assertion, [build the CLI from `main`](/how-to/build-cli/).
-
 For glossary and Unslop model rules, use `"lines": []` when the rule must judge a sentence.
 A cached answer counts. If `candidate_contains` excludes every sentence, the test fails.
 
@@ -458,12 +447,6 @@ The command checks the suite without loading the configuration or reading fixtur
 Run a separate command to use `--case` or `--budget`. The CLI rejects either option with `--list`.
 
 ### Select rules for a case
-
-<!-- TODO(release:0.21.0): Verify that rule selection and verbose output shipped. -->
-
-**Unreleased.** This notice applies before publication.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks these options, [build the CLI from `main`](/how-to/build-cli/).
 
 Use `--case` to choose a case. Add `rules` to that case to limit which rules run.
 Omit `rules` to check the full policy. Use `expect` to check the results.
@@ -530,7 +513,26 @@ python3 examples/docs/trials/sweep.py trials.json \
 
 Check the test exit code before running Python.
 A mismatch can still produce useful scores.
-The CLI writes test failures and the cost ledger to standard error.
+The CLI writes test failures to standard error.
+
+<!-- TODO(release:0.22.0): Verify that test plans and ledger output shipped. -->
+
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks these options, [build the CLI from `main`](/how-to/build-cli/).
+
+To preview three rounds without model requests, run this command before the paid test.
+
+```sh
+omnicaliber test examples/docs/trials/suite.json --budget examples/budget.json5 \
+  --fresh-trials 3 --plan
+```
+
+The CLI shows each round and compares the sum with one spending limit.
+Budgeted tests now print a short cost summary on standard error.
+Use `--ledger-json` for the full ledger on standard output.
+With both JSON options, read the scores from the `trials` field.
+Use `--trial-json` alone for the Python example.
 
 For each round, `--trial-json` writes one row per expectation with `lines` or `findings`.
 If the only expectation is `out_of_scope`, the test can pass with exit code 0 and an empty array (`[]`).
@@ -544,11 +546,6 @@ Match `request_id` to the ledger for that run.
 For a single glossary or Unslop sentence, `target` gives the document word count and a byte range in extracted prose.
 The end offset is exclusive.
 Other decisions have a null `target`.
-
-<!-- TODO(release:0.21.0): Verify that glossary trials report ranges for each question. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for glossary batching.
-If your release lacks this feature, [build the CLI from `main`](/how-to/build-cli/).
 
 For a glossary batch, `target` is null.
 Use the question ID in `targets` to find the byte range for each answer.
@@ -685,8 +682,8 @@ Partial results retain valid occurrences. Configuration errors go to standard er
 
 ## Find a case and inspect declarations
 
-For CLI 0.20.0, use the matching Python worker and the
-[tagged file-set example](https://github.com/omnicaliber/omnicaliber/tree/v0.20.0/examples/file-sets).
+For CLI 0.21.0, use the matching Python worker and the
+[tagged file-set example](https://github.com/omnicaliber/omnicaliber/tree/v0.21.0/examples/file-sets).
 Run these commands in `examples/file-sets`.
 
 ```sh
@@ -937,12 +934,6 @@ If several candidates match, isolate one candidate before repeating the experime
 
 ### Trace rule evaluations across files
 
-<!-- TODO(release:0.21.0): Verify that multi-file cache diagnostics shipped. -->
-
-**Unreleased.** This notice applies before publication.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks this feature, [build the CLI from `main`](/how-to/build-cli/).
-
 Add `--cache-diagnostics` and `--trace-salt` to each check.
 Use a new report name each time. Keep the same salt and input names.
 For example, continue in the directory from the previous example.
@@ -1035,12 +1026,6 @@ For HTTP 5xx, check the service status before you try again.
 Command workers can read files, write files and use the network with your permissions.
 Run estimates only with commands you trust. Use `--sandbox-only` to reject command plugins.
 
-<!-- TODO(release:0.21.0): Verify that cost estimates run workers. -->
-
-**Unreleased.** This notice applies before publication.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release skips workers during estimates, [build the CLI from `main`](/how-to/build-cli/).
-
 Estimates run deterministic workers and prepare inputs for worker rules that need a model.
 The cost of those rules stays unknown.
 
@@ -1053,6 +1038,18 @@ omnicaliber check --plan --budget budget.json5 .
 
 Add `--estimate-reuse-from HEAD` to estimate savings if you could reuse results for files unchanged since that commit.
 The report still shows the full cost. You cannot combine `--plan` with `--baseline`.
+
+<!-- TODO(release:0.22.0): Verify that plan warnings and charge comparisons shipped. -->
+
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks plan warnings, [build the CLI from `main`](/how-to/build-cli/).
+
+The plan compares first attempts with the limit before cache lookup.
+Read `summary` in the JSON output and check `conditional_stages` for possible extra requests.
+An estimate above the limit produces a warning and can still exit 0.
+Check `summary.partial` before you use the estimate.
+After execution, compare the estimate with reported charges on standard error.
 
 The optional `budget_usd` field in the file sets a spending limit for one run.
 The CLI uses estimates to decide whether to send each request. Actual

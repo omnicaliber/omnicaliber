@@ -159,11 +159,6 @@ omnicaliber rule explain omnicaliber/name-sets --config examples/name-sets/omnic
 After a rename, neither configured path may appear in a check of changed files.
 Use the [comparison audit](/reference/command-line/#fail-on-discovery-warnings) to catch missing files even when the check skips both paths.
 
-<!-- TODO(release:0.21.0): Verify that the selectors shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks these selectors, [build the CLI from `main`](/how-to/build-cli/).
-
 Use `"select": {"keys_at": "/scripts"}` to compare only the script names in `package.json`.
 Use `"select": {"items_at": "/hooks"}` for a YAML list of hook names.
 To compare routes, capture the method and path in one pattern.

@@ -662,6 +662,9 @@ else:
         json!([{"rule": "team/model", "files": 1, "estimated_usd": null}])
     );
     assert_eq!(report["estimated_usd"], Value::Null);
+    assert!(report["summary"]["estimated_requests"].is_null());
+    assert_eq!(report["summary"]["partial"], true);
+    assert!(report["summary"]["headroom_usd"].is_null());
     assert_eq!(project.read("started"), "check\nplan\n");
     project.worker("raise RuntimeError('cannot collect inputs')");
     let failed = project.run(&args);
@@ -1853,7 +1856,20 @@ async fn project_policy_reports_one_budget_even_after_worker_failure() {
         let errors = project
             .policy_with_args(cases.clone(), status, &["--budget", "budget.json5"])
             .await;
-        assert_eq!(errors.matches("\"accounted_usd\"").count(), 1, "{errors}");
+        assert_eq!(errors.matches("0 requests, cost $0").count(), 1, "{errors}");
+        assert!(!errors.contains("accounted_usd"));
+        let preview = project
+            .policy_with_args(
+                cases.clone(),
+                status,
+                &["--budget", "budget.json5", "--plan"],
+            )
+            .await;
+        if status == 2 {
+            assert!(preview.contains("requests and cost unknown"), "{preview}");
+        } else {
+            assert!(preview.contains("0 requests estimated at $0"), "{preview}");
+        }
         project.worker("result = {'findings': [], 'errors': ['incomplete']}");
     }
 }

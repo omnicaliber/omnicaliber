@@ -73,15 +73,95 @@ pub struct Session {
     worker: Option<JoinHandle<Result<(), String>>>,
 }
 
+/// Counts acknowledged by the adapter after publication.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Receipt {
+    /// Newly stored entries.
+    pub inserted: u64,
+    /// Entries already present.
+    pub existing: u64,
+}
+
+/// Result of closing the reader and optionally publishing.
+#[derive(serde::Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Publication {
+    /// No write was requested or evaluation failed.
+    Skipped,
+    /// The adapter acknowledged the write, including an empty batch.
+    Published(Receipt),
+    /// The adapter exited successfully without counts.
+    MissingReceipt,
+    /// The response did not satisfy the receipt contract.
+    InvalidReceipt,
+    /// The write did not complete successfully.
+    Failed,
+}
+
+fn executable() -> Option<PathBuf> {
+    std::env::var_os("OMNICALIBER_CACHE_ADAPTER")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+}
+
+async fn response(
+    mut command: tokio::process::Command,
+) -> Result<(std::process::ExitStatus, Vec<u8>), &'static str> {
+    let (input, stdout, exit) =
+        process_groups::duplex(command.stderr(Stdio::null())).map_err(|_| "startup")?;
+    drop(input);
+    timeout(DEADLINE, async {
+        let mut bytes = Vec::new();
+        stdout
+            .take(1025)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|_| "unknown")?;
+        if bytes.len() > 1024 {
+            return Err("oversized");
+        }
+        Ok((exit.await.map_err(|_| "unknown")?, bytes))
+    })
+    .await
+    .unwrap_or(Err("connectivity"))
+}
+
+/// Ask the selected adapter to verify one role without starting an evaluation.
+/// # Errors
+/// Returns only fixed reason codes, including unknown for unsupported probes.
+pub async fn probe(
+    remote: &str,
+    publisher: bool,
+    directory: &std::path::Path,
+) -> Result<(), &'static str> {
+    let mut command = tokio::process::Command::new(executable().ok_or("startup")?);
+    command
+        .args([
+            if publisher {
+                "probe-publisher"
+            } else {
+                "probe-reader"
+            },
+            remote,
+        ])
+        .arg(directory);
+    let (status, bytes) = response(command).await?;
+    match status.code() {
+        Some(0) if bytes == b"allowed\n" => Ok(()),
+        Some(10) => Err("denied"),
+        Some(11) => Err("connectivity"),
+        _ => Err("unknown"),
+    }
+}
+
 impl Session {
     /// Start the adapter selected by the host in a fresh, private directory.
     /// The caller keeps the directory alive through publication.
     /// # Errors
     /// Rejects invalid host settings, missing authorization or a failed pull.
     pub async fn open(remote: &str, directory: PathBuf) -> Result<(Self, Lookup), String> {
-        let adapter = std::env::var_os("OMNICALIBER_CACHE_ADAPTER")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
+        let adapter = executable()
             .ok_or("remote cache requires an absolute OMNICALIBER_CACHE_ADAPTER path")?;
         let publish = match std::env::var("OMNICALIBER_CACHE_PUBLISH").as_deref() {
             Ok("1") => true,
@@ -114,13 +194,16 @@ impl Session {
 
     fn command(&self, operation: &str) -> tokio::process::Command {
         let mut command = tokio::process::Command::new(&self.adapter);
-        command.args([operation, &self.name]).arg(&self.directory);
+        command
+            .stderr(Stdio::null())
+            .args([operation, &self.name])
+            .arg(&self.directory);
         command
     }
 
     async fn start(&mut self) -> Result<Lookup, String> {
         let (mut input, stdout, exit) = process_groups::duplex(&mut self.command("pull"))
-            .map_err(|e| format!("cannot start remote cache pull: {e}"))?;
+            .map_err(|_| "cannot start remote cache pull")?;
         let mut output = BufReader::new(stdout);
         let mut ready = [0; 6];
         timeout(DEADLINE, output.read_exact(&mut ready))
@@ -179,10 +262,10 @@ impl Session {
         Ok(Lookup(sender))
     }
 
-    /// Call after successful evaluation and after dropping all lookup handles.
+    /// Drop all lookup handles first. Allow publication only after successful evaluation.
     /// # Errors
-    /// Reports adapter shutdown and publication failures.
-    pub async fn finish(mut self) -> Result<(), String> {
+    /// Reports reader shutdown failures. The result describes publication.
+    pub async fn finish(mut self, successful: bool) -> Result<Publication, String> {
         // All evaluator handles have dropped. Close the reader before publication.
         if let Some(worker) = &mut self.worker {
             timeout(DEADLINE, worker)
@@ -190,18 +273,25 @@ impl Session {
                 .map_err(|_| "remote cache shutdown timed out")?
                 .map_err(|_| UNAVAILABLE)??;
         }
-        if self.publish {
-            let mut command = self.command("publish");
-            command.stdin(Stdio::null()).stdout(Stdio::null());
-            let status = timeout(DEADLINE, process_groups::status(&mut command))
-                .await
-                .map_err(|_| "remote cache publish timed out")?
-                .map_err(|e| format!("cannot start remote cache publish: {e}"))?;
-            if !status.success() {
-                return Err(format!("remote cache publish failed ({status})"));
-            }
+        if !successful || !self.publish {
+            return Ok(Publication::Skipped);
         }
-        Ok(())
+        Ok(match response(self.command("publish")).await {
+            Err("oversized") => Publication::InvalidReceipt,
+            Ok((status, bytes)) if status.success() => {
+                if bytes.is_empty() {
+                    Publication::MissingReceipt
+                } else if !bytes.trim_ascii_start().starts_with(b"{") {
+                    Publication::InvalidReceipt
+                } else {
+                    serde_json::from_slice::<Receipt>(&bytes)
+                        .ok()
+                        .filter(|r| r.inserted.checked_add(r.existing).is_some())
+                        .map_or(Publication::InvalidReceipt, Publication::Published)
+                }
+            }
+            _ => Publication::Failed,
+        })
     }
 }
 

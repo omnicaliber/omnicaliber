@@ -70,7 +70,10 @@ impl Client {
         if !matches!(url.scheme(), "http" | "https") {
             return Err("generation requires HTTP or HTTPS".into());
         }
-        account.check_generation(&config.model, config.max_tokens)?;
+        // A plan can describe a conditional generator before the caller prices it.
+        if !account.planning() {
+            account.check_generation(&config.model, config.max_tokens)?;
+        }
         Ok(Self {
             config,
             key: key.into(),

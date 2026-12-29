@@ -187,11 +187,6 @@ Compare the two judgments before you rely on the model.
   Omit it to catch unexpected synonyms.
   Suppressed sentences never enter the request.
 
-<!-- TODO(release:0.21.0): Verify that glossary batching shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for glossary batching.
-If your release lacks this option, [build the CLI from `main`](/how-to/build-cli/).
-
 To try batching, remove `context_radius` and `candidate_contains` from the example.
 Set `"batch_size": 4` inside `language` and plan again.
 The four sentences now share one request.
@@ -207,11 +202,6 @@ Set `OPENROUTER_API_KEY` and replace `--plan` with `--accounting-report costs.js
 Compare the [estimated and reported costs](/reference/command-line/#cost-estimate).
 
 ## Read terms from a manual
-
-<!-- TODO(release:0.21.0): Verify that glossary references shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for glossary references.
-If your release lacks this option, [build the CLI from `main`](/how-to/build-cli/).
 
 Name the manual relative to your configuration file. Choose a unique heading.
 This example sends the body of `Rules and checks` and its subsections with the

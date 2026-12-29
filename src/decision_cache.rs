@@ -448,6 +448,32 @@ impl DecisionCache {
         Ok(())
     }
 
+    pub(crate) async fn inspect_decision(
+        &self,
+        key: String,
+        sharing: Sharing,
+    ) -> Result<Option<(Cached, Hit)>, String> {
+        if sharing == Sharing::None || self.remote.is_none() {
+            return Err("decision cannot use remote storage".into());
+        }
+        let (row, _) = self.read_for_lookup(key.clone(), sharing).await?;
+        if let Some(stored) = row
+            && self.rejection(&stored)?.is_none()
+        {
+            return Ok(Some((
+                stored.result,
+                Hit {
+                    key,
+                    created: stored.created,
+                    origin: stored.origin,
+                    cost: stored.cost_usd,
+                },
+            )));
+        }
+        self.metrics()?.savings.misses += 1;
+        Ok(None)
+    }
+
     pub(crate) async fn decide<F, Fut>(
         &self,
         key: String,

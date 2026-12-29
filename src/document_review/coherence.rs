@@ -220,6 +220,24 @@ async fn cached_localization(
         &json!(["coherence-localization-v1", config.timeout_seconds, body]),
     );
     let account = generator.account();
+    if account.is_cache_only() {
+        let Some((entry, hit)) = cache.inspect_decision(key, Sharing::RemoteOnly).await? else {
+            account.outstanding(&config.model, body, context)?;
+            return Err("conflict localization requires an uncached request".into());
+        };
+        let Cached::Localization {
+            localization,
+            model,
+            ..
+        } = entry
+        else {
+            return Err("invalid conflict localization cache entry".into());
+        };
+        let result = resolve_and_trace(evaluation, &model, &localization)?;
+        cache.record_hit(&hit)?;
+        account.cache_hit(context, hit.origin, hit.cost)?;
+        return Ok(result);
+    }
     let evidence = &evaluation.evidence;
     let observation = cache
         .trace

@@ -1801,6 +1801,9 @@ async fn named_review_process() {
                 .as_ref()
                 .is_none_or(|w| w.error.is_none())
     }) {
-        session.finish().await.unwrap();
+        assert!(matches!(
+            session.finish(true).await.unwrap(),
+            adapter::Publication::Skipped | adapter::Publication::Published(_)
+        ));
     }
 }

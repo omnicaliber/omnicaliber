@@ -8,7 +8,7 @@ use omnicaliber_core::{
     config::{CachePolicy, CacheScope},
     decision_cache::{
         DecisionCache,
-        adapter::{Session, staging_directory},
+        adapter::{Publication, Session, staging_directory},
     },
     decisions::{OpenRouter, OpenRouterConfig},
     references::{ArtifactRef, Inventory, ReferenceIndex},
@@ -161,10 +161,10 @@ async fn run() -> Result<u8, Box<dyn std::error::Error>> {
             .iter()
             .any(|e| matches!(e.status, Status::Failed(_)))
     {
-        active
-            .finish()
-            .await
-            .map_err(|error| format!("citation cache: {error}"))?;
+        match active.finish(true).await? {
+            Publication::Published(_) | Publication::Skipped => {}
+            _ => return Err("citation cache publication unconfirmed".into()),
+        }
     }
     if !report.lint.errors.is_empty() {
         return Ok(2);

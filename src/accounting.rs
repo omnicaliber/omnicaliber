@@ -95,6 +95,20 @@ pub struct ModelAssumptions {
     /// Expected output tokens per request.
     pub output_tokens: f64,
 }
+impl ModelAssumptions {
+    fn tokens(&self, body: &Value) -> f64 {
+        #[allow(clippy::cast_precision_loss, reason = "token counts are approximate")]
+        let bytes = body.to_string().len() as f64;
+        (bytes / self.bytes_per_token).ceil()
+    }
+
+    fn estimate(&self, tokens: f64) -> f64 {
+        self.per_request
+            + (tokens * self.input_per_million + self.output_tokens * self.output_per_million)
+                / 1_000_000.0
+    }
+}
+
 impl Assumptions {
     /// Parse JSON5, including comments, and validate every entry.
     /// # Errors
@@ -164,6 +178,9 @@ pub struct Entry {
     pub response_received: bool,
     /// Planning only: this request belongs to a file eligible for hypothetical reuse.
     pub reuse_candidate: bool,
+    /// Separate verifier available to this rule during planning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verifier_model: Option<String>,
 }
 /// Prose supplied to interpret each selected sentence.
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -200,9 +217,24 @@ pub struct Selection {
     pub context_radius: Option<usize>,
 }
 
+/// Outstanding logical lookups for one artifact.
+#[derive(Clone, Serialize)]
+pub struct Outstanding {
+    /// Confirmed misses before admission or retries.
+    pub misses: usize,
+    /// Unknown when any request lacks a usable price.
+    pub estimated_usd: Option<f64>,
+}
+
 /// Snapshot suitable for JSON reporting and later comparison with assumptions.
 #[derive(Serialize)]
 pub struct Report {
+    /// Models without prices encountered while planning.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub missing_prices: std::collections::BTreeSet<String>,
+    /// Misses observed during a cache-only check, grouped by artifact.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outstanding: Option<BTreeMap<String, Outstanding>>,
     /// Assumptions used for this run.
     pub assumptions: Assumptions,
     /// True when the host estimates costs without calling a model.
@@ -249,6 +281,8 @@ pub struct Optimization {
 }
 #[derive(Default)]
 struct Ledger {
+    missing_prices: std::collections::BTreeSet<String>,
+    outstanding: BTreeMap<String, Outstanding>,
     selections: Vec<Selection>,
     entries: Vec<Entry>,
     skipped: usize,
@@ -263,9 +297,46 @@ pub enum TrialObservation {
     BudgetSkip(String),
 }
 
+/// Provider charges observed without price assumptions or admission limits.
+#[derive(Clone, Default)]
+pub struct Charges(Arc<Mutex<ChargeTotals>>);
+
+/// Unbudgeted attempts include failures and retries.
+#[derive(Clone, Copy, Default)]
+pub struct ChargeTotals {
+    /// Attempts sent to the transport.
+    pub requests: usize,
+    /// Attempts with a known charge.
+    pub reported: usize,
+    /// Subtotal for those attempts only.
+    pub reported_usd: f64,
+}
+
+impl Charges {
+    /// Read totals across provider clones.
+    /// # Errors
+    /// Fails if a writer panicked while updating totals.
+    pub fn totals(&self) -> Result<ChargeTotals, String> {
+        Ok(*self.0.lock().map_err(|_| "charge lock poisoned")?)
+    }
+
+    pub(crate) fn dispatch(&self) -> Result<(), String> {
+        self.0.lock().map_err(|_| "charge lock poisoned")?.requests += 1;
+        Ok(())
+    }
+
+    pub(crate) fn record(&self, amount: f64) -> Result<(), String> {
+        let mut totals = self.0.lock().map_err(|_| "charge lock poisoned")?;
+        totals.reported += 1;
+        totals.reported_usd += amount;
+        Ok(())
+    }
+}
+
 /// A run account shared across provider clones and file workers.
 #[derive(Clone)]
 pub struct Account {
+    cache_only: bool,
     assumptions: Assumptions,
     planning: bool,
     reuse_candidate: bool,
@@ -280,12 +351,57 @@ impl Account {
         assumptions.validate()?;
         Ok(Self {
             assumptions,
+            cache_only: false,
             planning,
             reuse_candidate: false,
             ledger: Arc::default(),
             observations: None,
         })
     }
+    /// Block provider admission even when the model costs nothing.
+    #[must_use]
+    pub fn cache_only(mut self) -> Self {
+        self.cache_only = true;
+        self
+    }
+
+    /// Whether this account forbids provider requests.
+    #[must_use]
+    pub fn is_cache_only(&self) -> bool {
+        self.cache_only
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn outstanding(
+        &self,
+        model: &str,
+        body: &Value,
+        context: &RequestContext,
+    ) -> Result<(), String> {
+        let cost = self
+            .assumptions
+            .models
+            .get(model)
+            .map(|m| m.estimate(m.tokens(body)))
+            .filter(|v| valid_cost(*v));
+        let mut ledger = self.ledger.lock().map_err(|_| "accounting lock poisoned")?;
+        ledger.cache_misses += 1;
+        let row = ledger
+            .outstanding
+            .entry(context.artifact.clone())
+            .or_insert(Outstanding {
+                misses: 0,
+                estimated_usd: Some(0.0),
+            });
+        row.misses += 1;
+        row.estimated_usd = row
+            .estimated_usd
+            .zip(cost)
+            .map(|(a, b)| a + b)
+            .filter(|v| valid_cost(*v));
+        Ok(())
+    }
+
     /// Observe one trial on a clone that still charges the same ledger.
     #[must_use]
     pub fn trial(&self) -> (Self, std::sync::mpsc::Receiver<TrialObservation>) {
@@ -331,7 +447,9 @@ impl Account {
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn shares_ledger(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.ledger, &other.ledger) && self.planning == other.planning
+        Arc::ptr_eq(&self.ledger, &other.ledger)
+            && self.planning == other.planning
+            && self.cache_only == other.cache_only
     }
     pub(crate) fn planning(&self) -> bool {
         self.planning
@@ -363,14 +481,23 @@ impl Account {
         Ok(())
     }
     pub(crate) fn check_model(&self, model: &str) -> Result<(), String> {
-        self.assumptions
-            .models
-            .get(model)
-            .map(|_| ())
-            .ok_or_else(|| format!("no budget assumptions for model {model}"))
+        if self.assumptions.models.contains_key(model) {
+            return Ok(());
+        }
+        if self.planning {
+            self.ledger
+                .lock()
+                .map_err(|_| "accounting lock poisoned")?
+                .missing_prices
+                .insert(model.into());
+        }
+        Err(format!("no budget assumptions for model {model}"))
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn check_generation(&self, model: &str, max_tokens: u32) -> Result<(), String> {
+        if self.cache_only {
+            return Ok(());
+        }
         self.check_model(model)?;
         if self.assumptions.budget_usd.is_none()
             || self.assumptions.models[model].output_tokens < f64::from(max_tokens)
@@ -379,6 +506,25 @@ impl Account {
                 "generation requires an explicit run budget and output_tokens at least max_tokens"
                     .into(),
             );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn plan_decision(
+        &self,
+        model: &str,
+        body: &Value,
+        context: &RequestContext,
+        verifier: Option<&str>,
+    ) -> Result<(), String> {
+        let id = self.reserve(model, body, 0, context)?;
+        if let Some(verifier) = verifier {
+            self.ledger
+                .lock()
+                .map_err(|_| "accounting lock poisoned")?
+                .entries[id]
+                .verifier_model = Some(verifier.into());
+            self.check_model(verifier)?;
         }
         Ok(())
     }
@@ -392,9 +538,7 @@ impl Account {
     ) -> Result<usize, String> {
         self.check_model(model)?;
         let m = &self.assumptions.models[model];
-        #[allow(clippy::cast_precision_loss, reason = "token counts are approximate")]
-        let tokens = (body.to_string().len() as f64 / m.bytes_per_token).ceil();
-        self.reserve_units(model, tokens, attempt, context)
+        self.reserve_units(model, m.tokens(body), attempt, context)
     }
 
     pub(crate) fn reserve_units(
@@ -406,8 +550,10 @@ impl Account {
     ) -> Result<usize, String> {
         self.check_model(model)?;
         let m = &self.assumptions.models[model];
-        let estimated = m.per_request
-            + (tokens * m.input_per_million + m.output_tokens * m.output_per_million) / 1_000_000.0;
+        if self.cache_only {
+            return Err("provider work unavailable in cache-only mode".into());
+        }
+        let estimated = m.estimate(tokens);
         let mut ledger = self.ledger.lock().map_err(|_| "accounting lock poisoned")?;
         let spent: f64 = ledger
             .entries
@@ -438,6 +584,7 @@ impl Account {
             usage: None,
             response_received: false,
             reuse_candidate: self.reuse_candidate,
+            verifier_model: None,
         });
         Ok(id)
     }
@@ -472,6 +619,18 @@ impl Account {
         entry.reported_usd = response.and_then(response_cost);
         Ok(entry.reported_usd.unwrap_or(entry.estimated_usd))
     }
+    /// Mark a round boundary without copying entries from earlier rounds.
+    /// # Errors
+    /// Reports a poisoned accounting lock.
+    pub fn entry_count(&self) -> Result<usize, String> {
+        Ok(self
+            .ledger
+            .lock()
+            .map_err(|_| "accounting lock poisoned")?
+            .entries
+            .len())
+    }
+
     /// Copy the current ledger without changing historical estimates.
     /// # Errors
     /// Reports a poisoned accounting lock.
@@ -492,6 +651,8 @@ impl Account {
                 .map(|e| e.reported_usd.unwrap_or(e.estimated_usd)),
         );
         Ok(Report {
+            missing_prices: ledger.missing_prices.clone(),
+            outstanding: self.cache_only.then(|| ledger.outstanding.clone()),
             cache_savings: cache_savings.summary(Some(accounted_usd)),
             assumptions: self.assumptions.clone(),
             planning: self.planning,

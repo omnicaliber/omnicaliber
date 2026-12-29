@@ -10,9 +10,106 @@ pub(super) struct Session {
     _staging: Staging,
 }
 
+pub(super) type Pending = std::sync::Arc<std::sync::OnceLock<(PathBuf, serde_json::Value)>>;
+
+pub(super) fn defer(
+    pending: &Pending,
+    path: &std::path::Path,
+    report: serde_json::Value,
+) -> Result<(), String> {
+    pending
+        .set((path.to_owned(), report))
+        .map_err(|_| "duplicate accounting report".into())
+}
+
+pub(super) fn lookup_status(pending: &Pending, successful: bool) -> &'static str {
+    if !successful {
+        return "failed";
+    }
+    match pending
+        .get()
+        .and_then(|(_, report)| report["cache_savings"]["misses"].as_u64())
+    {
+        Some(0) => "complete",
+        Some(_) => "outstanding",
+        None => "failed",
+    }
+}
+
+pub(super) fn required<'a>(
+    args: &super::Arguments,
+    policy: &'a CachePolicy,
+) -> Result<&'a str, &'static str> {
+    let CachePolicy::Remote { remote } = policy else {
+        return Err("remote_required");
+    };
+    let cache = &args.host.cache;
+    if cache.network.no_cache
+        || cache.network.cache_dir.is_some()
+        || args.worktree_cache.is_some()
+        || args.worker_cache.is_some()
+        || args.sandbox_only
+        || (cache.cache_namespace != "default" && cache.cache_namespace != *remote)
+    {
+        return Err("remote_bypassed");
+    }
+    Ok(remote)
+}
+
+pub(super) async fn access(args: &super::Arguments, role: &str) -> u8 {
+    let result = async {
+        let (config, _) = super::read_config(args).map_err(|_| "configuration")?;
+        let remote = required(args, &config.cache)?;
+        let directory = stage().map_err(|_| "startup")?;
+        let _staging = Staging;
+        adapter::probe(remote, role == "publisher", &directory).await
+    }
+    .await;
+    let status = match result {
+        Ok(()) => "allowed",
+        Err("denied") => "denied",
+        Err(_) => "unknown",
+    };
+    println!(
+        "{}",
+        serde_json::json!({"role":role,"status":status,"reason":result.err()})
+    );
+    if result.is_ok() { 0 } else { 2 }
+}
+
 impl Session {
-    pub(super) async fn finish(self) -> Result<(), String> {
-        self.inner.finish().await
+    pub(super) async fn finish(
+        self,
+        pending: &Pending,
+        cache_only: bool,
+        successful: bool,
+    ) -> Result<(), String> {
+        use adapter::Publication;
+        let result = self.inner.finish(successful && !cache_only).await;
+        let publication = result.as_ref().unwrap_or(&Publication::Skipped);
+        if let Some((path, value)) = pending.get() {
+            let mut report = value.clone();
+            report["publication"] = serde_json::json!(publication);
+            if cache_only {
+                report["cache_only"] = lookup_status(pending, successful && result.is_ok()).into();
+            }
+            let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+            super::save_accounting(path, &json)
+                .map_err(|_| "cannot write remote accounting report")?;
+        }
+        match result? {
+            Publication::Skipped => Ok(()),
+            Publication::Published(r) => {
+                eprintln!(
+                    "Remote cache published {} new entries, kept {} earlier results.",
+                    r.inserted, r.existing
+                );
+                Ok(())
+            }
+            Publication::MissingReceipt => Err("remote cache publish missing receipt".into()),
+            Publication::InvalidReceipt => Err("remote cache publish invalid receipt".into()),
+            Publication::Failed => Err("remote cache publish failed".into()),
+        }
     }
 }
 

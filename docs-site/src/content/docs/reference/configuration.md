@@ -92,6 +92,34 @@ These options take precedence over `cache.remote`. In each case, the CLI skips t
 - `--cache-dir DIR` or `OMNICALIBER_CACHE_DIR` selects a local directory.
 - `--worktree-cache LABEL` selects the repository cache. You cannot combine this option with an explicit cache directory.
 
+#### Check remote access
+
+<!-- TODO(release:0.22.0): Verify that the cache flags shipped. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks these options, [build the CLI from `main`](/how-to/build-cli/).
+
+Set `OMNICALIBER_CACHE_ADAPTER` to the absolute path of your adapter.
+Use `reader` to check read access or `publisher` to check permission to publish.
+Only the JSON status `allowed` confirms access.
+A cost plan cannot check permissions.
+
+```sh
+omnicaliber check --cache-access reader
+```
+
+To check stored decisions without model requests, use your budget file and a new report path.
+
+```sh
+omnicaliber check --cache-only --budget budget.json5 --accounting-report lookup.json README.md
+```
+
+Stop on exit 2.
+The report lists misses and estimated costs by file under `outstanding`.
+A cost of `null` means the price is unknown.
+For an approved check with model requests, use `--require-remote` to reject local overrides.
+Check `publication.status` in the accounting report to verify publication.
+
 ## Editor support
 
 The `$schema` field tells an editor which schema describes the file. An editor

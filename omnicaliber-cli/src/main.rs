@@ -14,6 +14,7 @@ use omnicaliber_core::reporting::{escape_line, escape_lines};
 
 mod composition;
 mod config_file;
+mod costs;
 mod remote_cache;
 mod worktree_cache;
 use config_file::{Loaded, read_config_from};
@@ -140,9 +141,20 @@ struct Arguments {
     /// Read JSON5 prices. Checks summarize requests and cost on stderr even with --quiet.
     #[arg(long, value_name = "FILE.json5")]
     budget: Option<PathBuf>,
-    /// Estimate model costs without host model calls. Runs configured workers. Requires --budget.
+    /// Estimate full base cost without host model calls. Warn over cap. Runs configured workers.
     #[arg(long, requires = "budget", conflicts_with_all = ["baseline", "write_baseline", "accounting_report"])]
     plan: bool,
+    /// Verify remote access and print JSON without checking files or calling providers.
+    #[arg(long, value_parser = ["reader","publisher"], conflicts_with_all = ["plan","cache_only","enabled","files","files_from","accounting_report"])]
+    cache_access: Option<String>,
+    /// Reject local cache overrides and bypasses before provider work.
+    #[arg(long, conflicts_with_all = ["plan","enabled"])]
+    require_remote: bool,
+    /// Look up remote decisions without provider requests. Save misses in the accounting report.
+    #[arg(long, requires = "accounting_report", conflicts_with_all = ["plan","enabled","fix","fix_dry_run","write_baseline","save_run","study"])]
+    cache_only: bool,
+    #[arg(skip)]
+    pending_accounting: remote_cache::Pending,
     /// With --plan, estimate savings from reusing files unchanged since this Git commit.
     #[arg(long, requires = "plan", value_name = "REF")]
     estimate_reuse_from: Option<String>,
@@ -247,6 +259,8 @@ struct Arguments {
     cache_diagnostics: Option<PathBuf>,
     #[arg(skip)]
     diagnostics: Option<omnicaliber_core::cache_diagnostics::Diagnostics>,
+    #[arg(skip)]
+    charges: omnicaliber_core::accounting::Charges,
     /// File containing 32 random bytes shared across the traces being compared.
     #[arg(long, value_name = "FILE", requires = "study")]
     trace_salt: Option<PathBuf>,
@@ -259,7 +273,7 @@ struct Arguments {
     #[arg(long, requires = "files_from", conflicts_with_all = ["files", "enabled"])]
     null: bool,
     /// Markdown, MDX, JSON, JSONL, CSV, YAML, HTML, SVG, EML, PDF, DOCX, PNG, JPEG, or audio (WAV, MP3, M4A, FLAC, OGG) files; use - to read stdin once.
-    #[arg(value_name = "FILE", required_unless_present = "files_from")]
+    #[arg(value_name = "FILE", required_unless_present_any = ["files_from","cache_access"])]
     files: Vec<PathBuf>,
 }
 
@@ -473,14 +487,20 @@ async fn run(command: plugin_cli::Command) -> Result<u8, String> {
             verbose,
             fresh_trials,
             trial_json,
+            plan,
+            ledger_json,
         } => project_tests::run(
             &suite,
             budget,
             case.as_deref(),
             list,
             verbose,
-            fresh_trials,
-            trial_json,
+            project_tests::Options {
+                fresh_trials,
+                trial_json,
+                plan,
+                ledger_json,
+            },
         )
         .await
         .map_err(|error| escape_lines(&error)),
@@ -552,7 +572,18 @@ async fn check(mut args: Arguments, test: Option<PathBuf>) -> Result<u8, String>
     if args.watch.enabled && args.installation.as_ref().is_some_and(|i| !i.ocr_only()) {
         return Err("watch mode supports only the image-ocr component export".into());
     }
-    Box::pin(lint(args)).await
+    if let Some(role) = &args.cache_access {
+        return Ok(remote_cache::access(&args, role).await);
+    }
+    let cache_only = args.cache_only;
+    let pending = args.pending_accounting.clone();
+    let result = Box::pin(lint(args)).await;
+    if cache_only {
+        let status = remote_cache::lookup_status(&pending, matches!(result, Ok(0 | 1)));
+        println!("{}", serde_json::json!({"cache_only":status}));
+        return Ok(result.unwrap_or(2));
+    }
+    result
 }
 
 async fn lint(mut args: Arguments) -> Result<u8, String> {
@@ -580,17 +611,22 @@ async fn lint_prepared(
         selected.loaded = Some(read_config(&args)?);
     }
     let (config, _) = selected.loaded.as_ref().ok_or("missing configuration")?;
+    if args.require_remote || args.cache_only {
+        remote_cache::required(&args, &config.cache)?;
+    }
     if let Some(options) = worktree_cache::change(&args, &config.cache).await? {
         args.host.cache.network = options;
     }
     let remote = remote_cache::prepare(&mut args, &config.cache).await?;
-    let status = Box::pin(lint_cached(args, selected, cwd)).await?;
-    if let Some(remote) = remote
-        && matches!(status, 0 | 1)
-    {
-        remote.finish().await?;
+    let pending = args.pending_accounting.clone();
+    let cache_only = args.cache_only;
+    let status = Box::pin(lint_cached(args, selected, cwd)).await;
+    if let Some(remote) = remote {
+        remote
+            .finish(&pending, cache_only, matches!(status, Ok(0 | 1)))
+            .await?;
     }
-    Ok(status)
+    status
 }
 
 async fn lint_cached(
@@ -717,8 +753,9 @@ async fn lint_once(
     if let (Some(path), Some(rows)) = (&args.save_run, &coverage) {
         run_diff::save(path, &finalized.report, &args, rows)?;
     }
-    let reporter_failed = !args.plan
-        && !write_aggregate(
+    let reporter_ok = args.plan
+        || args.cache_only
+        || write_aggregate(
             &presentation,
             Some(&host),
             &finalized.report,
@@ -740,11 +777,8 @@ async fn lint_once(
     if let (Some(path), Some(generated)) = (&args.write_baseline, &finalized.baseline) {
         write_baseline(path, generated, interrupted)?;
     }
-    Ok(if reporter_failed {
-        2
-    } else {
-        finalized.exit_code()
-    })
+    let status = finalized.exit_code();
+    Ok(if reporter_ok { status } else { 2 })
 }
 
 /// Write the run's findings as a baseline, unless the run has only some of them.
@@ -1077,12 +1111,16 @@ fn check_run(
         .as_ref()
         .map(|d| d.evaluations(&plan, args.format.as_deref()));
     let planning = settings.planning;
+    let cache_only = args.cache_only;
     let run = Run::new(plan, models.into_services(network), settings)?;
     Ok(Box::pin(async move {
         let mut groups = GroupedErrors::default();
-        let result = run
-            .check(print_file(presentation, streams, planning, &mut groups))
-            .await;
+        let result = if cache_only {
+            run.check(|_, _| Ok(())).await
+        } else {
+            run.check(print_file(presentation, streams, planning, &mut groups))
+                .await
+        };
         groups.print(presentation.verbose);
         if let (Some(record), Ok(outcome)) = (evaluations, &result) {
             record(&outcome.report);
@@ -1135,6 +1173,10 @@ fn report_skips(
     skips: &omnicaliber_core::execution::run::skips::Applicability,
     report: &mut RunReport,
 ) {
+    if args.cache_only {
+        skips.record(report);
+        return;
+    }
     for line in skip_summary(args, skips, report)
         .into_iter()
         .chain(unread_notes(report))
@@ -1303,7 +1345,7 @@ fn read_account(args: &Arguments) -> Result<Option<omnicaliber_core::accounting:
             )
         })
         .transpose()?;
-    Ok(account)
+    Ok(account.map(|a| if args.cache_only { a.cache_only() } else { a }))
 }
 
 /// Under `--plan`, the worker rules that would call models, with how many files
@@ -1332,9 +1374,6 @@ fn mark_unpriced(
     report: &mut serde_json::Value,
     unpriced: &std::collections::BTreeMap<String, usize>,
 ) {
-    if unpriced.is_empty() {
-        return;
-    }
     report["unpriced_worker_rules"] = unpriced
         .iter()
         .map(|(rule, files)| serde_json::json!({"rule": rule, "files": files, "estimated_usd": null}))
@@ -1461,6 +1500,11 @@ fn cost_summary(report: &omnicaliber_core::accounting::Report) -> String {
 
 enum AccountingOutput<'a> {
     SessionLedger,
+    Suite {
+        plan: &'a costs::SuitePlan,
+        ledger: bool,
+        trials: Option<&'a [serde_json::Value]>,
+    },
     Check {
         unpriced: &'a std::collections::BTreeMap<String, usize>,
         run: &'a RunReport,
@@ -1584,7 +1628,19 @@ async fn write_accounting(
     output: AccountingOutput<'_>,
     views: Option<&omnicaliber_core::view_cache::ViewCache>,
 ) -> Result<(), String> {
-    let summarize = !args.plan && matches!(output, AccountingOutput::Check { .. });
+    let summarize = !args.plan && !matches!(output, AccountingOutput::SessionLedger);
+    let ledger = matches!(output, AccountingOutput::Suite { ledger: true, .. });
+    if account.is_none() && matches!(output, AccountingOutput::Check { .. }) {
+        let charges = args.charges.totals()?;
+        if charges.reported > 0 {
+            eprintln!(
+                "{} requests, {} reported, {} unknown charges, estimate unavailable",
+                charges.requests,
+                dollars(charges.reported_usd),
+                charges.requests - charges.reported
+            );
+        }
+    }
     let path = args.accounting_report.as_deref();
     let accounting = account
         .map(omnicaliber_core::accounting::Account::report)
@@ -1596,12 +1652,15 @@ async fn write_accounting(
     let utilization = report_cache(cache, accounting.as_ref(), show_summary, args.verbose).await?;
     if let Some(accounting) = accounting {
         if summarize {
-            eprintln!("{}", cost_summary(&accounting));
-            if path.is_none() {
+            costs::execution_summary(&accounting);
+            if path.is_none() && !ledger {
                 return Ok(());
             }
         }
         let mut report = serde_json::to_value(&accounting).map_err(|e| e.to_string())?;
+        if !args.plan {
+            costs::reconcile(&mut report, &accounting);
+        }
         if let Some(usage) = utilization {
             report["decision_cache_utilization"] = serde_json::json!(usage);
         }
@@ -1610,6 +1669,19 @@ async fn write_accounting(
             report["view_cache"] =
                 serde_json::json!({"hits":hits,"misses":misses,"skipped":skipped});
         }
+        if let AccountingOutput::Suite {
+            trials: Some(rows), ..
+        } = output
+        {
+            report["trials"] = serde_json::json!(rows);
+        }
+        let mut invalid = false;
+        if let AccountingOutput::Suite { plan, .. } = output
+            && args.plan
+        {
+            report["rounds"] = plan.round_estimates(&accounting);
+            invalid = costs::plan(&mut report, &accounting, &plan.workers, plan.failed);
+        }
         if args.plan
             && let AccountingOutput::Check {
                 unpriced,
@@ -1617,7 +1689,7 @@ async fn write_accounting(
                 git_baseline,
             } = output
         {
-            mark_unpriced(&mut report, unpriced);
+            invalid = costs::plan(&mut report, &accounting, unpriced, run.exit_code() == 2);
             let selections = run.selection_totals();
             if !selections.is_empty() {
                 report["target_selections"] = serde_json::json!(selections);
@@ -1631,18 +1703,26 @@ async fn write_accounting(
                 "assumption": "Prior checks succeeded with identical rules, model, extraction settings, and external dependencies. Savings are hypothetical; no stored results are reused."});
             }
         }
-        let report = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
-        if args.plan {
-            println!("{report}");
+        if args.host.cache.remote.is_some()
+            && let Some(path) = path
+        {
+            return remote_cache::defer(&args.pending_accounting, path, report);
+        }
+        let encoded = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+        if args.plan || ledger {
+            println!("{encoded}");
+            if invalid {
+                return Err("incomplete plan: check conditional model assumptions".into());
+            }
         } else if let Some(path) = path {
-            save_accounting(path, &report).map_err(|e| {
+            save_accounting(path, &encoded).map_err(|e| {
                 format!(
                     "cannot write accounting report {}: {e}. estimated_usd={}, reported_usd={}, accounted_usd={}",
-                    path.display(), accounting.estimated_usd, accounting.reported_usd, accounting.accounted_usd
+                    path.display(), accounting.estimated_usd, report["reported_usd"], accounting.accounted_usd
                 )
             })?;
         } else {
-            eprintln!("{report}");
+            eprintln!("{encoded}");
         }
     }
     Ok(())
@@ -2342,7 +2422,7 @@ async fn prepare_run(
             target.input.display()
         ));
     }
-    let access = model_services::ModelAccess::new(
+    let mut access = model_services::ModelAccess::new(
         &args.host,
         args.plan,
         PathBuf::from("."),
@@ -2351,6 +2431,7 @@ async fn prepare_run(
     .with_utilization(args.verbose || account.is_some())
     .with_diagnostics(args.diagnostics.clone())
     .with_trace(args.decision_trace.clone().zip(args.trace_salt.clone()));
+    access.charges = Some(args.charges.clone());
     let needs = model_services::Needs::of(plan.host(), plan.selections(), &access)?;
     let models = access.connect(&providers, needs, cache).await?;
     Ok(PreparedRun { plan, models })
@@ -3044,7 +3125,7 @@ mod tests {
             rows.join("\n"),
             r"omnicaliber
 omnicaliber baseline-diff <old> <new> output-format=text|json
-omnicaliber check <files> accounting-report base baseline budget cache-diagnostics cache-dir cache-namespace cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override|missing-comparison-file estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet rule rule-coverage sandbox-only save-run selection=strict|configured show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds worker-cache worker-cache-scope worktree-cache write-baseline
+omnicaliber check <files> accounting-report base baseline budget cache-access=reader|publisher cache-diagnostics cache-dir cache-namespace cache-only cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override|missing-comparison-file estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet require-remote rule rule-coverage sandbox-only save-run selection=strict|configured show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds worker-cache worker-cache-scope worktree-cache write-baseline
 omnicaliber component-host
 omnicaliber describe <files> check-guidance config format no-ignore output-format=json|text|markdown|guidance rule
 omnicaliber mcp allow-config-commands budget cache-dir cache-namespace cache-ttl-seconds env-file no-cache no-env-file root
@@ -3072,7 +3153,7 @@ omnicaliber rule list
 omnicaliber run-diff <old> <new> output-format=text|json
 omnicaliber server allow-config-commands root
 omnicaliber suggest <files> budget cache cache-namespace config env-file generation-config max-candidates model no-env-file no-ignore output-format=text|json plan rule
-omnicaliber test <suite> budget case fresh-trials list trial-json verbose"
+omnicaliber test <suite> budget case fresh-trials ledger-json list plan trial-json verbose"
         );
     }
 

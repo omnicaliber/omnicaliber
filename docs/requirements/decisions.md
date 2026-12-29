@@ -690,6 +690,12 @@ Validate the namespace, answer map, cost and timestamps. Apply both
 expiry limits. A valid hit counts toward savings and may stay in memory.
 Report `remote_hit` in lookup diagnostics. Omit the starting inventory
 for remote checks because the evaluator sees only requested entries.
+In [cache-only mode](cli.md#remote-checks-in-ci), validate the same
+keys, lifetimes and answers. Record absent or expired entries as
+outstanding for each caller. Return a planned outcome on a decision
+miss. Preserve errors when a rule needs that answer to continue.
+Invalid replies and unsupported lookups cannot authorize paid work.
+
 Keep remote hits out of the publication set. Only a confirmed miss or
 expiry permits new work for an eligible key. Preserve failures alongside
 other results and skip publication when evaluation fails.

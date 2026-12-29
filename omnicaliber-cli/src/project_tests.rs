@@ -125,6 +125,7 @@ struct Candidates {
 
 #[derive(Default)]
 struct Evidence {
+    unpriced: BTreeMap<String, usize>,
     skips: Vec<String>,
     scopes: HashMap<String, Result<RuleScope, String>>,
     candidates: HashMap<String, Candidates>,
@@ -381,7 +382,10 @@ impl Case {
             .provider
             .as_mut()
             .map(omnicaliber_core::decisions::OpenRouter::observe_selections);
-        let mut evidence = Evidence::default();
+        let mut evidence = Evidence {
+            unpriced: super::unpriced_rules(args, &plan)?,
+            ..Evidence::default()
+        };
         for assertion in &self.expect {
             if assertion.disabled.is_some() || assertion.out_of_scope.is_some() {
                 evidence.scopes.insert(
@@ -397,7 +401,7 @@ impl Case {
             linked_format: None,
             texts,
             reads: ReadLog::default(),
-            planning: false,
+            planning: args.plan,
             reuse: None,
             baseline: None,
             cancel,
@@ -581,14 +585,20 @@ fn load_suite(path: &Path, selected: Option<&str>) -> Result<Suite, String> {
     Ok(suite)
 }
 
+pub(super) struct Options {
+    pub fresh_trials: Option<u8>,
+    pub trial_json: bool,
+    pub plan: bool,
+    pub ledger_json: bool,
+}
+
 pub(super) async fn run(
     path: &Path,
     budget: Option<PathBuf>,
     selected: Option<&str>,
     list: bool,
     verbose: bool,
-    fresh_trials: Option<u8>,
-    trial_json: bool,
+    options: Options,
 ) -> Result<u8, String> {
     let suite = load_suite(path, selected)?;
     if list {
@@ -599,19 +609,37 @@ pub(super) async fn run(
         }
         return Ok(0);
     }
-    execute(path, budget, suite, verbose, fresh_trials, trial_json).await
+    let (args, account) = trial_settings(
+        path.with_file_name(&suite.config),
+        budget,
+        options.fresh_trials.is_some(),
+        options.plan,
+    )?;
+    let policy = Policy::load(&args, &suite.reuse_workers)?;
+    execute(
+        path,
+        &args,
+        account.as_ref(),
+        &policy,
+        &suite.cases,
+        verbose,
+        options,
+    )
+    .await
 }
 
 fn trial_settings(
     config: PathBuf,
     budget: Option<PathBuf>,
     fresh: bool,
+    plan: bool,
 ) -> Result<(Arguments, Option<omnicaliber_core::accounting::Account>), String> {
     let mut args = Arguments::try_parse_from(["check", "--no-env-file", "--", "-"])
         .map_err(|error| error.to_string())?;
     args.config = Some(config);
     args.installation = sandbox::resolve(None, None).map_err(|error| format!("{error:#}"))?;
     args.budget = budget;
+    args.plan = plan;
     let account = read_account(&args)?;
     if fresh {
         let prices = account
@@ -626,33 +654,56 @@ fn trial_settings(
     Ok((args, account))
 }
 
+fn record_plan(
+    result: Result<(RunReport, Evidence), String>,
+    preview: &mut super::costs::SuitePlan,
+    label: &str,
+    verbose: bool,
+) -> bool {
+    let errors = match result {
+        Ok((report, evidence)) => {
+            for (id, files) in evidence.unpriced {
+                *preview.workers.entry(id).or_default() += files;
+            }
+            if verbose {
+                show_rules(label, &report, &evidence.skips);
+            }
+            if report.completion() != Completion::Partial {
+                return true;
+            }
+            errors_with_worker_hint(&report, true)
+        }
+        Err(error) => vec![error],
+    };
+    eprintln!("INCOMPLETE {label}: {}", escape_line(&errors.join("; ")));
+    false
+}
+
 async fn execute(
     path: &Path,
-    budget: Option<PathBuf>,
-    suite: Suite,
+    args: &Arguments,
+    account: Option<&omnicaliber_core::accounting::Account>,
+    policy: &Policy<'_>,
+    cases: &[Case],
     verbose: bool,
-    fresh_trials: Option<u8>,
-    trial_json: bool,
+    options: Options,
 ) -> Result<u8, String> {
-    let (args, account) = trial_settings(
-        path.with_file_name(suite.config),
-        budget,
-        fresh_trials.is_some(),
-    )?;
+    let json = options.trial_json || options.ledger_json;
+    let mut preview = super::costs::SuitePlan::default();
     let cache = model_services::SharedCache::default();
-    let policy = Policy::load(&args, &suite.reuse_workers)?;
     let mut status = 0;
     let mut results = BTreeMap::new();
     let mut rows = Vec::new();
-    for round in 1..=fresh_trials.unwrap_or(1) {
+    for round in 1..=options.fresh_trials.unwrap_or(1) {
+        let mut partial = false;
         let mut per_round = BTreeMap::new();
-        let samples = if trial_json {
+        let samples = if options.trial_json {
             &mut per_round
         } else {
             &mut results
         };
-        for case in &suite.cases {
-            let label = case.label(fresh_trials.map(|_| round));
+        for case in cases {
+            let label = case.label(options.fresh_trials.map(|_| round));
             let (texts, source) = match case
                 .source(path)
                 .and_then(|s| Ok((case.inputs(&policy.root, path, &s)?, s)))
@@ -660,8 +711,9 @@ async fn execute(
                 Ok(inputs) => inputs,
                 Err(error) => {
                     status = 2;
+                    partial = true;
                     eprintln!("FAIL {label}: {}", escape_line(&error));
-                    if fresh_trials.is_some() {
+                    if options.fresh_trials.is_some() && !options.plan {
                         record(case, None, std::iter::empty(), samples);
                     }
                     policy.workers.finish_case(false, &Cancellation::default());
@@ -669,18 +721,17 @@ async fn execute(
                 }
             };
             let cancel = Cancellation::default();
-            let trial = fresh_trials.and_then(|_| {
-                account
-                    .as_ref()
-                    .map(omnicaliber_core::accounting::Account::trial)
-            });
+            let trial = options
+                .fresh_trials
+                .filter(|_| !options.plan)
+                .and_then(|_| account.map(omnicaliber_core::accounting::Account::trial));
             let result = case
                 .check(
                     texts,
-                    &args,
-                    &policy,
+                    args,
+                    policy,
                     cancel.clone(),
-                    trial.as_ref().map(|t| &t.0).or(account.as_ref()),
+                    trial.as_ref().map(|t| &t.0).or(account),
                     &cache,
                 )
                 .await;
@@ -692,6 +743,18 @@ async fn execute(
                     samples,
                 );
             }
+            if options.plan {
+                partial |= result
+                    .as_ref()
+                    .is_ok_and(|(_, evidence)| !evidence.unpriced.is_empty());
+                let success = record_plan(result, &mut preview, &label, verbose);
+                policy.workers.finish_case(success, &cancel);
+                if !success {
+                    partial = true;
+                    status = 2;
+                }
+                continue;
+            }
             let complete = result
                 .as_ref()
                 .is_ok_and(|(report, _)| report.completion() == Completion::Complete);
@@ -699,36 +762,68 @@ async fn execute(
             policy
                 .workers
                 .finish_case(complete && errors.is_empty(), &cancel);
-            if errors.is_empty() {
-                if !trial_json {
-                    println!("PASS {label}");
-                }
-            } else {
-                status = status.max(1);
-                for error in errors {
-                    eprintln!("FAIL {label}: {}", escape_line(&error));
-                }
-            }
+            print_result(&label, errors, &mut status, json);
+        }
+        if options.plan
+            && let Some(account) = account
+        {
+            preview.rounds.push((account.entry_count()?, partial));
         }
         for ((case, rule), sample) in per_round {
             rows.push(sample.row(round, &case, &rule));
         }
     }
-    for ((name, rule), stats) in results {
-        stats.print(&name, &rule);
+    if !options.ledger_json {
+        for ((name, rule), stats) in results {
+            stats.print(&name, &rule);
+        }
     }
-    write_accounting(
-        &args,
-        account.as_ref(),
-        &cache,
-        super::AccountingOutput::SessionLedger,
-        None,
-    )
-    .await?;
-    if trial_json {
-        serde_json::to_writer(std::io::stdout().lock(), &rows).map_err(|e| e.to_string())?;
-    }
+    preview.failed = status == 2;
+    options
+        .output(args, account, &cache, &preview, &rows)
+        .await?;
     Ok(status)
+}
+
+impl Options {
+    async fn output(
+        &self,
+        args: &Arguments,
+        account: Option<&omnicaliber_core::accounting::Account>,
+        cache: &model_services::SharedCache,
+        preview: &super::costs::SuitePlan,
+        rows: &[serde_json::Value],
+    ) -> Result<(), String> {
+        write_accounting(
+            args,
+            account,
+            cache,
+            super::AccountingOutput::Suite {
+                plan: preview,
+                ledger: self.ledger_json,
+                trials: (self.ledger_json && self.trial_json).then_some(rows),
+            },
+            None,
+        )
+        .await?;
+        if self.trial_json && !self.ledger_json {
+            serde_json::to_writer(std::io::stdout().lock(), rows).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+fn print_result(label: &str, errors: Vec<String>, status: &mut u8, json: bool) {
+    if errors.is_empty() {
+        if !json {
+            println!("PASS {label}");
+        }
+    } else {
+        *status = (*status).max(1);
+        for error in errors {
+            eprintln!("FAIL {label}: {}", escape_line(&error));
+        }
+    }
 }
 
 fn show_rules(label: &str, report: &RunReport, skips: &[String]) {

@@ -52,7 +52,7 @@ Enter the skill name and its example request together.
 | `$omnicaliber-regression`   | Record a regression test for this finding and a similar example that should pass.                             |
 
 The calibration helper needs Python 3.10 or newer.
-Check [glossary batching availability](/how-to/configure-rules/#limit-a-glossary-check-to-specific-terms) before running trials.
+Use CLI 0.21.0 or later for [glossary batching](/how-to/configure-rules/#limit-a-glossary-check-to-specific-terms).
 
 > $omnicaliber-calibrate Compare glossary batch sizes 1 and 4 on our labeled documents.
 > Prepare the suites offline.

@@ -77,7 +77,12 @@ async fn check_plans_only_selected_sentences_without_credentials() {
     assert!(preview.status.success(), "{:?}", preview.stderr);
     let output: Value = serde_json::from_slice(&preview.stdout).unwrap();
     assert_eq!(output["planning"], true);
-    assert_eq!(output["reported_usd"], 0.0);
+    assert!(output["reported_usd"].is_null());
+    let stage = &output["conditional_stages"][2];
+    assert_eq!(stage["model"], "openai/gpt-4.1-mini");
+    assert_eq!(stage["max_tokens"], 2048);
+    assert_eq!(stage["rates"]["output_per_million"], 1.6);
+    assert!(stage["estimated_usd"].is_null());
     assert_eq!(output["entries"].as_array().unwrap().len(), 1);
     assert_eq!(output["entries"][0]["context"]["artifact"], "offer.md");
     fs::write(dir.path().join("offer.md"), "<!-- omnicaliber-disable-next-line omnicaliber/fact-check-with-approved-sources: accepted -->\nPhone support runs all day.\n\nWe sell tea.").unwrap();
@@ -125,4 +130,117 @@ async fn requires_a_budget_only_when_selected() {
         .status
         .success()
     );
+}
+
+#[tokio::test]
+async fn missing_prices_leave_a_partial_plan() {
+    for model in ["openai/gpt-4.1-mini", "typesafe/jev-1.14"] {
+        let dir = fixture();
+        let path = dir.path().join("budget.json");
+        let mut budget: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        budget["models"].as_object_mut().unwrap().remove(model);
+        fs::write(&path, budget.to_string()).unwrap();
+        let preview = check(dir.path(), PLAN).await;
+        assert_eq!(preview.status.code(), Some(2), "{preview:?}");
+        let output: Value = serde_json::from_slice(&preview.stdout).unwrap();
+        assert!(output["estimated_usd"].is_null());
+        assert_eq!(output["summary"]["partial"], true);
+        assert!(output["summary"]["headroom_usd"].is_null());
+        if model.starts_with("openai") {
+            assert_eq!(output["conditional_stages"][2]["problem"], "missing price");
+            assert!(output["priced_estimated_usd"].as_f64().unwrap() > 0.0);
+        } else {
+            assert_eq!(output["missing_prices"], json!([model]));
+        }
+    }
+}
+
+#[tokio::test]
+async fn planning_reports_the_selected_verifier_before_a_claim_can_pass_selection() {
+    let dir = fixture();
+    let root = dir.path();
+    fs::write(root.join("policy.json"), json!({"rules":{"omnicaliber/fact-check":{"options":{"fact_check":{"verifier":"parallel"}}}}}).to_string()).unwrap();
+    fs::write(
+        root.join("offer.md"),
+        include_str!("../../examples/approved-source/proposal.md"),
+    )
+    .unwrap();
+    let mut prices: Value =
+        serde_json::from_str(include_str!("../../examples/verification-budget.json")).unwrap();
+    for priced in [false, true] {
+        if priced {
+            prices["models"]["parallel/base"] = prices["models"]["typesafe/jev-1.14"].clone();
+            fs::write(root.join("budget.json"), prices.to_string()).unwrap();
+        }
+        let preview = check(root, &["--plan", "--budget", "budget.json", "offer.md"]).await;
+        assert_eq!(
+            preview.status.code(),
+            Some(if priced { 0 } else { 2 }),
+            "{preview:?}"
+        );
+        let plan: Value = serde_json::from_slice(&preview.stdout).unwrap();
+        assert_eq!(plan["summary"]["partial"], !priced);
+        assert_eq!(plan["summary"]["headroom_usd"].is_number(), priced);
+        let stage = &plan["conditional_stages"][0];
+        assert_eq!(stage["model"], "parallel/base");
+        assert_eq!(stage["rates"].is_object(), priced);
+        assert_eq!(stage["problem"].is_null(), priced);
+        if !priced {
+            assert_eq!(plan["missing_prices"], json!(["parallel/base"]));
+        }
+    }
+}
+
+#[tokio::test]
+async fn rounds_keep_only_priced_subtotals_when_localization_is_unpriced() {
+    let dir = fixture();
+    let root = dir.path();
+    policy(root, &["support.txt"]);
+    fs::write(
+        root.join("budget.json"),
+        include_str!("../../examples/budget.json5"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("suite.json"),
+        json!({"config":"policy.json","cases":[{
+            "name":"phone","path":"offer.md","files":[
+                {"path":"offer.md","text":"Phone support runs all day."},
+                {"path":"support.txt","text":"Phone lines are open 24/7."}],
+            "rules":[ID],"expect":[{"rule":ID,"lines":[]}]
+        }]})
+        .to_string(),
+    )
+    .unwrap();
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+    cmd.current_dir(root)
+        .env_remove("OPENROUTER_API_KEY")
+        .args([
+            "test",
+            "suite.json",
+            "--plan",
+            "--budget",
+            "budget.json",
+            "--fresh-trials",
+            "2",
+        ])
+        .kill_on_drop(true);
+    let preview = tokio::time::timeout(std::time::Duration::from_secs(20), cmd.output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(preview.status.code(), Some(2), "{preview:?}");
+    let plan: Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(
+        plan["conditional_stages"][2]["problem"], "missing price",
+        "{preview:?}"
+    );
+    let rounds = plan["rounds"].as_array().unwrap();
+    assert_eq!(rounds.len(), 2);
+    for round in rounds {
+        assert_eq!(round["partial"], true);
+        assert_eq!(round["priced_requests"], 1);
+        assert!(round["estimated_usd"].is_null());
+        assert!(round["priced_estimated_usd"].as_f64().unwrap() > 0.0);
+    }
 }

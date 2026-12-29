@@ -375,6 +375,7 @@ pub struct OpenRouter {
     settings: OpenRouterConfig,
     shared: Arc<Shared>,
     account: Option<crate::accounting::Account>,
+    charges: Option<crate::accounting::Charges>,
     selections: Option<std::sync::mpsc::Sender<crate::accounting::Selection>>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) cache: Option<crate::decision_cache::DecisionCache>,
@@ -437,6 +438,7 @@ impl OpenRouter {
             backend,
             dialect: Dialect::Jev,
             account: None,
+            charges: None,
             selections: None,
             artifact: None,
             sources: BTreeMap::new(),
@@ -544,6 +546,7 @@ impl OpenRouter {
             settings,
             shared,
             account: None,
+            charges: None,
             selections: None,
             cache: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -591,12 +594,22 @@ impl OpenRouter {
         self.verifier.as_deref()
     }
 
+    /// Track charges from attempts without a budget across client clones.
+    #[must_use]
+    pub fn with_charges(mut self, charges: crate::accounting::Charges) -> Self {
+        self.charges = Some(charges);
+        self
+    }
+
     /// Attach a shared account before cloning the client.
     /// Planning accounts return `DecisionOutcome::Planned` without HTTP calls.
     /// # Errors
-    /// Rejects a model missing from the supplied assumptions.
+    /// Execution requires prices up front. Plans check prices when recording requests.
     pub fn with_account(mut self, account: crate::accounting::Account) -> Result<Self, String> {
-        if matches!(self.backend, Backend::Decisions(_)) {
+        if !account.planning()
+            && !account.is_cache_only()
+            && matches!(self.backend, Backend::Decisions(_))
+        {
             account.check_model(&self.settings.model)?;
         }
         self.account = Some(account);
@@ -941,7 +954,12 @@ impl OpenRouter {
         if let Some(account) = &self.account
             && account.planning()
         {
-            account.reserve(&self.settings.model, &body, 0, context)?;
+            account.plan_decision(
+                &self.settings.model,
+                &body,
+                context,
+                self.verifier().map(Self::model),
+            )?;
             return Ok(DecisionOutcome::Planned);
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -1040,6 +1058,24 @@ impl OpenRouter {
         } else {
             Sharing::SnapshotAndRemote
         };
+        if let Some(account) = &self.account
+            && account.is_cache_only()
+        {
+            let Some((answer, hit)) = cache.inspect_decision(key, sharing).await? else {
+                account.outstanding(&self.settings.model, body, context)?;
+                return Ok(DecisionOutcome::Planned);
+            };
+            let crate::decision_cache::Cached::Decisions(answer) = answer else {
+                return Err("invalid decision cache result type".into());
+            };
+            if !grounded_matches(questions, &answer) {
+                return Err("invalid decision cache answer set".into());
+            }
+            cache.record_hit(&hit)?;
+            account.cache_hit(context, hit.origin, hit.cost)?;
+            self.observe_answer(context, &answer);
+            return Ok(DecisionOutcome::Evaluated(answer));
+        }
         let observation = if let Some(trace) = &cache.trace {
             Some((trace, trace.begin(context, &key, sharing)?))
         } else {
@@ -1223,6 +1259,10 @@ impl OpenRouter {
                     serde_json::json!({"kind":"attempt","id":context.request_id,"attempt":attempt}),
                 );
             }
+            let charges = self.charges.as_ref().filter(|_| self.account.is_none());
+            if let Some(charges) = charges {
+                charges.dispatch()?;
+            }
             let response = transport
                 .post(self.dialect.wire(&body))
                 .await
@@ -1238,11 +1278,12 @@ impl OpenRouter {
                 let mut cooldown = self.shared.cooldown.lock().await;
                 *cooldown = (*cooldown).max(Instant::now() + delay.min(Duration::from_secs(3600)));
             }
-            let response_body = if status.is_success() || self.account.is_some() {
-                response.body.await
-            } else {
-                None
-            };
+            let response_body =
+                if status.is_success() || self.account.is_some() || charges.is_some() {
+                    response.body.await
+                } else {
+                    None
+                };
             let decoded = response_body
                 .as_ref()
                 .and_then(|body| serde_json::from_slice(body).ok());
@@ -1253,6 +1294,9 @@ impl OpenRouter {
             } else {
                 decoded.as_ref().and_then(crate::accounting::response_cost)
             };
+            if let (Some(charges), Some(amount)) = (charges, cost) {
+                charges.record(amount)?;
+            }
             if retryable {
                 drop(permit);
                 if attempt < self.settings.max_retries {

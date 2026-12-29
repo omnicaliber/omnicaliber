@@ -35,6 +35,9 @@ impl Providers {
     }
 }
 
+pub(super) const REVIEW_MODEL: &str = "openai/gpt-4.1-mini";
+pub(super) const REVIEW_LIMIT: u32 = 2048;
+
 /// Which model services the selected rules use.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Needs {
@@ -151,6 +154,7 @@ pub(crate) struct ModelAccess {
     cache: CacheArguments,
     diagnostics: Option<omnicaliber_core::cache_diagnostics::Diagnostics>,
     trace: Option<(PathBuf, PathBuf)>,
+    pub(super) charges: Option<omnicaliber_core::accounting::Charges>,
     track_utilization: bool,
     account: Option<Account>,
     /// Estimates requests without sending them, so it needs no credential.
@@ -171,6 +175,7 @@ impl ModelAccess {
             cache: args.cache.clone(),
             diagnostics: None,
             trace: None,
+            charges: None,
             track_utilization: false,
             account,
             planning,
@@ -200,7 +205,7 @@ impl ModelAccess {
     }
 
     fn key(&self, variable: &str) -> Result<String, String> {
-        if self.planning {
+        if self.planning || self.account.as_ref().is_some_and(Account::is_cache_only) {
             return Ok("planning-only".into());
         }
         env_api_key_at(
@@ -272,9 +277,9 @@ impl ModelAccess {
         let generator = omnicaliber_core::generation::Client::new(
             key,
             omnicaliber_core::generation::Config {
-                model: "openai/gpt-4.1-mini".into(),
+                model: REVIEW_MODEL.into(),
                 endpoint: "https://openrouter.ai/api/v1/chat/completions".into(),
-                max_tokens: 2048,
+                max_tokens: REVIEW_LIMIT,
                 timeout_seconds: providers.decisions.settings.timeout_seconds,
             },
             self.account
@@ -353,7 +358,11 @@ impl ModelAccess {
         }
         match &self.account {
             Some(account) => provider.with_account(account.clone()),
-            None => Ok(provider),
+            None => Ok(if let Some(charges) = &self.charges {
+                provider.with_charges(charges.clone())
+            } else {
+                provider
+            }),
         }
     }
 }

@@ -764,6 +764,14 @@ fn budget_summary_includes_unreported_retries() {
         "2 requests (1 retry), cost $0.012 ($0.01 reported + $0.002 estimated for 1 unknown charge)"
     ), "{}", text(&output));
 
+    assert!(text(&output).contains("pre-dispatch estimate $0.004"));
+    let (unpriced, _) = judged(&fixture, &["--no-cache"]);
+    assert!(
+        text(&unpriced).contains("$0.01 reported"),
+        "{}",
+        text(&unpriced)
+    );
+    assert!(text(&unpriced).contains("estimate unavailable"));
     *decisions.answer.lock().unwrap() = (400, json!({"error":"rejected"}));
     let (output, _) = judged(&fixture, &args);
     assert_eq!(output.status.code(), Some(2), "{}", text(&output));

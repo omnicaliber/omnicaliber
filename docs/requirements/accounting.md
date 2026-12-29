@@ -77,7 +77,7 @@ one estimate per eligible native request without contacting the model provider o
 loading model credentials. Local parsing and OCR still run. Planning shall ignore
 admission limits so the report describes all selected remote work.
 
-Planning offers a decision model and web search, and no other
+Planning offers a decision model, approved document review and web search, and no other
 [service](rules.md#services-that-rules-need). It shall leave out a built-in rule that
 needs another one, such as `omnicaliber/url-reachability`, because that rule has no
 model spend to preview. Standard error shall name the rule and the service.
@@ -98,6 +98,42 @@ the same outcome without recording an estimate. Async lint runners shall expose
 shall also inspect completion because planning failures make a report partial. Local findings and errors
 remain available in the planned report; they do not establish remote coverage.
 Planning failures remain errors and shall not be hidden by the planned outcome.
+
+### Comparing a full plan with the cap
+
+Compare the full base estimate before cache lookup with `budget_usd`.
+Dry runs and alerts
+explain why we warn immediately and leave admission to execution. For $0.19
+against $0.01, print a $0.18 overage and exit 0 if planning succeeds.
+An overage alone shall never fail planning. A cache hit can reduce spend.
+Retries, variable output and later judgments can exceed apparent headroom.
+
+The CLI ledger shall include `summary` with scope `full_base`,
+`estimated_requests`, `priced_requests`, `partial`, `budget_usd`,
+`over_budget` and either `headroom_usd` or `overage_usd`. Leave comparisons
+null without a cap. Set `budget_skipped`, `reported_usd` and `accounted_usd`
+to null during planning. Only execution can report those values.
+The full plan says nothing about outstanding work after cache lookup.
+
+For incomplete evaluation or unpriced workers, set `partial` to true.
+Keep the priced subtotal in `priced_estimated_usd` and null the estimate,
+estimated request count and headroom. Warn if even that subtotal exceeds
+the cap. Otherwise leave `over_budget` null. List missing base model prices
+in `missing_prices` when a request needs them. Missing prices and evaluation
+errors shall exit 2. A worker with unknown cost alone can still exit 0.
+
+For fact checks and TODO conditions, show the verifier that receives claims
+after selection. Include the configured web verifier price when applicable.
+Missing verifier prices make the estimate partial even though planning cannot
+decide which claims need verification.
+
+For approved sources, price selection in the base. List coherence, judgment
+conflict localization and confirmation under `conditional_stages` with their triggers,
+models, rates and token assumptions. Include the generation limit and flag
+missing prices, insufficient output allowance or a missing cap as a partial
+plan with exit 2. Leave conditional counts and costs null. The
+comparison of cascades and usage estimates
+explains why charging every branch would overstate Open Agent Guide's work.
 
 ### Optimization estimates against Git
 
@@ -153,6 +189,33 @@ omnicaliber check --config examples/unslop-jev.json --budget examples/budget.jso
   --plan --estimate-reuse-from HEAD docs/requirements/*.md
 ```
 
+## Cache-only results
+
+For [remote checks in CI](cli.md#remote-checks-in-ci), report
+`cache_only` as `complete` when evaluation and reader shutdown succeed
+with no outstanding work, `outstanding` when they succeed with confirmed
+misses, and `failed` on evaluation or reader failure. Preserve completed
+lookups on failure. Check `cache_savings.hits` separately when proving
+readback. A check can finish without needing any decisions.
+
+The `outstanding` object maps artifact labels to logical misses and
+the sum of first-attempt estimates. For example,
+`{"note.md":{"misses":2,"estimated_usd":null}}` means at least one
+price was unavailable. Omit files with no misses. The estimate uses
+the same request body and assumptions as admission. It excludes retries
+and downstream work that depends on an unavailable answer. Keep
+`entries` empty and charges at zero even for a zero-priced provider.
+Findings retain their usual exit status. Check exit 2 before using any
+report and use a fresh path since setup errors can precede accounting.
+
+On remote checks with accounting, `publication.status` is `skipped`
+when disabled or evaluation or reader shutdown failed. On `published`,
+include `inserted` and `existing`. Two zeros acknowledge an empty batch.
+Report `missing_receipt` for empty output, `invalid_receipt` for malformed
+counts or oversized output and `failed` for a failed publication process.
+All three errors return 2 with the available ledger. Missing counts leave
+the write outcome unknown.
+
 ## Accounting and admission
 
 A shared Rust `Account` shall record one entry per dispatched HTTP attempt,
@@ -176,13 +239,14 @@ account in one process, and cannot enforce a provider billing ceiling.
 
 Reports shall distinguish pre-dispatch estimates, provider-reported charges,
 and accounted spend. Accounted spend combines reported charges with estimates
-for attempts without reported cost. A reported total of zero may coexist with
-unknown charges; inspect the nullable `reported_usd` on each entry. Reports
+for attempts without reported cost. When any charge is unknown,
+the CLI ledger shall set `reported_usd` to null, count `unknown_charges`
+and give `reported_subtotal_usd` for the known attempts, if any. Reports
 shall preserve model, retry index, raw usage, and whether a response body was
 received. They shall omit request content and credentials. Each entry shall
 include the logical request context defined below.
 
-When a total is exactly zero, the JSON ledger shall write `0.0` for
+When a known total is exactly zero, the JSON ledger shall write `0.0` for
 `estimated_usd`, `reported_usd`, `accounted_usd` and the USD totals in
 `optimization`. This includes empty runs and runs served entirely from cache.
 Keep the full precision of nonzero amounts and leave unknown charges unset.
@@ -193,7 +257,11 @@ one request attempt, including retries and attempts without a response. Count
 cache hits and budget refusals separately. Neither adds a request. For Pangram
 count the submission once, regardless of polling.
 
-Show the accounted USD total. When all attempts have reported charges, label
+Show the accounted USD total and, when any charge is known, the original
+estimate across attempts. Without a budget, show reported decision charges
+when available and label the estimate unavailable. The
+settlement comparison explains
+why Personal Blog needs both figures. When all attempts have reported charges, label
 the total as reported. Otherwise show how many charges are unknown, the sum
 of their estimates and any reported subtotal. Even a zero estimate leaves
 the charge unknown. With no attempts show zero requests and zero cost. Use
@@ -425,7 +493,7 @@ inputs shall fail the estimate. These guarantees cover host-managed calls only.
 
 ## Proposal generation
 
-Native proposal generation shall use the caller's shared `Account`. Construction
+Native proposal generation shall use the caller's shared `Account`. Execution
 shall require an explicit finite `budget_usd`, pricing for the configured model,
 and an `output_tokens` assumption at least as large as the generation token cap.
 This remains best-effort admission under supplied prices and input-token estimates.
@@ -468,7 +536,7 @@ Evidence: [service](../../src/proposals.rs),
 ## Approved document review costs
 
 The [generation service](../../src/generation.rs) shall share the run account
-with Jev evaluation. It shall require explicit model pricing, a finite budget,
+with Jev evaluation. Execution shall require explicit model pricing, a finite budget,
 and an output reservation at least as large as the configured output-token cap.
 Each conflict localization request shall reserve cost before HTTP and settle reported usage
 even when the response is malformed. Unsettled calls shall retain their estimate.

@@ -175,6 +175,108 @@ fi
     assert!(!root.join(".omnicaliber-cache").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn remote_cache_automation_uses_only_protocol_data() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("omnicaliber.json"),
+        r#"{"cache":{"remote":"ci"},"rules":{}}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("note.md"), "private text").unwrap();
+    let adapter = root.join("adapter");
+    std::fs::write(
+        &adapter,
+        r#"#!/bin/sh
+echo 'secret, error!' >&2
+case "$1" in
+probe-reader) echo allowed ;;
+probe-publisher) exit "$CODE" ;;
+pull) mkdir "$3/cache"; echo ready; cat >/dev/null ;;
+publish) printf '%s' "$REPLY"; exit "$CODE" ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&adapter, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let run = |args: &[&str], code: &str, reply: &str| {
+        let output = run_with_input(
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(root)
+                .env_remove("OMNICALIBER_CACHE_DIR")
+                .env_remove("OMNICALIBER_CACHE_NAMESPACE")
+                .env("OMNICALIBER_CACHE_ADAPTER", &adapter)
+                .env("OMNICALIBER_CACHE_PUBLISH", "1")
+                .env("CODE", code)
+                .env("REPLY", reply)
+                .arg("check")
+                .args(args),
+            b"",
+        );
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("secret"));
+        output
+    };
+    let reader = run(&["--cache-access", "reader"], "0", "");
+    assert!(reader.status.success(), "{:?}", reader.stderr);
+    for (code, reason) in [("10", "denied"), ("11", "connectivity"), ("0", "unknown")] {
+        let failed = run(&["--cache-access", "publisher"], code, "");
+        assert_eq!(failed.status.code(), Some(2));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&failed.stdout).unwrap()["reason"],
+            reason
+        );
+    }
+    let budget = workspace_root().join("examples/budget.json5");
+    for (code, reply, status) in [
+        ("0", r#"{"inserted":0,"existing":0}"#, "published"),
+        ("0", r#"{"inserted":1,"existing":2}"#, "published"),
+        ("0", "", "missing_receipt"),
+        ("0", "[0,0]", "invalid_receipt"),
+        ("0", r#"{"inserted":-1,"existing":0}"#, "invalid_receipt"),
+        ("1", "secret", "failed"),
+    ] {
+        let output = run(
+            &[
+                "--budget",
+                budget.to_str().unwrap(),
+                "--accounting-report",
+                "report.json",
+                "note.md",
+            ],
+            code,
+            reply,
+        );
+        assert_eq!(
+            output.status.success(),
+            status == "published",
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join("report.json")).unwrap()).unwrap();
+        assert_eq!(json["publication"]["status"], status);
+        assert_eq!(json["entries"], serde_json::json!([]));
+        if status == "published" {
+            let receipt: serde_json::Value = serde_json::from_str(reply).unwrap();
+            assert_eq!(json["publication"]["existing"], receipt["existing"]);
+        }
+    }
+    for bypass in ["--cache-dir=local", "--no-cache", "--worktree-cache=local"] {
+        let rejected = run(&["--require-remote", bypass, "note.md"], "0", "");
+        assert_eq!(rejected.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("remote_bypassed"));
+    }
+    std::fs::remove_file(&adapter).unwrap();
+    let missing = run(&["--cache-access", "reader"], "0", "");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&missing.stdout).unwrap()["reason"],
+        "startup"
+    );
+}
+
 #[test]
 fn piped_input_drains_output_while_writing() {
     let input = vec![b'x'; 1024 * 1024];
@@ -2449,7 +2551,7 @@ fn accounting_report_precedes_dispatch_and_preserves_spend_on_write_failure() {
         if late_failure {
             assert!(error.contains("cost.json"), "{error}");
             assert!(error.contains("accounted_usd=0.03"), "{error}");
-            assert!(error.contains("reported_usd=0"), "{error}");
+            assert!(error.contains("reported_usd=null"), "{error}");
             assert!(!error.contains("Private request text"), "{error}");
         } else {
             let ledger: serde_json::Value =
@@ -2498,7 +2600,11 @@ fn budget_planning_counts_selected_candidates_without_credentials() {
     );
 
     assert!(report["estimated_usd"].as_f64().unwrap() > 0.0);
-    assert_eq!(report["reported_usd"], 0.0);
+    assert!(report["reported_usd"].is_null());
+    assert!(report["budget_skipped"].is_null());
+    assert_eq!(report["summary"]["estimated_requests"], 2);
+    assert_eq!(report["summary"]["over_budget"], false);
+    assert!(report["summary"]["headroom_usd"].as_f64().unwrap() > 0.0);
     let output = run(
         &["--budget", "examples/budget.json5", "--plan", "-"],
         "local—finding".as_bytes(),
@@ -9012,6 +9118,51 @@ fn project_policy_sentence_filters() {
     );
 }
 
+async fn assert_trial_plan(root: &std::path::Path, suite: &serde_json::Value) {
+    use tokio::time::{Duration, timeout};
+    let preview = |extra: &[&str]| {
+        let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        cmd.current_dir(root)
+            .args([
+                "test",
+                "cases.json",
+                "--plan",
+                "--budget",
+                "budget.json",
+                "--fresh-trials",
+                "3",
+            ])
+            .args(extra)
+            .env_remove("OPENROUTER_API_KEY")
+            .kill_on_drop(true);
+        async move {
+            let output = timeout(Duration::from_secs(20), cmd.output())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let plan: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            (plan, String::from_utf8(output.stderr).unwrap())
+        }
+    };
+    let (plan, _) = preview(&[]).await;
+    assert_eq!(plan["summary"]["estimated_requests"], 0);
+    std::fs::write(root.join("cases.json"), suite.to_string()).unwrap();
+    let (plan, err) = preview(&[]).await;
+    assert_eq!(plan["estimated_usd"], 6.0);
+    assert_eq!(plan["summary"]["overage_usd"], 2.0);
+    assert_eq!(plan["summary"]["over_budget"], true);
+    assert!(plan["budget_skipped"].is_null());
+    assert!(err.contains("warning: $2 over budget"), "{err}");
+    assert_eq!(plan["rounds"].as_array().unwrap().len(), 3);
+    for row in plan["rounds"].as_array().unwrap() {
+        assert_eq!(row["requests"], 2);
+        assert_eq!(row["estimated_usd"], 2.0);
+    }
+    let (plan, _) = preview(&["--case", "violation"]).await;
+    assert_eq!(plan["summary"]["headroom_usd"], 1.0);
+}
+
 #[tokio::test]
 async fn project_policy_fresh_trials() {
     use serde_json::json;
@@ -9063,7 +9214,7 @@ async fn project_policy_fresh_trials() {
     };
     let (status, out) = run(&[]).await;
     assert_eq!(status, Some(0), "{out}");
-    std::fs::write(root.join("cases.json"), suite.to_string()).unwrap();
+    assert_trial_plan(root, &suite).await;
     assert!(
         timeout(Duration::from_millis(100), listener.accept())
             .await
@@ -9071,7 +9222,7 @@ async fn project_policy_fresh_trials() {
     );
     let server = tokio::spawn(serve_trial_scores(listener));
     for hits in [0, 1] {
-        let (status, out) = run(&["--case", "allowed"]).await;
+        let (status, out) = run(&["--case", "allowed", "--ledger-json"]).await;
         assert_eq!(status, Some(0), "{out}");
         assert!(
             out.contains(&format!(r#""cached_decisions": {hits}"#)),
@@ -9086,12 +9237,11 @@ async fn project_policy_fresh_trials() {
         "judged=1 false_positives=0 missed_violations=1",
         "fresh_decisions=1 failures=1 abstentions=0 budget_skips=1",
         "n=2 min=0.7 max=0.8 threshold=0.8 at_or_above=1 crosses=true",
-        r#""cached_decisions": 0"#,
-        r#""accounted_usd": 4.0"#,
-        r#""budget_skipped": 2"#,
+        "4 requests, 2 skipped by budget, cost $4 estimated (4 unknown charges)",
     ] {
         assert!(out.contains(evidence), "{evidence}: {out}");
     }
+    assert!(!out.contains("accounted_usd"));
     assert_trial_json(root, id).await;
     timeout(Duration::from_secs(2), server)
         .await
@@ -9242,6 +9392,7 @@ async fn assert_trial_json(root: &std::path::Path, id: &str) {
             "--fresh-trials",
             "3",
             "--trial-json",
+            "--ledger-json",
         ])
         .env("OPENROUTER_API_KEY", "mock")
         .kill_on_drop(true);
@@ -9250,7 +9401,12 @@ async fn assert_trial_json(root: &std::path::Path, id: &str) {
         .unwrap()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
-    let rows: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+    let ledger: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(ledger["budget_skipped"], 2);
+    assert_eq!(ledger["accounted_usd"], 4.0);
+    assert_eq!(ledger["unknown_charges"], 4);
+    assert!(ledger["reported_usd"].is_null());
+    let rows = ledger["trials"].as_array().unwrap();
     assert_eq!(rows.len(), 9);
     let row = |name: &str, round: u8, rule: &str| {
         rows.iter()
@@ -9280,7 +9436,7 @@ async fn assert_trial_json(root: &std::path::Path, id: &str) {
     assert_eq!(row("violation", 1, id)["outcome"], "clean");
     assert_eq!(row("violation", 2, id)["outcome"], "failed");
     assert_eq!(row("violation", 3, id)["outcome"], "budget_skipped");
-    assert!(String::from_utf8_lossy(&output.stderr).contains(r#""accounted_usd": 4.0"#));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("accounted_usd"));
 }
 
 #[test]
@@ -9403,6 +9559,8 @@ async fn sentence_selection_counts_precede_cache_and_budget_admission() {
     let out = run(&["--plan", "--budget", "budget.json", "a.md"], 2).await;
     let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(plan["target_selections"][0]["selected"], 0);
+    assert_eq!(plan["summary"]["partial"], true);
+    assert!(plan["estimated_usd"].is_null());
     let out = run(
         &[&json_args[..], &["b.md", "--budget", "budget.json"]].concat(),
         2,

@@ -6,7 +6,7 @@ description: Create a command worker or a sandboxed WebAssembly rule and test it
 
 [Install the command-line interface (CLI)](/how-to/install/) and [uv](https://docs.astral.sh/uv/).
 You also need Git and the tools for your language.
-The templates require Cookiecutter 2.6.0 or later. The examples use CLI 0.20.0.
+The templates require Cookiecutter 2.6.0 or later. The examples use CLI 0.21.0.
 
 ## Create the project
 

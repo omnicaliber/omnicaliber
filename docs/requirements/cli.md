@@ -2371,9 +2371,17 @@ on stderr even with `--quiet`, `--verbose` or `--accounting-report`. Quiet mode
 filters findings. A clean run can still cost money. Verbose mode adds cache
 details but never dumps requests. Use the report file for individual attempts,
 including on partial failure. This keeps JSON and SARIF findings on stdout
-intact. With `--plan`, the ledger itself is the result on stdout, with no
-execution summary. Watch sessions and policy tests keep one JSON ledger on
-stderr at session end because neither accepts a report path.
+intact. With `--plan`, write the JSON ledger to stdout and the
+[cap comparison](accounting.md#comparing-a-full-plan-with-the-cap) to stderr.
+Watch sessions keep one JSON ledger on stderr at session end.
+
+Budgeted policy tests print the same short execution summary as checks.
+Use `test --ledger-json` with a budget for the full execution ledger on
+stdout instead of pass lines and trial statistics, even on partial runs.
+Reject this option with `--list` or `--plan`.
+Personal Skills
+needed a short default. An opt-in stdout stream keeps diagnostics separate
+and avoids introducing another file that could overwrite a fixture.
 
 The [Command Line Interface Guidelines](https://clig.dev/#output) recommend
 separating diagnostics from pipeline data and reducing output under `--quiet`.
@@ -2435,7 +2443,7 @@ that reviews can store there.
 
 1. Invoke the adapter directly with arguments `pull NAME DIR`. Give it a
    fresh temporary directory (mode `0700` on Unix) and private pipes for
-   stdin and stdout. Reserve stderr for diagnostics. The adapter shall
+   stdin and stdout. Discard adapter stderr for every operation. The adapter shall
    authorize the name, prepare `DIR/cache` for the check and write the
    line `ready` followed by LF. A failed handshake or missing directory
    stops the check with exit 2 before provider work.
@@ -2476,6 +2484,64 @@ for ordinary checks.
 On Unix, stop the adapter and its descendants on timeout or termination.
 Remove the directory when handling a termination signal. An uncatchable
 signal such as `SIGKILL` can leave the directory behind.
+
+### Remote checks in CI
+
+Use `check --cache-access reader` or `check --cache-access publisher` with
+the same configuration as the job. This command takes no files. It reads
+the policy and prints JSON without starting rules or calling providers.
+Only `{"role":"publisher","status":"allowed","reason":null}` confirms the
+publisher permission. A rejection has status and reason `denied`. Other
+failures have status `unknown`. Exit 0 only for allowed and 2 otherwise.
+
+Invoke `probe-reader NAME DIR` or `probe-publisher NAME DIR` with fresh
+staging. Require exit 0 and exactly `allowed` followed by LF. Exit 10
+means authorization or scope rejection and 11 means `connectivity`.
+Report `startup` for a missing executable or launch failure,
+`connectivity` for timeout, and `unknown` for unsupported operations
+or unrecognized responses. Report configuration errors as `configuration`,
+a missing remote as `remote_required` and overrides as `remote_bypassed`.
+Never pass through adapter error text. Limit probe and publication
+output to 1024 bytes each and apply the same 120 second deadline.
+
+For a check with files, `--require-remote` rejects local policy,
+`--no-cache`, directory overrides including `OMNICALIBER_CACHE_DIR`,
+worktree storage and incompatible host settings before provider work.
+It conflicts with planning and watch mode. A probe cannot guarantee
+that a later pull or write will succeed.
+
+`--cache-only` implies this requirement and requires `--budget` and
+`--accounting-report`. It prints the `cache_only` status as a JSON object on stdout in place of findings, never publishes
+and records [outstanding work](accounting.md#cache-only-results).
+Use trusted rules and extractors. The provider block covers host model
+requests. External programs retain their own network access.
+
+After publication require one JSON object on stdout, for example
+`{"inserted":1,"existing":2}`. Require exactly these two unsigned
+64-bit integer counts with a representable sum. Missing or malformed
+receipts fail the check even on exit 0. Preserve the
+[publication result](accounting.md#cache-only-results) on failure.
+
+### Why separate permission, work and publication?
+
+- Follow [Google Cloud IAM](https://docs.cloud.google.com/iam/docs/testing-permissions)
+  in asking about the caller's permission on the selected resource.
+  Expired grants can still produce a successful plan. Reject plans and
+  read access as evidence of permission to publish.
+- Follow [actions/cache](https://github.com/actions/cache) in exposing
+  lookup results separately from saving. A single hit flag cannot describe
+  a mixed run. Validate each returned decision because an existing key
+  can hold an expired answer.
+- Build Systems à la Carte
+  separates the choice to rebuild from task ordering. Likewise count the
+  work that needs a fresh result before admission. In one offline trial
+  2,453 misses produced only 2,451 budget skips. Dynamic checks may discover
+  more work after an answer arrives.
+- Follow [PostgreSQL RETURNING](https://www.postgresql.org/docs/current/dml-returning.html)
+  in reporting what the write actually changed. A comma broke a consumer
+  of the publication message. Use typed counts and reject log parsing.
+  None of these comparisons establishes the cost of downstream requests
+  or proves that another reader can retrieve an acknowledged write.
 
 ### How other tools address a remote cache
 
@@ -4025,8 +4091,8 @@ Run `omnicaliber test SUITE [--case NAME] [--verbose] [--budget FILE]` to
 [test the project policy](rules.md#project-policy-tests). Only run trusted
 suites. The configuration can call remote services and run programs with
 your permissions and environment. Cases share the optional budget and use
-process credentials without reading dotenv files. With `--budget`, print one
-ledger to standard error after all cases, including failures. The sandbox-only
+process credentials without reading dotenv files. With `--budget`, print a cost
+summary to standard error after all cases, including failures. The sandbox-only
 policy rejects this command.
 
 Use `omnicaliber test --list SUITE` to print one case name per line in suite
@@ -4120,6 +4186,24 @@ still records an abstention when the rule completes without a decision.
 
 ### Fresh trials for labeled policy cases
 
+Preview the suite before authorizing requests.
+
+```sh
+omnicaliber test suite.json --case "allowed" --fresh-trials 3 --budget prices.json5 --plan
+```
+
+Require a budget file for `test --plan`. Reject `--list` and `--trial-json`.
+Use the selected cases, their rule filters and fixture inputs in each round.
+Skip assertions and bypass host decision caches. Make no host model calls.
+Report each round on stderr and in `rounds` with its one-based number,
+zero-based ledger offset `entry_start`, request count, cost and partial flag.
+Check conditional prices for each round. For a partial round, give only the
+priced subtotals and leave its totals null.
+Compare the total with one suite cap. A failed fixture shall leave successful
+estimates visible and exit 2. Follow the dry run comparison
+for Spec Studio's repeated judgments. Multiplying a check on copied text
+would lose fixture selection and preparation errors.
+
 Run `omnicaliber test suite.json --budget prices.json5 --fresh-trials 3`
 only with approval for repeated calls. Require 1 to 100 rounds and an
 explicit `budget_usd` to limit accidental repeats even with cheap models.
@@ -4153,8 +4237,8 @@ straddles it. Supply the cutoff used by the policy. This field accepts
 values in [0, 1] and never changes the rule.
 
 With `--trial-json`, require `--fresh-trials` and replace standard output
-with one JSON array. Keep failures and the session ledger on standard
-error. Preserve test exit codes. Emit a row per round and labeled case
+with one JSON array. With `--ledger-json` too, include the array as
+`trials` inside the ledger. Keep failures and the cost summary on stderr. Preserve test exit codes. Emit a row per round and labeled case
 and rule, ordered by round, case name and rule ID. Start `round` at one.
 Include `case`, `rule`, `expected` (clean or violation), `outcome` (clean,
 violation, failed, abstained or budget_skipped) and `fresh_decisions`.
