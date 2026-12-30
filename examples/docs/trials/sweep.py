@@ -16,10 +16,13 @@ def main() -> None:
     parser.add_argument("rule")
     parser.add_argument("question")
     parser.add_argument("cutoffs", nargs="+", type=float)
+    parser.add_argument("--configured", required=True, type=float)
     args = parser.parse_args()
-    if not all(0 < t <= 1 for t in args.cutoffs):
+    if not all(0 < t <= 1 for t in [args.configured, *args.cutoffs]):
         parser.error("cutoffs must be in (0, 1]")
 
+    frequency = args.rule == "omnicaliber/unslop-decision-model"
+    maximum = 1.5 if args.question in ("puffery", "false_revelation") else 2.0
     excluded: Counter[str] = Counter()
     positives = 0
     samples = []
@@ -45,20 +48,47 @@ def main() -> None:
                 f"{row['case']}: expected one decision with just {args.question}"
             )
         score = scores[args.question][0]
-        if not 0 <= score <= 1:
+        if type(score) not in (int, float) or not 0 <= score <= 1:
             parser.error("expected a score between zero and one")
-        samples.append((row["expected"] == "violation", score))
+        reportable = True
+        if frequency:
+            decisions = row.get("decisions")
+            if not decisions or len(decisions) != 1:
+                parser.error("Save one Unslop decision with document word count")
+            words = (decisions[0].get("target") or {}).get("words")
+            if type(words) is not int or words < 0:
+                parser.error("Missing or invalid document word count")
+            reportable = words > 0 and 1000 / words > maximum
+        if (score >= args.configured and reportable) != (row["outcome"] == "violation"):
+            parser.error(
+                f"{row['case']}: cannot reproduce outcome, "
+                "check configured cutoff and reporting policy"
+            )
+        samples.append((row["expected"] == "violation", score, reportable))
 
     if not samples and not excluded:
         parser.error("no trials for this rule")
     results = []
-    for cutoff in args.cutoffs:
-        tp = sum(positive and score >= cutoff for positive, score in samples)
-        fp = sum(not positive and score >= cutoff for positive, score in samples)
-        fn = sum(positive and score < cutoff for positive, score in samples)
+    for cutoff in dict.fromkeys([args.configured, *args.cutoffs]):
+        tp = sum(
+            positive and score >= cutoff and allowed
+            for positive, score, allowed in samples
+        )
+        fp = sum(
+            not positive and score >= cutoff and allowed
+            for positive, score, allowed in samples
+        )
+        fn = sum(
+            positive and (score < cutoff or not allowed)
+            for positive, score, allowed in samples
+        )
         results.append(
             {
                 "cutoff": cutoff,
+                "frequency_limited": sum(
+                    positive and score >= cutoff and not allowed
+                    for positive, score, allowed in samples
+                ),
                 "true_positives": tp,
                 "false_positives": fp,
                 "misses": fn,

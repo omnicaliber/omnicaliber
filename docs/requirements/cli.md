@@ -4426,6 +4426,50 @@ and range within a case. Completion order can vary. A rule label alone
 cannot identify which targets or questions should produce a finding.
 Missing decisions provide no evidence that a target passed.
 
+The [calibration helper](../../skills/omnicaliber-calibrate/SKILL.md#compare-saved-decisions)
+compares saved runs offline. Its plan fixes the split, policy, label source
+and expected judgments. Pair each case, revision, stable target, rule,
+question and round by mapping suite names and extracted locations in each
+run. Normalize indexed glossary questions by range. Keep unmatched evidence
+and valid siblings. Count missing and ambiguous answers against coverage.
+Only an explicit inconclusive judgment can match an expected deferral.
+
+Report changes in correctness, false alarms and unresolved judgments.
+Count distinct issues across revisions and rounds separately. Recall uses
+every planned positive and stays unknown when there are none. Count each
+ledger attempt once across shared answers, including retries. Keep estimates
+separate and leave total charges unknown when any charge is missing.
+
+The [sensitivity helper](../../skills/omnicaliber-calibrate/SKILL.md#test-sensitivity-offline)
+freezes the labeled plan, sources, model, prompts and cutoffs before
+collection. Preview all rounds and retries together. Compare fresh
+same-round judgments and unchanged repeats separately. Rotate request
+positions within fixed batches. For complete numeric repeats, show
+paired score differences alongside each setting's observed range.
+Compare question grouping and context windows against single requests.
+Compare filtering against the same
+batch size and report changed membership and omitted evidence.
+Reject stale request IDs, reused samples and cache hits as independent
+observations. Preserve valid siblings, excluded positives and unknown
+charges. Flag uncertainty when repeats disagree or evidence is missing.
+
+Before comparing cutoffs, the offline sweep shall reproduce judged
+outcomes at the configured cutoff. The calibration helper's
+[offline search](../../skills/omnicaliber-calibrate/SKILL.md#explain-a-miss-and-choose-a-cutoff)
+shall check saved request identities and reject incompatible inputs.
+For complete trials compare the reported outcome with the combined
+target results. Preserve valid siblings in partial trials and identify
+the earliest failure supported by target evidence. Leave the cause unknown
+when a trial outcome cannot establish it. Apply evidence sufficiency before
+violation probability. For single-target frequency checks, also require
+a rate strictly above the document maximum.
+
+Select the first development cutoff meeting the declared recall minimum
+and false alarm and unresolved count limits across all planned rounds.
+Undefined recall cannot qualify. Return no choice when none qualify.
+Verify only the frozen choice against the same limits on separate cases.
+Reuse the original accounting across cutoffs. Leave fallback costs unknown.
+
 [Promptfoo](https://www.promptfoo.dev/docs/configuration/caching/) can reuse
 answers by repeat index. Follow its uncached repeat mode because replay
 cannot measure variation. Like [LangSmith](https://docs.langchain.com/langsmith/repetition),

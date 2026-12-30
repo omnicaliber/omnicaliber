@@ -256,12 +256,6 @@ Without these exclusions, the next baseline can include findings from the previo
 omnicaliber check --baseline baseline.json .
 ```
 
-<!-- TODO(release:0.22.0): Verify that baseline notices shipped. -->
-
-**Unreleased.** This notice applies before publication.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks these notices, [build the CLI from `main`](/how-to/build-cli/).
-
 Read each `baseline unused` message before you remove an accepted finding.
 The CLI found no match after a complete check of the rule and its inputs.
 A `baseline unassessed` message shows why the CLI has insufficient evidence.
@@ -374,11 +368,6 @@ By default, zero matches can give exit code 0.
 
 If no path matches, the rule shows `empty` and the check can exit with code 0.
 Pass a file from either side to start the comparison.
-
-<!-- TODO(release:0.22.0): Verify that text coverage groups selectors by comparison. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks this report format, [build the CLI from `main`](/how-to/build-cli/).
 
 With `--rule-coverage`, the text report groups the two selectors under each comparison.
 It counts paths outside all comparison patterns separately.
@@ -515,12 +504,6 @@ Workers that open files directly still see the checkout.
 
 ### Test a missing link
 
-<!-- TODO(release:0.22.0): Verify that policy cases isolate local links. -->
-
-**Unreleased.** This notice applies before publication.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks this behavior, [build the CLI from `main`](/how-to/build-cli/).
-
 To test a missing link, enable `omnicaliber/references-exist`.
 Set `"project": "project.json"` in the configuration.
 Save this project file beside the configuration.
@@ -570,18 +553,12 @@ Set `OPENROUTER_API_KEY` in your shell.
 omnicaliber test examples/docs/trials/suite.json --budget examples/budget.json5 \
   --fresh-trials 3 --trial-json > trials.json
 python3 examples/docs/trials/sweep.py trials.json \
-  omnicaliber/ubiquitous-language-decision-model terminology 0.5 0.8 0.95
+  omnicaliber/ubiquitous-language-decision-model terminology --configured 0.8 0.5 0.95
 ```
 
 Check the test exit code before running Python.
 A mismatch can still produce useful scores.
 The CLI writes test failures to standard error.
-
-<!-- TODO(release:0.22.0): Verify that test plans and ledger output shipped. -->
-
-**Unreleased.** This notice applies before publication.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks these options, [build the CLI from `main`](/how-to/build-cli/).
 
 To preview three rounds without model requests, run this command before the paid test.
 
@@ -613,6 +590,8 @@ For a glossary batch, `target` is null.
 Use the question ID in `targets` to find the byte range for each answer.
 
 The Python script compares cutoffs without calling the model.
+Pass the policy threshold with `--configured` to check that it reproduces each judged outcome.
+
 It counts each judged round once and lists excluded rounds by reason.
 Precision and recall use judged rounds only.
 The denominator for `share_of_all_positives` also includes excluded rounds labeled as violations.
@@ -710,12 +689,6 @@ The command shows the error even when the case passes. Any unexpected error fail
 
 ### Test both sides of a comparison
 
-<!-- TODO(release:0.22.0): Verify that project cases accept an array of stops. -->
-
-**Unreleased.** This notice applies before publication.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks this syntax, [build the CLI from `main`](/how-to/build-cli/).
-
 Suppose both sides of the first `omnicaliber/name-sets` comparison require a match for `(version)`.
 Use a nonempty array under `stop` to check both errors in one project case.
 
@@ -764,12 +737,6 @@ This command prints the inventory and leaves deferred resources for the batch co
 
 ## Read a compact preview
 
-<!-- TODO(release:0.22.0): Verify that preview summaries shipped. -->
-
-**Unreleased.** This notice applies before publication.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks `--summary`, [build the CLI from `main`](/how-to/build-cli/).
-
 Use `--summary` to get one JSON object on standard output.
 Remove it for the full report.
 
@@ -803,8 +770,8 @@ Partial results retain valid occurrences. Configuration errors go to standard er
 
 ## Find a case and inspect declarations
 
-For CLI 0.21.0, use the matching Python worker and the
-[tagged file-set example](https://github.com/omnicaliber/omnicaliber/tree/v0.21.0/examples/file-sets).
+For CLI 0.22.0, use the matching Python worker and the
+[tagged file-set example](https://github.com/omnicaliber/omnicaliber/tree/v0.22.0/examples/file-sets).
 Run these commands in `examples/file-sets`.
 
 ```sh
@@ -1159,12 +1126,6 @@ omnicaliber check --plan --budget budget.json5 .
 
 Add `--estimate-reuse-from HEAD` to estimate savings if you could reuse results for files unchanged since that commit.
 The report still shows the full cost. You cannot combine `--plan` with `--baseline`.
-
-<!-- TODO(release:0.22.0): Verify that plan warnings and charge comparisons shipped. -->
-
-**Unreleased.** This notice applies before publication.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks plan warnings, [build the CLI from `main`](/how-to/build-cli/).
 
 The plan compares first attempts with the limit before cache lookup.
 Read `summary` in the JSON output and check `conditional_stages` for possible extra requests.

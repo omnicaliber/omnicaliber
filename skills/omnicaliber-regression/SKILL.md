@@ -11,8 +11,8 @@ Find the policy clause, accepted correction or existing test that settles the
 case. Write down which detail makes the input legal or illegal.
 Avoid copying the current output into expectations. A false
 positive belongs in a clean case. A missed violation needs a finding.
-If two readings disagree, save a sanitized reproducer and ask which outcome
-the maintainer intends. Leave the expectation open.
+If two readings disagree, save a sanitized reproducer with both readings.
+Leave the expectation open and record what evidence would settle it.
 
 Trace the affected path through configured linters, type checkers,
 tests, hooks and CI. Confirm which rule or test owns the behavior and
@@ -65,6 +65,29 @@ Write the expected evidence from the accepted review before running the pair.
 A single-file case still reads other files from disk.
 If the project test also loses the behavior,
 retain the full reproducer and report the gap.
+
+## Trace a model decision
+
+Give the case a stable name such as `scanner/definition`. Carry that name
+across edits with the sanitized files, revision, rule, path, target excerpt
+and enough surrounding text to locate it uniquely. Record the policy clause,
+expected outcome and supporting passages separately from the observed
+result. Recompute byte ranges after each edit.
+
+Before changing a prompt, find the first place the evidence diverges.
+
+1. Compare the source with extracted prose and sentence boundaries.
+2. Check that path settings, filters and suppressions selected the target.
+3. Inspect the context for the deciding passage. Check whether an edit
+   changed the request and whether the host reused an answer.
+4. Match saved answers to the artifact and extracted range. Trace the
+   score through the cutoff, aggregation, source mapping and baseline to
+   the visible report. Keep successful answers alongside failures.
+
+Pass this record to `omnicaliber-calibrate` to test a setting. If the rule
+needs code changes, give the same record to its author. In the OmniCaliber
+repository use `policy-to-rule`. Return the corrected case and its nearest
+exception to the regression suite.
 
 ## Reduce the input
 
@@ -123,12 +146,10 @@ Stop after authoring and offline checks unless the maintainer authorizes
 model calls and a spending limit. For model policies, use `test --list` to
 check structure offline. It cannot confirm the labels or coverage.
 
-For an approved experiment, inspect every enabled rule and the provider,
-verify prices and set `budget_usd` within the allowance. A separate command
-starts a new budget. Prefer one run over the labeled suite. For example,
-`omnicaliber test glossary.json --budget prices.json --fresh-trials 3`.
-Use one candidate per case. Set `score_threshold` on its expectation to
-the rule's actual cutoff. Compare false alarms and misses against judged
-samples, and report skips, failures, abstentions and spend alongside them.
-A cached repeat supplies no new evidence of consistency. Leave disputed
-labels out of calibration until the maintainer decides.
+Use saved trials first. Follow `omnicaliber-calibrate` for paired
+comparisons and a shared budget. In its directory, run
+`python3 scripts/compare.py diff --help`. Carry the stable case and target
+into `plan.json`, map each revision to its suite case and preserve the
+original round count. Inspect the changed pairs before reducing a fixture. For a single candidate, set
+`score_threshold` on its expectation to the rule's actual cutoff.
+Keep disputed cases out of scoring and list them with their evidence.

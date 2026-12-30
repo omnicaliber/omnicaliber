@@ -94,11 +94,6 @@ These options take precedence over `cache.remote`. In each case, the CLI skips t
 
 #### Check remote access
 
-<!-- TODO(release:0.22.0): Verify that the cache flags shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks these options, [build the CLI from `main`](/how-to/build-cli/).
-
 Set `OMNICALIBER_CACHE_ADAPTER` to the absolute path of your adapter.
 Use `reader` to check read access or `publisher` to check permission to publish.
 Only the JSON status `allowed` confirms access.

@@ -24,7 +24,16 @@ class TrialSweep(unittest.TestCase):
             report = Path(tmp) / "report.json"
             report.write_text(json.dumps(rows))
             result = subprocess.run(
-                [sys.executable, str(SCRIPT), str(report), "rule", "question", cutoff],
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    str(report),
+                    rows[0]["rule"],
+                    "question",
+                    cutoff,
+                    "--configured",
+                    "0.8",
+                ],
                 capture_output=True,
                 text=True,
                 timeout=10,
@@ -56,3 +65,15 @@ class TrialSweep(unittest.TestCase):
         self.sweep(dict(HIT, fresh_decisions=2), error=True)
         self.sweep(dict(HIT, scores={"question": [0.1, 0.2]}), error=True)
         self.sweep(dict(HIT, scores={"question": [0.1], "other": [0.2]}), error=True)
+
+    def test_configured_and_frequency_boundaries(self):
+        self.sweep(dict(HIT, outcome="clean"), error=True)
+        row: dict = dict(HIT, rule="omnicaliber/unslop-decision-model", outcome="clean")
+        self.sweep(row, error=True)
+        row["decisions"] = [{"target": {"words": 500}}]
+        self.assertEqual(self.sweep(row)["results"][0]["frequency_limited"], 1)
+        row["decisions"][0]["target"]["words"] = 499
+        self.assertEqual(
+            self.sweep(dict(row, outcome="violation"))["results"][0]["true_positives"],
+            1,
+        )

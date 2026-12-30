@@ -16,6 +16,29 @@ Only an inconclusive rule outcome matches an `incomplete` label.
 A failed evaluation or missing completion evidence counts as `failed`.
 The comparison retains any findings alongside the failure.
 
+## Compare two saved runs offline
+
+The project recipe shares cached judgments. A candidate can reuse every
+answer and hide a regression. Check each run's `warnings` and
+`cached_decisions`. To measure independent judgments with approval and
+a budget for each run, use the local policy and a fresh directory each time.
+
+```sh
+OMNICALIBER_CACHE_DIR="$(mktemp -d)" uv run --project plugins/code-comments --locked python plugins/code-comments/evaluate.py
+```
+
+Archive each run's `comment-calibration-comparison.json` and
+`comment-calibration-accounting.json` together with its configuration
+as `policy.json`. From the repository root, compare the two folders.
+
+```sh
+python3 skills/omnicaliber-calibrate/scripts/compare.py diff plugins/code-comments/cases/labels.json before after --comments --text
+```
+
+Omit `--text` to inspect the findings and failures for each judgment.
+The consistency rule can defer even at low violation probability.
+A missing answer cannot earn credit for that deferral.
+
 ## Recorded evaluation
 
 On 2026-12-06, Jev 1.14 produced the following results for the prompt shipped

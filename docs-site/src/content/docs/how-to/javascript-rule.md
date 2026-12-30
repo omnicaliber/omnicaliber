@@ -377,7 +377,7 @@ See the [three-role example](https://github.com/omnicaliber/omnicaliber/blob/mai
 
 ### Compare values in declarations
 
-Use CLI 0.21.0 and the matching worker package.
+Use CLI 0.22.0 and the matching worker package.
 Set `"requires": ["declarations"]` on each file set that needs declarations.
 Read `member.declarations` during `collect`.
 Use `member.declarationFact(part.evidence, value)` to attach the location of a literal to a fact.
