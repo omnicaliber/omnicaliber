@@ -29,8 +29,22 @@ use crate::{
 };
 pub use omnicaliber_syntax::{Declaration, Declarations, Kind, LiteralKind, Value};
 
-/// Most distinct linked files one checked file may read.
+/// Shared limit for linked rules outside inventory comparisons.
 pub const MAX_LINKED_FILES: usize = 32;
+
+/// Host ceiling for inventory comparisons per checked file.
+pub const MAX_COMPARISON_FILES: usize = 64;
+
+/// Explain how to fit a group or its distinct peers within the host ceiling.
+#[must_use]
+pub fn comparison_overflow(pattern: &str, limit: usize, kind: &str) -> String {
+    let action = if limit < MAX_COMPARISON_FILES {
+        format!("raise options.max_files up to {MAX_COMPARISON_FILES} or narrow the comparison")
+    } else {
+        "narrow the comparison (options.max_files is at the host maximum)".into()
+    };
+    format!("too many {kind} for {pattern} (limit {limit}). {action}")
+}
 
 /// Facts the source stage reads from one file.
 #[derive(Clone, Debug)]
@@ -106,7 +120,7 @@ pub enum Linked {
     Unsupported(String),
     /// The file exists but isn't UTF-8 text, or is malformed MDX.
     Unreadable(String),
-    /// The checked file already linked [`MAX_LINKED_FILES`] other files.
+    /// The checked file exhausted its distinct peer allowance.
     LimitReached,
 }
 
@@ -181,7 +195,7 @@ pub trait LinkedFiles {
     ///
     /// # Errors
     /// The host cannot establish membership.
-    fn members(&self, _pattern: &str) -> Result<Vec<String>, String> {
+    fn members(&self, _pattern: &str, _limit: usize) -> Result<Vec<String>, String> {
         Err("this host cannot list comparison files".into())
     }
 
@@ -330,11 +344,33 @@ pub fn linked_facts(path: &str, text: &str, facts: Result<Option<SourceFacts>, S
     }
 }
 
-/// Linked-file access for one checked file, which may name at most
-/// [`MAX_LINKED_FILES`] distinct files. Later paths are [`Linked::LimitReached`].
+type PeerPaths = std::sync::Mutex<std::collections::BTreeSet<String>>;
+
+/// Count each path once per allowance for the checked file.
+#[derive(Default)]
+struct PeerBudgets {
+    shared: PeerPaths,
+    comparisons: PeerPaths,
+}
+
+impl PeerBudgets {
+    fn reader<'a>(&'a self, files: &'a dyn LinkedFiles, rule: &Rule) -> Limited<'a> {
+        let (limit, distinct) = match rule.comparison_limit {
+            Some(limit) => (limit.min(MAX_COMPARISON_FILES), &self.comparisons),
+            None => (MAX_LINKED_FILES, &self.shared),
+        };
+        Limited {
+            files,
+            limit,
+            distinct,
+        }
+    }
+}
+
 struct Limited<'a> {
     files: &'a dyn LinkedFiles,
-    distinct: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    limit: usize,
+    distinct: &'a PeerPaths,
 }
 
 impl Limited<'_> {
@@ -343,7 +379,7 @@ impl Limited<'_> {
             return Linked::Unreadable("linked-file state is poisoned".into());
         };
         if !distinct.contains(path) {
-            if distinct.len() >= MAX_LINKED_FILES {
+            if distinct.len() >= self.limit {
                 return Linked::LimitReached;
             }
             distinct.insert(path.to_owned());
@@ -354,8 +390,8 @@ impl Limited<'_> {
 }
 
 impl LinkedFiles for Limited<'_> {
-    fn members(&self, pattern: &str) -> Result<Vec<String>, String> {
-        self.files.members(pattern)
+    fn members(&self, pattern: &str, limit: usize) -> Result<Vec<String>, String> {
+        self.files.members(pattern, limit.min(self.limit))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -785,8 +821,8 @@ fn input(source: &str, path: String, snapshot: Option<Snapshot>) -> InputSource 
 }
 
 impl LinkedFiles for Recording<'_> {
-    fn members(&self, pattern: &str) -> Result<Vec<String>, String> {
-        self.files.members(pattern)
+    fn members(&self, pattern: &str, limit: usize) -> Result<Vec<String>, String> {
+        self.files.members(pattern, limit)
     }
 
     fn report_empty_targets(&self, reason: &'static str) {
@@ -1204,10 +1240,7 @@ async fn check(
     cancel: &crate::cancellation::Cancellation,
 ) -> StageResult {
     let document = &Text::new(file.source);
-    let files = &Limited {
-        files,
-        distinct: std::sync::Mutex::default(),
-    };
+    let budgets = PeerBudgets::default();
     let provider = services.and_then(|services| services.provider);
     let granted = services.map(super::Granted::new);
     let mut artifact = super::capture::begin(document, &crate::rules::rule_ids(rules))
@@ -1227,7 +1260,8 @@ async fn check(
             sink.error(error);
         }
         for rule in distinct(rules) {
-            let recording = Recording::new(files, format, rule, provider);
+            let limited = budgets.reader(files, rule);
+            let recording = Recording::new(&limited, format, rule, provider);
             let result = match (rule.executor(), granted.as_ref()) {
                 (Executor::LinkedSource(check), _) => check(file, &recording, &suppressions),
                 (Executor::SourceFile(check), _) => check(file, &suppressions),

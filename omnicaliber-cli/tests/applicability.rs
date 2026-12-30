@@ -152,6 +152,7 @@ fn expected_services(id: &str) -> &'static [RuleService] {
         | "omnicaliber/fact-check"
         | "omnicaliber/ai-generated-image"
         | "omnicaliber/ai-generated-prose"
+        | "omnicaliber/member-names"
         | "omnicaliber/sync-consistency" => &[RuleService::DecisionModel],
         "omnicaliber/todo-world-claim" => &[RuleService::DecisionModel, RuleService::WebSearch],
         "omnicaliber/todo-issue" => &[RuleService::IssueStates],
@@ -204,6 +205,7 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
                 | "omnicaliber/version-pins"
                 | "omnicaliber/todo-issue"
                 | "omnicaliber/todo-date"
+                | "omnicaliber/member-names"
                 | "omnicaliber/todo-world-claim"
         ) {
             // The host source stage runs it beside every format runner (ADR 0052).

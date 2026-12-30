@@ -60,7 +60,7 @@ fn front_matter(document: &Document<'_>, view: &mut ProseBuilder<'_>) {
         if let Err(error) = view.push(text, evidence) {
             view.unread(value.span.clone(), error.to_string());
         }
-        view.block_break();
+        view.insert_block_break();
     }
 }
 
@@ -91,7 +91,7 @@ pub(super) fn extract(document: &Document<'_>) -> ProseView {
             }
             NodeKind::HtmlBlock => html_block(document, id, &mut view),
             NodeKind::CodeBlock(info) => {
-                view.block_break();
+                view.insert_block_break();
                 if info.is_none()
                     && let Some(marker) = before.and_then(|before| admonition(document, before))
                     && holds_prose(document, id)
@@ -106,7 +106,7 @@ pub(super) fn extract(document: &Document<'_>) -> ProseView {
                 }
             }
             NodeKind::JsxBlock(element) => {
-                view.block_break();
+                view.insert_block_break();
                 unread_attributes(element, node.span(), &mut view);
                 elements.push((node.subtree_end, Boundary::Block));
             }
@@ -125,9 +125,9 @@ pub(super) fn extract(document: &Document<'_>) -> ProseView {
                     (Embedded::Expression, "expression")
                 };
                 if matches!(node.kind(), NodeKind::InlineExpression(_)) {
-                    view.separator();
+                    view.insert_separator();
                 } else {
-                    view.block_break();
+                    view.insert_block_break();
                 }
                 if holds_text(code, embedded) {
                     view.unread(
@@ -148,7 +148,7 @@ pub(super) fn extract(document: &Document<'_>) -> ProseView {
             | NodeKind::InlineHtml(_)
             | NodeKind::SoftBreak
             | NodeKind::HardBreak
-            | NodeKind::Text(_) => view.separator(),
+            | NodeKind::Text(_) => view.insert_separator(),
             NodeKind::Document
             | NodeKind::Paragraph
             | NodeKind::Heading(_)
@@ -161,18 +161,18 @@ pub(super) fn extract(document: &Document<'_>) -> ProseView {
             | NodeKind::TableHead
             | NodeKind::TableRow
             | NodeKind::TableCell
-            | NodeKind::ThematicBreak => view.block_break(),
+            | NodeKind::ThematicBreak => view.insert_block_break(),
         }
     }
     view.finish()
 }
 
 fn html_block(document: &Document<'_>, id: NodeId, view: &mut ProseBuilder<'_>) {
-    view.block_break();
+    view.insert_block_break();
     if let Err(error) = html(document, id, Select::Prose, view) {
         view.unread(document.nodes()[id].span(), error.to_string());
     }
-    view.block_break();
+    view.insert_block_break();
 }
 
 fn unread_attributes(element: &Jsx<'_>, span: Range<usize>, view: &mut ProseBuilder<'_>) {
@@ -212,8 +212,8 @@ impl Boundary {
     fn mark(self, view: &mut ProseBuilder<'_>) {
         match self {
             Self::Joined => {}
-            Self::Separate => view.separator(),
-            Self::Block => view.block_break(),
+            Self::Separate => view.insert_separator(),
+            Self::Block => view.insert_block_break(),
         }
     }
 }

@@ -1,5 +1,8 @@
 //! Summarize this invocation before display filters hide findings.
-use omnicaliber_core::execution::{run::RunPlan, run_results::RunReport};
+use omnicaliber_core::execution::{
+    run::RunPlan,
+    run_results::{RunReport, SelectionFailure},
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -11,6 +14,8 @@ pub(crate) struct Row {
     worker_targets: Option<WorkerTargets>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     target_selections: Vec<omnicaliber_core::execution::run_results::TargetSelection>,
+    #[serde(skip)]
+    unavailable: BTreeSet<(usize, String, String, String)>,
     completed: usize,
     empty: usize,
     incomplete: usize,
@@ -43,6 +48,29 @@ pub(crate) struct Expected {
     files: BTreeMap<String, BTreeSet<String>>,
     unreadable: Vec<String>,
     sets: Summary,
+}
+
+fn record_unavailable(
+    rows: &mut Summary,
+    artifact: &omnicaliber_core::execution::run_results::ArtifactReport,
+) {
+    for failure in artifact.failures() {
+        if let Some(SelectionFailure::Unavailable {
+            index,
+            configuration,
+            selector,
+            file,
+        }) = failure.selection_failure.as_deref()
+            && let Some(id) = failure.rule_id()
+        {
+            rows.entry(id.to_string()).or_default().unavailable.insert((
+                *index,
+                configuration.clone(),
+                selector.clone(),
+                file.clone(),
+            ));
+        }
+    }
 }
 
 impl Expected {
@@ -86,6 +114,7 @@ impl Expected {
     pub(crate) fn summarize(mut self, report: &RunReport) -> Summary {
         let mut rows = Summary::new();
         for artifact in report.artifacts() {
+            record_unavailable(&mut rows, artifact);
             let mut pending = self.files.remove(artifact.path()).unwrap_or_default();
             for skip in artifact.skipped() {
                 pending.remove(&skip.rule);
@@ -184,9 +213,10 @@ impl Expected {
 pub(crate) fn print(rows: &Summary, report: &RunReport) {
     eprintln!("Rule coverage for this run ({:?})", report.completion());
     for (id, row) in rows {
+        let names = id == "omnicaliber/name-sets";
         let counts = [
             (row.completed, "completed"),
-            (row.empty, "empty"),
+            (if names { 0 } else { row.empty }, "empty"),
             (row.incomplete, "incomplete"),
             (row.skipped, "skipped"),
         ]
@@ -197,6 +227,9 @@ pub(crate) fn print(rows: &Summary, report: &RunReport) {
         let mut line = format!("{id}: {}", row.status);
         if !counts.is_empty() {
             line.push_str(" (");
+            if names || !row.target_selections.is_empty() {
+                line.push_str("paths: ");
+            }
             line.push_str(&counts.join(", "));
             line.push(')');
         }
@@ -210,36 +243,84 @@ pub(crate) fn print(rows: &Summary, report: &RunReport) {
                 targets.zero_reports
             );
         }
-        for selection in &row.target_selections {
-            let _ = write!(
-                line,
-                " [configuration {:.12}, require_match={}] {} ",
-                selection.configuration, selection.require_match, selection.selector
-            );
-            if let Some(file) = &selection.file {
-                let _ = write!(
-                    line,
-                    "({}): {} names selected.",
-                    crate::escape_lines(file),
-                    selection.selected
-                );
-            } else if let Some(excluded) = selection.excluded {
-                let _ = write!(
-                    line,
-                    "{} selected, {excluded} excluded, {} suppressed.",
-                    selection.selected, selection.suppressed
-                );
-            }
-        }
         for reason in &row.reasons {
-            line.push(' ');
+            if names && reason == "no comparisons for this path" {
+                continue;
+            }
+            if row.completed > 0 {
+                line.push_str("\n  Empty or skipped paths: ");
+            } else {
+                line.push(' ');
+            }
             line.push_str(&crate::escape_lines(reason));
             line.push('.');
         }
-        if !row.advice.is_empty() {
+        if !(row.advice.is_empty() || names && row.status == "empty") {
             line.push(' ');
             line.push_str(row.advice);
         }
         eprintln!("{line}");
+        print_selections(row);
+        if names && row.empty > 0 {
+            eprintln!("  Paths outside all comparison patterns: {}", row.empty);
+            if row.status == "empty" {
+                eprintln!("  No comparison ran. Pass a file matching a left or right path.");
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Comparison {
+    incomplete: bool,
+    sides: BTreeMap<String, String>,
+}
+
+fn print_selections(row: &Row) {
+    let mut pairs = BTreeMap::<_, Comparison>::new();
+    for selection in &row.target_selections {
+        if let (Some(pair), Some(file)) = (selection.comparison, &selection.file) {
+            let group = pairs
+                .entry((pair.index, &selection.configuration))
+                .or_default();
+            group.incomplete |= !pair.completed;
+            group.sides.insert(
+                selection.selector.clone(),
+                format!(
+                    "({}): {} names selected. require_match={}",
+                    crate::escape_lines(file),
+                    selection.selected,
+                    selection.require_match
+                ),
+            );
+        } else if let Some(excluded) = selection.excluded {
+            eprintln!(
+                "  [configuration {:.12}, require_match={}] {} {} selected, {excluded} excluded, {} suppressed.",
+                selection.configuration,
+                selection.require_match,
+                selection.selector,
+                selection.selected,
+                selection.suppressed
+            );
+        }
+    }
+    for (index, config, selector, file) in &row.unavailable {
+        let group = pairs.entry((*index, config)).or_default();
+        group.incomplete = true;
+        group
+            .sides
+            .entry(selector.clone())
+            .or_insert_with(|| format!("({}): count unavailable.", crate::escape_lines(file)));
+    }
+    for ((index, config), group) in pairs {
+        let status = if group.incomplete {
+            "incomplete"
+        } else {
+            "completed"
+        };
+        eprintln!("  Comparison {index} ({status}, configuration {config:.12})");
+        for (selector, details) in group.sides {
+            eprintln!("    {selector} {details}");
+        }
     }
 }

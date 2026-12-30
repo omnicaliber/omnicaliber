@@ -30,6 +30,33 @@ test('documentation navigation and search work at the domain root', async ({page
   expect(failures).toEqual([]);
 });
 
+test('the agent index links to Markdown at the domain root', async ({request}) => {
+  const index = await request.get('./llms.txt');
+  expect(index.ok()).toBe(true);
+  const text = await index.text();
+  expect(text).toMatch(/^# OmniCaliber\n\n> /);
+  const links = [...text.matchAll(/^- \[(.*?)\]\((.*?)\)/gm)];
+  const files = new Map();
+  for (const [, label, href] of links) {
+    const url = new URL(href);
+    expect(url.origin).toBe('https://www.omnicaliber.com');
+    const response = await request.get(url.pathname);
+    expect(response.ok(), label).toBe(true);
+    const markdown = await response.text();
+    expect(markdown, label).toMatch(/^# /m);
+    files.set(url.pathname, markdown);
+  }
+  expect(files.get('/_llms-txt/tutorials.txt')).toContain('## Check the example');
+  expect(files.get('/_llms-txt/reference.txt')).toContain('omnicaliber/acronym-expansion');
+  const full = files.get('/llms-full.txt');
+  expect(full).not.toContain('[Section titled');
+  expect(full).toContain('omnicaliber/acronym-expansion');
+  expect(full).toContain('# Add OmniCaliber to your first project');
+  expect(full).toContain('mkdir release-notes');
+  expect(full).toContain('# Linting the museum');
+  expect(full).not.toContain('import ArtGallery');
+});
+
 test('the deployed playground links back to the documentation root', async ({page}) => {
   test.skip(!process.env.DOCS_URL, 'The Astro preview serves only the documentation.');
   await page.goto('./');

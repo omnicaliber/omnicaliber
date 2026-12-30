@@ -520,6 +520,24 @@ Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: Omn
 
 Default severity: `warning`. Required analysis: `source-text`. Locality: `document`.
 
+## `omnicaliber/member-names`
+
+A public Rust member or a Boolean JSON Schema property has a name that obscures its role.
+
+Readers can tell what a method does from its verb. An affirmative flag avoids double negatives such as \`case_insensitive: false\`.
+
+Use \`save_report\` for an action, \`reports\` for a collection and \`case_sensitive\` for the flag. Invert values and defaults when reversing polarity.
+
+Limitations:
+
+- Checks explicit \`pub\` struct fields and inherent methods with a receiver in Rust. Accessors and predicates may describe data or state.
+- In JSON Schema files, checks only properties explicitly typed as Boolean. It does not follow references.
+- The decision model sees names with field types, method signatures and Rustdoc summaries, or Boolean descriptions and defaults. Review suggestions before renaming an API.
+
+Suite: `engineering`. Maturity: `preview`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
+Default severity: `info`. Required analysis: `linked-source`. Locality: `document`.
+
 ## `omnicaliber/name-sets`
 
 A name in one file is missing from the selected section or declaration in another.
@@ -530,8 +548,8 @@ Update either list or allow a deliberate extra on the side where it occurs.
 
 Limitations:
 
-- Check any member to compare both sets. A path such as \`specs/\*.md\` combines all matching files in that directory. Findings cite the file where the name occurs. The linked file limits of \`omnicaliber/sync\` apply.
-- Use \`equal\`, \`subset\` or \`superset\` from left to right. Names match exactly. On each side, \`allow_extra\` accepts strings, arrays of captures or objects with \`name\` and \`reason\`.
+- Check any member to compare both sets. A path such as \`specs/\*.md\` combines all matching files in that directory. Findings cite the file where the name occurs. Set \`options.max_files\` from 1 to 64 (default 32) to bound each group and the distinct peers across comparisons for one checked file.
+- Use \`equal\`, \`subset\` or \`superset\` from left to right. Names match exactly by default. Set \`case_sensitive\` to false on a comparison to ignore ASCII case in every component, including exceptions. On each side, \`allow_extra\` accepts strings, arrays of captures or objects with \`name\` and \`reason\`.
 - An exact path with a pattern and no section can read plain UTF-8 text, including .env.example or an extensionless inventory. This does not expand discovery.
 - Compare all regex captures in order per match, optionally under a unique Markdown heading. Use \`items_at\` or \`keys_at\` with a JSON Pointer in YAML or JSON. Use \`keys\` for a named JavaScript, TypeScript or TSX object or Python dictionary. Later writes through a simple alias can make the registry ambiguous. Unresolved keys prevent claims of absence on that side.
 

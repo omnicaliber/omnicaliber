@@ -202,10 +202,10 @@ impl SupersessionOverlay {
     pub fn builder(&self) -> RelationshipGraphBuilder {
         let mut builder = RelationshipGraphBuilder::new();
         for record in &self.records {
-            builder.node(NodeRef::artifact(record.clone()));
+            builder.add_node(NodeRef::artifact(record.clone()));
         }
         for (successor, predecessor) in &self.edges {
-            builder.edge(
+            builder.add_edge(
                 NodeRef::artifact(successor.clone()),
                 NodeRef::artifact(predecessor.clone()),
                 EdgeKind::SUPERSEDES,

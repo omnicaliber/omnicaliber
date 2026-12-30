@@ -382,6 +382,13 @@ Group selected sentences in document order within one prose input.
 A singleton, including a final remainder, asks `terminology`.
 For larger groups, send the glossary and eligible sentences once. Ask
 `terminology_N` for each selected zero-based index N in that sentence list.
+In the ordered `sentences` array, replace each target in this request with
+an object such as `{"id":"terminology_3","candidate":"Each agent answers."}`.
+Keep other sentences as context strings. Each question names its own ID.
+The model can read the candidate beside that label without counting array
+positions. Keeping prose in the data also keeps it out of the instructions.
+
+Match scores by question ID even when replies arrive in reverse order.
 Apply the threshold and report the first source fragment independently.
 Reject a numeric `context_radius` with a batch size above 1 because neighboring
 targets could reveal prose outside the configured window.
@@ -391,10 +398,17 @@ and indexed questions determine reuse. A missing or invalid score fails
 that target and leaves valid sibling findings reportable. A transport
 failure affects every target in that request. See [accounting](accounting.md#planning).
 
-We allow small groups to share repeated context while preserving separate
-decisions. [BatchPrompt](https://arxiv.org/abs/2309.00384) found that order
-can affect accuracy. Keep grouping opt-in and check results against size 1
-before relying on fewer requests. Filtering can exclude a synonym entirely.
+Like [spaCy's matcher](https://spacy.io/usage/rule-based-matching), we
+retain the location of each occurrence. A lookup by sentence text would
+merge identical passages. We follow the [OpenAI Batch API](https://developers.openai.com/api/docs/guides/batch)
+in pairing answers by ID because response order can vary. OpenAI groups
+separate requests. We share context within one request to save input tokens.
+Neither comparison establishes whether a model follows the labels.
+
+[BatchPrompt](https://arxiv.org/abs/2309.00384) found that order can affect
+accuracy. We keep grouping opt-in and compare against size 1. We omit
+permutation voting because it repeats paid work and we lack evidence that
+it helps this model on glossary checks. Filtering can exclude a synonym entirely.
 
 We adapt [Vale's explicit scope](https://vale.sh/docs/scopes) to individual
 sentences and separate selection from reporting. Filtering after analysis

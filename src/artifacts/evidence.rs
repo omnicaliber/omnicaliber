@@ -26,7 +26,7 @@ pub struct ArtifactRef {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(serde::Deserialize))]
 pub struct Snapshot {
-    digest: String,
+    digest: Box<str>,
     byte_length: usize,
 }
 impl Snapshot {
@@ -46,14 +46,14 @@ impl Snapshot {
     #[must_use]
     pub fn new(bytes: &[u8]) -> Self {
         Self {
-            digest: Sha256::digest(bytes).iter().fold(
-                String::with_capacity(64),
-                |mut output, byte| {
+            digest: Sha256::digest(bytes)
+                .iter()
+                .fold(String::with_capacity(64), |mut output, byte| {
                     use std::fmt::Write as _;
                     let _ = write!(output, "{byte:02x}");
                     output
-                },
-            ),
+                })
+                .into_boxed_str(),
             byte_length: bytes.len(),
         }
     }

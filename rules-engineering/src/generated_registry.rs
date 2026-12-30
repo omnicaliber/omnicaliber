@@ -7,6 +7,7 @@ fn registered<D: RuleDefinition>() -> Descriptor {
 
 pub(super) fn suite() -> Vec<Descriptor> {
     vec![
+        registered::<super::member_names::Definition>(),
         registered::<super::name_sets::Definition>(),
         registered::<super::stale_adr_reference::Definition>(),
         registered::<super::sync::Definition>(),

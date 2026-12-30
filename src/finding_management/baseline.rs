@@ -1,5 +1,6 @@
 //! Versioned, lossless finding fingerprints for the command-line baseline.
 pub mod diff;
+mod usage;
 
 use std::{collections::BTreeMap, ops::Range};
 
@@ -17,6 +18,8 @@ use super::revisions::{
 pub struct Baseline {
     version: u8,
     entries: BTreeMap<String, Acceptance>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    file_set_scopes: BTreeMap<String, String>,
 }
 
 // Store the identity itself rather than a digest: inspectable and collision-free.
@@ -113,6 +116,7 @@ impl Baseline {
         baseline
             .entries
             .retain(|_, entry| !entry.revision.occurrences.is_empty());
+        baseline.capture_scopes(report);
         Ok(baseline)
     }
 
@@ -231,6 +235,7 @@ impl Baseline {
     pub fn empty() -> Self {
         Self {
             version: 4,
+            file_set_scopes: BTreeMap::new(),
             entries: BTreeMap::new(),
         }
     }

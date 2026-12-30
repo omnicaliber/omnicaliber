@@ -2357,3 +2357,93 @@ result['outcomes'] = [dict(input='terms',identity=f['identity'],target=f['headin
         project.policy(wrong, 2).await;
     }
 }
+
+#[tokio::test]
+async fn project_policy_matches_both_empty_selectors() {
+    let rule = "omnicaliber/name-sets";
+    let side =
+        |file: &str| json!({"file":file,"select":{"pattern":"(version)"},"require_match":true});
+    let project = Project::new(
+        &json!({"rules":{rule:{"enabled":true,"options":{"comparisons":[
+            {"left":side("a.md"),"relation":"equal","right":side("b.md")}
+        ]}}}}),
+        FIND_NOTHING,
+    );
+    let stop = |reason: &str| json!({"rule":rule,"status":"failed","reason_contains":reason});
+    let cases = json!([{"name":"empty","path":"a.md","rules":[rule],
+        "files":[{"path":"a.md","text":"other-hook"},{"path":"b.md","text":"other-hook"}],
+        "stop":[stop("comparisons[0].right"),stop("comparisons[0].left")]}]);
+    assert!(
+        project
+            .policy(cases.clone(), 0)
+            .await
+            .contains("EXPECTED STOP")
+    );
+    for index in 0..2 {
+        let mut repaired = cases.clone();
+        repaired[0]["files"][index]["text"] = json!("version");
+        let detail = project.policy(repaired, 2).await;
+        assert!(
+            detail.contains("expected omnicaliber/name-sets"),
+            "{detail}"
+        );
+    }
+    for (key, value) in [("status", "inconclusive"), ("reason_contains", "missing")] {
+        let mut wrong = cases.clone();
+        wrong[0]["stop"][0][key] = json!(value);
+        let detail = project.policy(wrong, 2).await;
+        assert!(
+            detail.contains("unexpected stop: actual")
+                && detail.contains("comparisons[0].right")
+                && detail.contains("expected omnicaliber/name-sets"),
+            "{detail}"
+        );
+    }
+    let mut unexpected = cases.clone();
+    unexpected[0]["stop"].as_array_mut().unwrap().pop();
+    let log = project.policy(unexpected, 2).await;
+    assert!(
+        log.contains("INCOMPLETE") && log.contains(r#"stop.status = "failed""#),
+        "{log}"
+    );
+    let mut overlap = cases;
+    overlap[0]["stop"][0] = stop("require_match selected 0 names");
+    project.policy(overlap, 0).await;
+}
+
+#[tokio::test]
+async fn project_policy_counts_worker_errors_and_still_checks_findings() {
+    let project = Project::new(
+        &both_rules(),
+        "result = {'findings': [], 'errors': ['left', 'right']}",
+    );
+    let stop =
+        |reason: &str| json!({"rule":"team/check","status":"failed","reason_contains":reason});
+    let mut cases = json!([{"name":"two","path":"a.md","text":"Hello — world",
+        "rules":["team/check","omnicaliber/no-em-dash"],"stop":[stop("left"),stop("right")],
+        "expect":[{"rule":"omnicaliber/no-em-dash","lines":[1]}]}]);
+    project.policy(cases.clone(), 0).await;
+    cases[0]["expect"][0]["lines"] = json!([2]);
+    project.policy(cases.clone(), 1).await;
+    cases[0]["expect"][0]["lines"] = json!([1]);
+    project.worker("result = {'findings': [], 'errors': ['left', 'left']}");
+    let detail = project.policy(cases.clone(), 2).await;
+    assert!(
+        detail.contains("reason containing \"right\"")
+            && detail.contains("unexpected stop: actual team/check Failed with reason \"left\""),
+        "{detail}"
+    );
+    project.worker("result = {'findings': [], 'errors': ['right', 'left', 'other']}");
+    let detail = project.policy(cases.clone(), 2).await;
+    assert!(
+        detail.contains("unexpected stop: actual team/check Failed with reason \"other\""),
+        "{detail}"
+    );
+    cases[0]["stop"] = json!([]);
+    assert!(
+        project
+            .policy(cases, 2)
+            .await
+            .contains("at least one assertion")
+    );
+}

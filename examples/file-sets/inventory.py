@@ -22,18 +22,20 @@ def collect_route(member: Member, options: dict) -> Iterator[Fact | Incomplete]:
     member.declare_dependencies({})
     prefix = {"typescript": "// ", "python": "# "}.get(member.set, "")
     marker = prefix + options.get("marker", "route") + " "
+    method = r"([A-Za-z]+)" if prefix else r"([A-Z]+)"
     lines = re.finditer(r"([^\r\n]*)(?:\r\n?|\n|$)", member.source)
     for number, raw in enumerate(lines, 1):
         line = raw[1]
         if line.startswith(marker):
             match = re.fullmatch(
-                re.escape(marker) + r" *([A-Z]+) +(/[^\s\x00-\x1f\x7f-\x9f]*)", line
+                re.escape(marker) + r" *" + method + r" +(/[^\s\x00-\x1f\x7f-\x9f]*)",
+                line,
             )
             if match:
                 yield member.source_fact(
                     raw.start() + match.start(1),
                     raw.end(1),
-                    {"method": match[1], "path": match[2]},
+                    {"method": match[1].upper(), "path": match[2]},
                 )
             else:
                 yield Incomplete(f"Malformed route at line {number}")

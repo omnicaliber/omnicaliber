@@ -767,6 +767,73 @@ still touch each affected file. The first regeneration of a larger version-4
 baseline can also delete redundant records. Reading it shall preserve the
 stored evidence.
 
+## Reviewing unused acceptances during a check
+
+Suppose a rule reports four inconsistent labels. An author corrects three.
+The next `check --baseline` shall identify those three occurrences and leave
+the fourth matched. A new label can fail the same check. Even if the total
+stays at four, the author needs to see which acceptances went unused.
+
+Text shall print notices on standard error. JSON shall include a
+`baseline_usage` array with `path`, `rule`, `occurrence` (the stored ID),
+`message`, `state` and `reason`. Omit exact accepted matches and occurrences
+outside the accepted set. Keep current findings, matching, exit status and
+baseline bytes unchanged. The notices describe the use of an acceptance.
+A change to the evidence can still leave the defect in place.
+
+- Report `unused` only when the complete, compatible check found no
+  candidate. Use the revision matcher's previous occurrence assessment,
+  then check dependencies across the run. A local built-in rule must need
+  no external service. Incomplete scopes, unread text and inline
+  directives can hide findings.
+- Report `unassessed` with a reason for other entries. Examples include
+  duplicate candidates, a changed evaluation identity, a disabled rule,
+  an unchecked path and a failed worker. A model can give different
+  judgments on identical inputs. A single clean answer cannot establish
+  absence. Document workers and project rules without comparable dependency
+  evidence also leave the entry unassessed.
+- Assess each covered scope even in a staged or filtered run. A file-set
+  rule can check a peer that the command did not name. A clean peer can
+  have only a collection record. Require the same complete membership,
+  effective policy, views, subject coverage and known dependencies for
+  collection, adapters and comparison. Ignore subject order. Reject suppressed or withheld
+  results. Check each member snapshot against its own run so authors
+  can change the bytes.
+
+The version-4 writer records a digest per eligible file-set rule with
+findings in `file_set_scopes`. This keeps clean peers out of the acceptance
+list. Missing digests preclude confirmation. The digest covers the whole
+rule, so changing one subject can leave another unassessed. As in
+[worker comparisons](rules.md#evidence-for-file-set-comparisons), we trust
+the worker's declarations. We cannot detect undeclared reads.
+
+Before retiring an entry, run the full policy with `--write-baseline` to
+a separate candidate file. Use `baseline-diff` to inspect every addition
+and removal before replacing the baseline. Generating a candidate can
+accept unrelated findings.
+
+### Why report unused entries this way?
+
+[ESLint bulk suppressions](https://eslint.org/docs/latest/use/suppressions)
+flag unused suppressions during lint and separate pruning from detection.
+Follow both choices so authors can review changes while the edit is fresh.
+Reject the default failing exit status because cleanup should not block
+a passing check. Reject file and rule counts because a replacement finding
+can hide a removal.
+
+[JetBrains Qodana](https://www.jetbrains.com/help/qodana/baseline.html)
+can include absent problems in a baseline run. Follow that distinction
+between old and current results. Reject an opt-in flag because the normal
+hook would stay silent. Its documentation does not establish how a failed
+peer or a variable judgment affects absence. Require affirmative coverage
+as in [saved comparisons](#verifying-a-file-set-fix).
+
+[Spacco, Hovemeyer and Pugh, MSR 2006](https://static.aminer.org/pdf/PDF/000/508/970/tracking_defect_warnings_across_versions.pdf)
+describe collisions between warning signatures. Follow their practice of
+tracking individual warnings. Reject occurrence order as a tie breaker
+across edits because deleting the first duplicate renumbers the rest.
+Their Java results do not measure accuracy for prose or model judgments.
+
 ## Reviewing stored baselines
 
 `baseline-diff OLD NEW [--output-format text|json]` shall compare two version-4
@@ -1022,7 +1089,10 @@ For example, suppose a file has one accepted dash and one new dash. If a
 link worker fails to start, report its error and the new dash.
 Show both dashes if the matcher can't tell them apart.
 
-A failure on the artifact shall still prevent claims of resolution there.
+A failure confined to one selected rule shall prevent claims of resolution
+for that rule. Independent completed rules on the same file can still
+establish absence. A failure outside the selection or a host stage failure
+prevents resolution across the artifact.
 A host stage failure, a failure outside the selection, an unresolved target
 or an input error shall block acceptance across the artifact. Explicit
 revisions shall still require complete selected scopes and no failures.

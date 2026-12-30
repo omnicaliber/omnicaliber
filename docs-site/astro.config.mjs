@@ -1,5 +1,6 @@
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
+import starlightLlmsTxt from 'starlight-llms-txt';
 
 export default defineConfig({
   site: 'https://www.omnicaliber.com',
@@ -9,6 +10,20 @@ export default defineConfig({
       title: 'OmniCaliber',
       description:
         'Check documents with local rules and optional model judgments.',
+      plugins: [
+        starlightLlmsTxt({
+          customSelectors: { all: ['.sl-anchor-link'] },
+          minify: { whitespace: false, details: false },
+          exclude: ['reference/rules'],
+          customSets: [
+            { label: 'Tutorials', paths: ['tutorials/**'] },
+            { label: 'How-to guides', paths: ['how-to/**'] },
+            { label: 'Reference', paths: ['reference/**'] },
+            { label: 'Explanation', paths: ['explanation/**'] },
+            { label: 'Experiments', paths: ['experiments/**'] },
+          ],
+        }),
+      ],
       social: [
         {
           icon: 'github',

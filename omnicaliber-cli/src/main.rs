@@ -70,7 +70,7 @@ use omnicaliber_core::{
         run_input::RunInput,
         run_results::{
             ArtifactReport, Condition, Failure, FileSetRecord, Notification, NotificationLevel,
-            OutcomeStatus, RunReport,
+            OutcomeStatus, RunReport, SelectionFailure,
         },
         views::skips_media,
     },
@@ -135,6 +135,8 @@ struct Arguments {
     local_test: bool,
     #[arg(skip)]
     preview: Option<Config>,
+    #[arg(skip)]
+    adr_summary: Option<Box<packs::Summary>>,
     /// Read rule configuration from a JSON or JSON5 file.
     #[arg(long, value_name = "FILE.json")]
     config: Option<PathBuf>,
@@ -144,6 +146,9 @@ struct Arguments {
     /// Estimate full base cost without host model calls. Warn over cap. Runs configured workers.
     #[arg(long, requires = "budget", conflicts_with_all = ["baseline", "write_baseline", "accounting_report"])]
     plan: bool,
+    /// Print compact base totals, price gaps and conditional stages. Omit --summary for the ledger.
+    #[arg(long, requires = "plan")]
+    summary: bool,
     /// Verify remote access and print JSON without checking files or calling providers.
     #[arg(long, value_parser = ["reader","publisher"], conflicts_with_all = ["plan","cache_only","enabled","files","files_from","accounting_report"])]
     cache_access: Option<String>,
@@ -753,16 +758,20 @@ async fn lint_once(
     if let (Some(path), Some(rows)) = (&args.save_run, &coverage) {
         run_diff::save(path, &finalized.report, &args, rows)?;
     }
-    let reporter_ok = args.plan
-        || args.cache_only
-        || write_aggregate(
-            &presentation,
-            Some(&host),
-            &finalized.report,
-            coverage.as_ref().filter(|_| args.rule_coverage),
-            args.installation.as_ref().map(|i| &i.provenance),
-        )
-        .await?;
+    let reporter_ok = if let Some(summary) = &args.adr_summary {
+        summary.print(&finalized.report)
+    } else {
+        args.plan
+            || args.cache_only
+            || write_aggregate(
+                &presentation,
+                Some(&host),
+                &finalized.report,
+                coverage.as_ref().filter(|_| args.rule_coverage),
+                args.installation.as_ref().map(|i| &i.provenance),
+            )
+            .await?
+    };
     write_accounting(
         &args,
         account.as_ref(),
@@ -771,6 +780,15 @@ async fn lint_once(
         host.view_cache(),
     )
     .await?;
+    finish_check(&args, &finalized, interrupted, reporter_ok)
+}
+
+fn finish_check(
+    args: &Arguments,
+    finalized: &omnicaliber_core::execution::sdk::FinalizedRun,
+    interrupted: bool,
+    reporter_ok: bool,
+) -> Result<u8, String> {
     if let Some(message) = &finalized.baseline_error {
         eprintln!("baseline: {message}");
     }
@@ -888,7 +906,7 @@ fn audit_comparison_files(
     let mut directories = std::collections::HashMap::new();
     for (source, options) in config.rule_option_sources(ID) {
         let prefix = source.map_or_else(String::new, |index| format!("overrides[{index}]."));
-        let pairs = match rules_engineering::comparison_paths(options) {
+        let (limit, pairs) = match rules_engineering::comparison_paths(options) {
             Ok(pairs) => pairs,
             Err(error) => {
                 notes.error(format!("{prefix}{ID}: {error}"));
@@ -936,11 +954,13 @@ fn audit_comparison_files(
                     match paths {
                         Err(error) => failure(pattern, error),
                         Ok(paths) if paths.is_empty() => failure(pattern, "no files match".into()),
-                        Ok(paths)
-                            if paths.len()
-                                > omnicaliber_core::execution::linked_source::MAX_LINKED_FILES =>
-                        {
-                            failure(pattern, "too many files".into());
+                        Ok(paths) if paths.len() > limit => {
+                            failure(
+                                pattern,
+                                omnicaliber_core::execution::linked_source::comparison_overflow(
+                                    pattern, limit, "files",
+                                ),
+                            );
                         }
                         Ok(paths) => {
                             for path in paths {
@@ -1275,6 +1295,25 @@ async fn write_aggregate(
     coverage: Option<&rule_coverage::Summary>,
     component: Option<&serde_json::Value>,
 ) -> Result<bool, String> {
+    if presentation.format.unwrap_or_default() == OutputFormat::Text
+        && let Some(notices) = report.baseline_usage()
+    {
+        for notice in notices {
+            use omnicaliber_core::execution::run_results::BaselineUsage;
+            let state = match notice.state {
+                BaselineUsage::Unused => "unused",
+                BaselineUsage::Unassessed => "unassessed",
+            };
+            eprintln!(
+                "baseline {state}: {}: {} [{}]: {} ({})",
+                escape_line(&notice.path),
+                escape_line(&notice.rule),
+                escape_line(&notice.occurrence),
+                escape_line(&notice.message),
+                notice.reason
+            );
+        }
+    }
     if let Some(rows) = coverage
         && presentation.format != Some(OutputFormat::Json)
     {
@@ -1621,6 +1660,34 @@ fn save_accounting(path: &std::path::Path, report: &str) -> io::Result<()> {
     Ok(())
 }
 
+fn encode_accounting(
+    report: &serde_json::Value,
+    accounting: &omnicaliber_core::accounting::Report,
+    summary: bool,
+) -> Result<String, String> {
+    if summary {
+        let workers = report
+            .get("unpriced_worker_rules")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([]));
+        let mut compact = serde_json::json!({
+            "summary": report["summary"],
+            "missing_prices": accounting.missing_prices,
+            "unpriced_worker_rules": workers,
+            "conditional_stages": report["conditional_stages"],
+            "detail": "Remove --summary for the full ledger"
+        });
+        if let Some(baseline) = report.get("git_baseline") {
+            compact["git_baseline"] = baseline.clone();
+            compact["optimization"] = report["optimization"].clone();
+        }
+        serde_json::to_string(&compact)
+    } else {
+        serde_json::to_string_pretty(report)
+    }
+    .map_err(|e| e.to_string())
+}
+
 async fn write_accounting(
     args: &Arguments,
     account: Option<&omnicaliber_core::accounting::Account>,
@@ -1708,7 +1775,7 @@ async fn write_accounting(
         {
             return remote_cache::defer(&args.pending_accounting, path, report);
         }
-        let encoded = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+        let encoded = encode_accounting(&report, &accounting, args.summary)?;
         if args.plan || ledger {
             println!("{encoded}");
             if invalid {
@@ -1738,6 +1805,7 @@ fn project_inputs(
 
 #[derive(Default)]
 struct GroupedErrors {
+    selections: BTreeMap<(String, String, String), String>,
     citations: BTreeMap<String, CitationGroup>,
     workers: BTreeMap<(String, String), WorkerGroup>,
 }
@@ -1869,6 +1937,24 @@ impl GroupedErrors {
     }
 
     fn collect(&mut self, file: &ArtifactReport, failure: &Failure) -> bool {
+        if let Some(SelectionFailure::Empty(selection)) = failure.selection_failure.as_deref() {
+            let key = (
+                selection.rule.to_string(),
+                selection.configuration.clone(),
+                selection.selector.clone(),
+            );
+            self.selections.entry(key).or_insert_with(|| {
+                let diagnostic = match &selection.file {
+                    Some(path) => format!(
+                        "{path}: {}: {failure} (configuration {:.12})",
+                        failure.subject, selection.configuration
+                    ),
+                    None => format!("Across the run: {failure}"),
+                };
+                format!("{diagnostic} (stop.status = \"{}\")", failure.status)
+            });
+            return true;
+        }
         if citation(failure) {
             self.citation_group(&failure.message)
                 .references
@@ -1933,6 +2019,7 @@ impl GroupedErrors {
                 }
                 message
             })
+            .chain(self.selections.into_values())
             .chain(
                 self.workers
                     .into_iter()
@@ -2596,6 +2683,34 @@ struct HookPaths {
     project: bool,
 }
 
+impl HookPaths {
+    fn filter(
+        &mut self,
+        args: &Arguments,
+        cwd: &std::path::Path,
+        config: &Config,
+        root: &std::path::Path,
+    ) -> Result<(), String> {
+        let ordinary = |path: &std::path::Path| {
+            path == std::path::Path::new(".")
+                || args.format.is_some()
+                || Format::from_path(path).is_some_and(|f| f.discovered() && f.is_text())
+        };
+        if self.files.iter().any(|path| !ordinary(path)) {
+            let scoped = config.clone().compile(&composition::registry()?, root)?;
+            let mut declared = scoped.text_input_filter(cwd, &args.selected);
+            self.files.retain(|path| {
+                ordinary(path)
+                    || declared(path).unwrap_or_else(|error| {
+                        self.notes.error(format!("{}: {error}", path.display()));
+                        false
+                    })
+            });
+        }
+        Ok(())
+    }
+}
+
 fn hook_paths(args: &mut Arguments) -> HookPaths {
     let mut hook = HookPaths::default();
     if !args.pre_commit {
@@ -2621,10 +2736,7 @@ fn hook_paths(args: &mut Arguments) -> HookPaths {
                 hook.project = true;
                 hook.files.push(path.clone());
             }
-            Ok(meta) if meta.is_file()
-                && (args.format.is_some()
-                    || Format::from_path(path.as_path()).is_some_and(|f| f.discovered() && f.is_text())) =>
-            {
+            Ok(meta) if meta.is_file() => {
                 hook.files.push(if inputs::is_stdin(path) {
                     PathBuf::from("./-")
                 } else {
@@ -2649,7 +2761,7 @@ fn hook_paths(args: &mut Arguments) -> HookPaths {
 fn prepare_inputs(
     args: &Arguments,
     cwd: &std::path::Path,
-    hook: HookPaths,
+    mut hook: HookPaths,
 ) -> Result<PreparedInputs, String> {
     let mut loaded = None;
     if !args.local_test
@@ -2660,7 +2772,6 @@ fn prepare_inputs(
     }
     let strict = args.error_on.contains(&DiscoveryWarning::UnmatchedOverride);
     let mut override_inventory = None;
-    let mut discovery_notes = hook.notes;
     let literal_only = args.files_from.is_some() || (args.pre_commit && !hook.project);
     let mut inputs = if strict
         || args.pre_commit
@@ -2669,6 +2780,7 @@ fn prepare_inputs(
     {
         let (config, root) = read_config(args)?;
         let files = if args.pre_commit {
+            hook.filter(args, cwd, &config, &root)?;
             &hook.files
         } else {
             &args.files
@@ -2702,7 +2814,7 @@ fn prepare_inputs(
             let mut discovered = discovery::resolve(files, &filters, cwd)?;
             if !config.overrides.is_empty()
                 && discovered.errors.is_empty()
-                && !discovery_notes.traversal_failed()
+                && !hook.notes.traversal_failed()
             {
                 override_inventory =
                     override_paths(args, whole_project, &root, &filters, cwd, &mut discovered);
@@ -2711,9 +2823,9 @@ fn prepare_inputs(
         };
         loaded = Some((config, root));
         for error in discovered.errors {
-            discovery_notes.error(error);
+            hook.notes.error(error);
         }
-        discovery_notes.record_links(
+        hook.notes.record_links(
             discovered.links,
             args.error_on.contains(&DiscoveryWarning::SkippedSymlink),
         );
@@ -2736,12 +2848,12 @@ fn prepare_inputs(
     let named_keys = named_input_keys(args, &inputs);
     let mut seen = HashSet::new();
     inputs.retain(|input| seen.insert(input.key().to_owned()));
-    if !discovery_notes.failed() {
+    if !hook.notes.failed() {
         validate_baseline_output(args, &inputs, cwd)?;
     }
     Ok(PreparedInputs {
         named_keys,
-        discovery_notes,
+        discovery_notes: hook.notes,
         inputs,
         loaded,
         override_inventory,
@@ -3125,7 +3237,7 @@ mod tests {
             rows.join("\n"),
             r"omnicaliber
 omnicaliber baseline-diff <old> <new> output-format=text|json
-omnicaliber check <files> accounting-report base baseline budget cache-access=reader|publisher cache-diagnostics cache-dir cache-namespace cache-only cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override|missing-comparison-file estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet require-remote rule rule-coverage sandbox-only save-run selection=strict|configured show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds worker-cache worker-cache-scope worktree-cache write-baseline
+omnicaliber check <files> accounting-report base baseline budget cache-access=reader|publisher cache-diagnostics cache-dir cache-namespace cache-only cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override|missing-comparison-file estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet require-remote rule rule-coverage sandbox-only save-run selection=strict|configured show-low-confidence summary trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds worker-cache worker-cache-scope worktree-cache write-baseline
 omnicaliber component-host
 omnicaliber describe <files> check-guidance config format no-ignore output-format=json|text|markdown|guidance rule
 omnicaliber mcp allow-config-commands budget cache-dir cache-namespace cache-ttl-seconds env-file no-cache no-env-file root
@@ -3133,14 +3245,14 @@ omnicaliber pack
 omnicaliber pack init <id> approve records section tag
 omnicaliber pack inspect <id> approve records section tag
 omnicaliber pack list
-omnicaliber pack try <id> approve records section tag
+omnicaliber pack try <id> approve full-excerpts records section summary tag
 omnicaliber plugin
 omnicaliber plugin add <repository> approve export tag
 omnicaliber plugin browser-plan <capture> config rule
 omnicaliber plugin fetch from locked
 omnicaliber plugin inspect
 omnicaliber plugin preview-declarations <file> config
-omnicaliber plugin preview-view <binding> <role> config
+omnicaliber plugin preview-view <binding> <role> config summary
 omnicaliber plugin read-source <fetcher> <url> config enumerate
 omnicaliber plugin test-component <manifest> <files> output-format=text|json|sarif
 omnicaliber plugin test-suite <suites> cache-dir case list no-cache

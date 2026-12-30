@@ -8,7 +8,7 @@ use super::{
     views::{self, Inapplicable},
 };
 use crate::{
-    config::{PathSelection, Selected},
+    config::{PathSelection, ScopedConfig, Selected},
     formats::Format,
     plugins::{FileSetRule, Host},
     rule_id::RuleId,
@@ -34,6 +34,56 @@ pub struct CheckRules {
     pub rules: Selected,
     /// The rules that can't.
     pub skipped: Vec<Inapplicable>,
+}
+
+fn text_owners<'a>(
+    checkout: &'a Checkout,
+    input: &RunInput,
+    rules: &Selected,
+    eligible: bool,
+) -> impl Fn(&Rule) -> bool + use<'a> {
+    let reader = input
+        .path()
+        .filter(|_| {
+            eligible
+                && rules
+                    .builtin
+                    .iter()
+                    .any(|rule| !rule.text_inputs().is_empty())
+        })
+        // A path outside this checkout cannot claim a rule-local reader.
+        .and_then(|path| checkout.reader(path, input.display(), Format::Text).ok());
+    move |rule| {
+        reader.as_ref().is_some_and(|reader| {
+            rule.text_inputs()
+                .iter()
+                .any(|name| name == reader.inputs().path)
+        })
+    }
+}
+
+impl ScopedConfig {
+    /// Match explicit files against the selected rules' exact text inputs.
+    /// Reuse the checkout and effective rules across a batch of paths.
+    ///
+    /// # Errors
+    /// The predicate reports invalid path overrides or rule options.
+    pub fn text_input_filter<'a>(
+        &'a self,
+        cwd: &'a std::path::Path,
+        selected: &'a [String],
+    ) -> impl FnMut(&std::path::Path) -> Result<bool, String> + 'a {
+        let checkout = Checkout::new(cwd.to_owned());
+        let mut select = self.plan_selections(selected, true);
+        move |path| {
+            let input = RunInput::file(cwd, path);
+            let rules = select(input.path())?.rules;
+            Ok(rules
+                .builtin
+                .iter()
+                .any(text_owners(&checkout, &input, &rules, true)))
+        }
+    }
 }
 
 impl Host {
@@ -95,27 +145,16 @@ impl Host {
             fields,
             disabled,
         } = select(path)?;
-        let reader = path
-            .filter(|_| matches!(format, Err(_) | Ok(Format::Text | Format::Configured(_))))
-            .filter(|_| {
-                rules
-                    .builtin
-                    .iter()
-                    .any(|rule| !rule.text_inputs().is_empty())
-            })
-            // A path outside this checkout cannot claim a rule-local reader.
-            .and_then(|path| checkout.reader(path, input.display(), Format::Text).ok());
-        let owns = |rule: &Rule| {
-            reader.as_ref().is_some_and(|reader| {
-                rule.text_inputs()
-                    .iter()
-                    .any(|name| name == reader.inputs().path)
-            })
-        };
+        let owns = text_owners(
+            checkout,
+            input,
+            &rules,
+            matches!(format, Err(_) | Ok(Format::Text | Format::Configured(_))),
+        );
         let fallback = format.is_err()
             && self.named_format.is_none()
             && path.is_some_and(|path| self.unrecognized(path))
-            && rules.builtin.iter().any(owns);
+            && rules.builtin.iter().any(&owns);
         let format = match format {
             Ok(format) => format,
             Err(_) if fallback => Format::Text,

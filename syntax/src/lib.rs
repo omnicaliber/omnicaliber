@@ -7,6 +7,7 @@ mod comments;
 mod declarations;
 mod embedded;
 mod literals;
+mod members;
 mod rustdoc;
 mod typescript;
 
@@ -22,6 +23,7 @@ pub use embedded::{
     is_complete_javascript, javascript_trivia_only,
 };
 pub use literals::{Value, canonical_decimal};
+pub use members::{Member, rust_members};
 pub use rustdoc::{Documentation, Owner, rust_documentation};
 
 use std::path::Path;

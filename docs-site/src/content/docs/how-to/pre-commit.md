@@ -310,6 +310,17 @@ require more programs.
 
 The hook also checks hidden files, such as the files in `.github`.
 
+<!-- TODO(release:0.22.0): Verify that staged checks accept exact text paths. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release skips these paths, [build the CLI from `main`](/how-to/build-cli/).
+
+A rule can also specify the exact path of a text file.
+For example, if an `omnicaliber/name-sets` comparison specifies `.env.example`, stage only that file.
+The hook compares it with the unchanged file on the other side.
+Exclusions still apply.
+This exception does not change how the CLI searches directories.
+
 The hook stops the commit if a rule applies to a file but the CLI cannot read the
 file. For example, a rule that reads JSON data cannot read a file with comments,
 such as `.vscode/settings.json`. A rule that reads YAML data cannot read a file with

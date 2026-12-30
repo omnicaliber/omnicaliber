@@ -31,7 +31,7 @@ fn scan(dir: &TempDir, paths: &[&str], options: &Value, code: i32) -> Value {
 fn run_config(dir: &TempDir, paths: &[&str], config: &Value, flags: &[&str], code: i32) -> Value {
     fs::write(dir.path().join("omnicaliber.json"), config.to_string()).unwrap();
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
-    cmd.current_dir(dir.path()).kill_on_drop(true).arg("check");
+    cmd.current_dir(dir.path()).arg("check");
     cmd.args(flags);
     if paths != ["."] && flags.is_empty() {
         cmd.arg("--pre-commit");
@@ -44,6 +44,12 @@ fn run_config(dir: &TempDir, paths: &[&str], config: &Value, flags: &[&str], cod
         "--",
     ])
     .args(paths);
+    let out = run(&mut cmd, code);
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn run(cmd: &mut tokio::process::Command, code: i32) -> std::process::Output {
+    cmd.kill_on_drop(true);
     let out = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -51,11 +57,11 @@ fn run_config(dir: &TempDir, paths: &[&str], config: &Value, flags: &[&str], cod
         .block_on(async {
             tokio::time::timeout(Duration::from_secs(30), cmd.output())
                 .await
-                .unwrap_or_else(|_| panic!("timed out checking {paths:?}"))
+                .unwrap_or_else(|_| panic!("timed out running {cmd:?}"))
                 .unwrap()
         });
     assert_eq!(out.status.code(), Some(code), "{out:?}");
-    serde_json::from_slice(&out.stdout).unwrap()
+    out
 }
 
 #[test]
@@ -420,6 +426,7 @@ fn project_lock_compares_the_unique_resolution_from_either_member() {
         );
     }
     fs::write(&path, source.replace("0.17.0", "0.16.0")).unwrap();
+    run_config(&dir, &[lock], &config, &[], 1);
     for member in [PROJECT, lock] {
         let report = explicit(member, 1);
         assert!(
@@ -482,29 +489,20 @@ fn lock_only_edits_compare_resolved_packages_and_keep_peer_evidence() {
     }
 }
 
-#[tokio::test]
-async fn explain_example_runs_as_written() {
+#[test]
+fn explain_example_runs_as_written() {
     let dir = tempfile::tempdir().unwrap();
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
-    cmd.current_dir(dir.path()).kill_on_drop(true).args([
-        "rule",
-        "explain",
-        "omnicaliber/version-pins",
-    ]);
-    let output = tokio::time::timeout(Duration::from_secs(30), cmd.output())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(output.status.success());
+    cmd.current_dir(dir.path())
+        .args(["rule", "explain", "omnicaliber/version-pins"]);
+    let output = run(&mut cmd, 0);
     let help = String::from_utf8(output.stdout).unwrap();
     assert!(help.contains(r#""groups": [[".pre-commit-config.yaml", "rules.py"]]"#));
     let config: Value =
         serde_json::from_str(help.lines().find(|line| line.starts_with('{')).unwrap()).unwrap();
     fs::write(dir.path().join(HOOK), hook("v0.17.0")).unwrap();
     fs::write(dir.path().join("rules.py"), script("0.16.0")).unwrap();
-    let report = tokio::task::spawn_blocking(move || run_config(&dir, &[HOOK], &config, &[], 1))
-        .await
-        .unwrap();
+    let report = run_config(&dir, &[HOOK], &config, &[], 1);
     assert!(
         findings(&report)
             .iter()
@@ -557,4 +555,68 @@ fn baseline_accepts_each_checked_anchor_of_a_shared_mismatch() {
         let report = run_config(&dir, paths, &config, &["--baseline", "base.json"], 0);
         assert!(findings(&report).is_empty(), "{report}");
     }
+}
+
+#[test]
+fn clean_policy_requires_a_matching_pin_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let rule = "omnicaliber/version-pins";
+    let config =
+        json!({"rules":{(rule):{"enabled":true,"options":{"groups":[[HOOK,PROJECT,"uv.lock"]]}}}});
+    run(
+        tokio::process::Command::new("git")
+            .current_dir(root)
+            .args(["init", "-q"]),
+        0,
+    );
+    fs::create_dir(root.join("nested")).unwrap();
+    let case = |suite: &str, path: &str, version: &str, code| {
+        let spec = json!({"config":"config.json","cases":[{
+            "name":"pins","rules":[rule],"path":path,
+            "files":[
+                {"path":path,"text":hook("v1.2.3")},
+                {"path":PROJECT,"text":"[project]\ndependencies=['omnicaliber-worker==1.2.3']"},
+                {"path":"uv.lock","text":format!("[[package]]\nname='omnicaliber-worker'\nversion='{version}'\n")}
+            ],
+            "expect":[{"rule":rule,"lines":[]}]
+        }]});
+        fs::write(
+            root.join(suite).with_file_name("config.json"),
+            config.to_string(),
+        )
+        .unwrap();
+        fs::write(root.join(suite), spec.to_string()).unwrap();
+        let out = run(
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(root)
+                .args(["test", "--verbose", suite]),
+            code,
+        );
+        String::from_utf8([out.stdout, out.stderr].concat()).unwrap()
+    };
+    case("suite.json", HOOK, "1.2.3", 0);
+    let stale = case("suite.json", HOOK, "1.2.4", 1);
+    assert!(stale.contains("OmniCaliber pins disagree"), "{stale}");
+    for (suite, path) in [("nested/suite.json", HOOK), ("suite.json", "other.yaml")] {
+        let log = case(suite, path, "1.2.4", 1);
+        assert!(
+            log.contains("no confirmed targets (no pin group for this path)"),
+            "{log}"
+        );
+    }
+}
+
+#[test]
+fn unrelated_yaml_has_empty_pin_coverage() {
+    let dir = tempfile::tempdir().unwrap();
+    let rule = "omnicaliber/version-pins";
+    let config = common::only(json!({"rules":{(rule):{"enabled":true}}}));
+    fs::write(dir.path().join("other.yaml"), hook("v1.2.3")).unwrap();
+    let report = run_config(&dir, &["other.yaml"], &config, &["--rule-coverage"], 0);
+    assert!(findings(&report).is_empty(), "{report}");
+    let row = &report["rule_coverage"][rule];
+    assert_eq!(row["status"], "empty", "{row}");
+    assert_eq!(row["empty"], 1);
+    assert_eq!(row["completed"], 0);
 }

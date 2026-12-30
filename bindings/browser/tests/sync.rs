@@ -259,3 +259,29 @@ fn loaded_group_includes_the_checked_member() -> Result<(), String> {
     assert_eq!(checks(&result), ["missing-name"], "{result}");
     Ok(())
 }
+
+#[test]
+fn loaded_groups_count_the_checked_member_once_and_bound_peer_reads() -> Result<(), String> {
+    let config = r#"{"rules":{"omnicaliber/name-sets":{"options":{"max_files":64,"comparisons":[{
+        "left":{"file":"index.md","select":{"pattern":"(beta)"}},
+        "relation":"equal",
+        "right":{"file":"docs/*.md","select":{"pattern":"(beta)"}}
+    }]}}}}"#;
+    let mut input = options("docs/00.md", &[("index.md", "beta")]);
+    for i in 0..64 {
+        input.files.insert(format!("docs/{i:02}.md"), String::new());
+    }
+    input.files.insert("docs/63.md".into(), "beta".into());
+    let result = lint_json("", config, &input)?;
+    assert_eq!(result["coverage"][0]["status"], "completed", "{result}");
+    assert!(checks(&result).is_empty(), "{result}");
+    input.files.remove("docs/00.md");
+    input.files.insert("docs/64.md".into(), String::new());
+    let result = lint_json("", config, &input)?;
+    assert!(
+        result["errors"].to_string().contains("limit 64"),
+        "{result}"
+    );
+    assert!(checks(&result).is_empty(), "{result}");
+    Ok(())
+}

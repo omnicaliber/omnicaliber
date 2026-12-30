@@ -1,6 +1,7 @@
 //! Software engineering rules for decisions, tasks and synchronized source.
 pub mod evaluation;
 mod generated_registry;
+mod member_names;
 mod name_sets;
 mod stale_adr_reference;
 mod sync;

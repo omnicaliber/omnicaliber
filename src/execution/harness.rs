@@ -9,8 +9,7 @@ use crate::execution::run::{
 };
 use crate::execution::run_input::RunInput;
 use crate::execution::run_results::{
-    ArtifactReport, Completion, Diagnostic, Failure, FileSetMember, FileSetRecord, OutcomeStatus,
-    RunReport,
+    ArtifactReport, Completion, Diagnostic, FileSetMember, FileSetRecord, OutcomeStatus, RunReport,
 };
 use crate::plugins::{Cancellation, Host};
 use crate::rule_services::{RuleService, RuleServices};
@@ -92,137 +91,197 @@ impl ExpectedStop {
         Ok(())
     }
 
-    /// Describe the expected outcome when the case fails.
-    #[must_use]
-    pub fn mismatch(&self, report: &RunReport) -> String {
+    fn description(&self) -> String {
         let scope = match (&self.set, &self.member, &self.input, &self.target) {
             (Some(set), Some(path), _, _) => format!(" set {set} member {}", path.display()),
             (_, _, Some(input), Some(target)) => format!(" input {input} target {target}"),
             _ if self.status == StopStatus::Incomplete => " comparison".into(),
             _ => String::new(),
         };
-        let mut details = vec![format!(
+        format!(
             "expected {} {:?}{scope} with reason containing {:?}",
             self.rule, self.status, self.reason_contains
-        )];
-        for record in report.file_sets() {
-            for reason in &record.comparison_errors {
-                details.push(format!(
-                    "actual {} Incomplete comparison with reason {reason:?}",
-                    record.rule
-                ));
-            }
-            for (name, member, reason) in member_errors(record) {
-                details.push(format!(
-                    "actual {} Incomplete set {name} member {} with reason {reason:?}",
-                    record.rule, member.path
-                ));
-            }
-        }
-        details.push(format!("run completion: {:?}", report.completion()));
-        details.join("; ")
+        )
     }
 
-    /// Match the sole cause of a partial report, including every member of a comparison.
+    fn accepts(&self, actual: &Interruption<'_>) -> bool {
+        self.rule == actual.rule
+            && self.status == actual.status
+            && self
+                .set
+                .as_deref()
+                .zip(self.member.as_deref().map(member_path))
+                == actual.member
+            && self.input.as_deref().zip(self.target.as_deref()) == actual.target
+            && actual.reason.contains(&self.reason_contains)
+    }
+
+    /// Report unmatched expectations and interruptions, including errors outside the fixture.
     #[must_use]
-    pub fn matches(&self, report: &RunReport, fixture: Option<&Path>) -> bool {
-        let mut matched = false;
+    pub fn compare(expected: &[Self], report: &RunReport, fixture: Option<&Path>) -> Vec<String> {
+        if expected.is_empty() {
+            return Vec::new();
+        }
+        let mut errors = Vec::new();
+        let mut actual = Vec::new();
         for record in report.file_sets().iter().filter(|r| !r.failures.is_empty()) {
-            if matched
-                || record.rule.as_str() != self.rule
-                || record.failures.len() != 1
-                || self.status != StopStatus::Incomplete
-            {
-                return false;
-            }
-            if self.member.is_none() {
-                let [reason] = record.comparison_errors.as_slice() else {
-                    return false;
-                };
-                if !record.sets.values().all(|set| set.complete)
-                    || !reason.contains(&self.reason_contains)
-                {
-                    return false;
+            let rule = record.rule.as_str();
+            let mut collection = false;
+            for (name, member, reason) in member_errors(record) {
+                collection = true;
+                if member.collection_errors.is_empty() {
+                    errors.push(format!(
+                        "unexpected {rule} set {name} member {}: {reason}",
+                        member.path
+                    ));
                 }
-                matched = true;
-                continue;
+                for reason in &member.collection_errors {
+                    actual.push(Interruption {
+                        rule,
+                        status: StopStatus::Incomplete,
+                        reason,
+                        member: Some((name, member_path(Path::new(&member.path)))),
+                        target: None,
+                    });
+                }
             }
-            let mut errors = member_errors(record);
-            let Some((name, member, reason)) = errors.next() else {
-                return false;
-            };
-            if errors.next().is_some()
-                || !member.single_error
-                || self.set.as_deref() != Some(name)
-                || self.member.as_deref().map(member_path)
-                    != Some(member_path(Path::new(&member.path)))
-                || !reason.contains(&self.reason_contains)
+            // The report summarizes all collection gaps in one failure.
+            if record.failures.len() != usize::from(collection) + record.comparison_errors.len()
+                || (!collection && record.sets.values().any(|set| !set.complete))
             {
-                return false;
+                errors.push(format!(
+                    "unexpected {rule} failures: {}",
+                    record.failures.join("; ")
+                ));
             }
-            matched = true;
+            for reason in &record.comparison_errors {
+                actual.push(Interruption {
+                    rule,
+                    status: StopStatus::Incomplete,
+                    reason,
+                    member: None,
+                    target: None,
+                });
+            }
         }
         for file in report.artifacts().iter().filter(|f| !f.is_complete()) {
-            if file
+            let start = actual.len();
+            if fixture == Some(Path::new(file.path())) {
+                collect_file(file, &mut actual, &mut errors);
+            } else if !file.failures().is_empty() || !file.outcomes().is_empty() {
+                errors.push(format!(
+                    "unexpected failure outside fixture: {}",
+                    file.path()
+                ));
+            }
+            for input in file.inputs().values().flat_map(|m| m.values()) {
+                if let Some(reason) = &input.error {
+                    errors.push(format!("unexpected input error: {reason}"));
+                }
+            }
+            for id in file
                 .selected()
                 .iter()
-                .any(|id| id.as_str() != self.rule && !file.completed().contains(id))
+                .filter(|id| !file.completed().contains(id))
             {
-                return false;
+                if !actual[start..].iter().any(|a| a.rule == id.as_str())
+                    && !report
+                        .file_sets()
+                        .iter()
+                        .any(|r| &r.rule == id && !r.failures.is_empty())
+                {
+                    errors.push(format!("unexpected unfinished {id} on {}", file.path()));
+                }
             }
-            if matched
-                && self.status == StopStatus::Incomplete
-                && file.failures().is_empty()
-                && file.unresolved().is_empty()
-            {
-                continue;
-            }
-            if matched || fixture != Some(Path::new(file.path())) || !self.matches_file(file) {
-                return false;
-            }
-            matched = true;
         }
-        matched
+        let mut owners = vec![None; actual.len()];
+        for (index, stop) in expected.iter().enumerate() {
+            if !assign(index, &mut owners, |i, j| expected[i].accepts(&actual[j])) {
+                errors.push(stop.description());
+            }
+        }
+        if !errors.is_empty() || owners.contains(&None) {
+            for (stop, owner) in actual.iter().zip(owners) {
+                if owner.is_none() {
+                    errors.push(format!("unexpected stop: {stop}"));
+                } else if stop.status == StopStatus::Incomplete {
+                    errors.push(stop.to_string());
+                }
+            }
+            errors.push(format!("run completion: {:?}", report.completion()));
+        }
+        errors
     }
+}
 
-    fn matches_file(&self, file: &ArtifactReport) -> bool {
-        let status = match self.status {
-            StopStatus::Failed => OutcomeStatus::Failed,
-            StopStatus::Inconclusive => OutcomeStatus::Inconclusive,
-            StopStatus::Incomplete => return false,
-        };
-        if file
-            .inputs()
-            .values()
-            .flat_map(|m| m.values())
-            .any(|source| source.error.is_some())
+struct Interruption<'a> {
+    rule: &'a str,
+    status: StopStatus,
+    reason: &'a str,
+    member: Option<(&'a str, &'a Path)>,
+    target: Option<(&'a str, &'a str)>,
+}
+
+impl std::fmt::Display for Interruption<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "actual {} {:?}", self.rule, self.status)?;
+        if let Some((set, path)) = self.member {
+            write!(f, " set {set} member {}", path.display())?;
+        } else if let Some((input, target)) = self.target {
+            write!(f, " input {input} target {target}")?;
+        } else if self.status == StopStatus::Incomplete {
+            write!(f, " comparison")?;
+        }
+        write!(f, " with reason {:?}", self.reason)
+    }
+}
+
+fn collect_file<'a>(
+    file: &'a ArtifactReport,
+    actual: &mut Vec<Interruption<'a>>,
+    errors: &mut Vec<String>,
+) {
+    let status = |value| match value {
+        OutcomeStatus::Failed => StopStatus::Failed,
+        OutcomeStatus::Inconclusive => StopStatus::Inconclusive,
+    };
+    let mut failures: Vec<_> = file.failures().iter().collect();
+    for outcome in file.outcomes() {
+        // A fact worker repeats each target outcome as a rule failure.
+        let message = format!("{}: {}: {}", outcome.target, outcome.status, outcome.reason);
+        if let Some(index) = failures.iter().position(|f| {
+            !f.returned
+                && f.rule_id() == Some(&outcome.rule)
+                && f.status == outcome.status
+                && f.message == message
+        }) {
+            failures.remove(index);
+        }
+        actual.push(Interruption {
+            rule: outcome.rule.as_str(),
+            status: status(outcome.status),
+            reason: &outcome.reason,
+            member: None,
+            target: Some((&outcome.input, &outcome.target)),
+        });
+    }
+    for failure in failures {
+        if let Some(rule) = failure.rule_id()
+            && (failure.returned || rule.as_str().starts_with("omnicaliber/"))
         {
-            return false;
+            actual.push(Interruption {
+                rule: rule.as_str(),
+                status: status(failure.status),
+                reason: &failure.message,
+                member: None,
+                target: None,
+            });
+        } else {
+            errors.push(format!(
+                "unexpected {}: {}",
+                failure.subject, failure.message
+            ));
         }
-        let matches_rule = |f: &Failure| {
-            f.rule_id().is_some_and(|id| id.as_str() == self.rule) && f.status == status
-        };
-        if let [outcome] = file.outcomes() {
-            // A worker can also report the same target as a rule failure.
-            return outcome.rule.as_str() == self.rule
-                && outcome.status == status
-                && self.input.as_ref() == Some(&outcome.input)
-                && self.target.as_ref() == Some(&outcome.target)
-                && outcome.reason.contains(&self.reason_contains)
-                && match file.failures() {
-                    [] => true,
-                    [f] => matches_rule(f) && file.unresolved().is_empty(),
-                    _ => false,
-                };
-        }
-        let [failure] = file.failures() else {
-            return false;
-        };
-        self.input.is_none()
-            && file.outcomes().is_empty()
-            && matches_rule(failure)
-            && (failure.returned || self.rule.starts_with("omnicaliber/"))
-            && failure.message.contains(&self.reason_contains)
     }
 }
 
@@ -918,11 +977,13 @@ impl Suite {
         let outcome = run.check(|_, _| Ok(())).await?;
         *evaluation = require_complete(&outcome.report).err();
         if let Some(stop) = &case.stop {
-            if !stop.matches(
+            let errors = ExpectedStop::compare(
+                std::slice::from_ref(stop),
                 &outcome.report,
                 case.files.is_none().then_some(fixtures[0].path.as_path()),
-            ) {
-                return Err(stop.mismatch(&outcome.report));
+            );
+            if !errors.is_empty() {
+                return Err(errors.join("; "));
             }
             if let Some(detail) = evaluation {
                 *detail = format!("expected stop: {detail}");
@@ -1252,7 +1313,7 @@ fn is_below(path: &Path) -> bool {
 }
 
 // A broad expectation can take the only match for a later code or message.
-// Search for a free finding, then move earlier matches along that path.
+// Search for a free match, then move earlier matches along that path.
 fn assign(
     start: usize,
     owners: &mut [Option<usize>],

@@ -29,7 +29,16 @@ pub(crate) enum Command {
     Inspect(Mapping),
     /// Run the selected rules without reading project configuration.
     #[command(after_help = examples("try", r#" --approve "$DIGEST""#))]
-    Try(Mapping),
+    Try {
+        #[command(flatten)]
+        mapping: Mapping,
+        /// For adr@1, list selected headings, excerpts, missing sections and problems.
+        #[arg(long)]
+        summary: bool,
+        /// Print the entire selected section in the summary.
+        #[arg(long, requires = "summary")]
+        full_excerpts: bool,
+    },
     /// Create project files without overwriting existing policy.
     #[command(after_help = examples("init", r#" --approve "$DIGEST""#))]
     Init(Mapping),
@@ -129,15 +138,23 @@ fn bundled(mapping: &Mapping) -> Result<Snapshot, String> {
     if mapping.approve.is_some() {
         return Err("--approve requires a local JSON file or GitHub URL. Omit it for adr@1".into());
     }
-    let sections = if mapping.sections.is_empty() {
-        vec!["Context".into(), "Decision".into(), "Consequences".into()]
-    } else {
-        mapping.sections.clone()
-    };
+    let sections = section_names(mapping);
     decisions(
         mapping.records.as_deref().unwrap_or("docs/decisions"),
         &sections,
     )
+}
+
+fn section_names(mapping: &Mapping) -> Vec<String> {
+    if mapping.sections.is_empty() {
+        vec!["Context".into(), "Decision".into(), "Consequences".into()]
+    } else {
+        mapping
+            .sections
+            .iter()
+            .map(|name| name.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect()
+    }
 }
 
 fn prepare_adr_preview(
@@ -167,19 +184,7 @@ fn prepare_adr_preview(
     Ok(selected)
 }
 
-pub(crate) async fn run(command: Command) -> Result<u8, String> {
-    let (Command::Inspect(mapping) | Command::Try(mapping) | Command::Init(mapping)) = &command
-    else {
-        println!("{}", json!([description()]));
-        return Ok(0);
-    };
-    let snapshot = if mapping.id == ID {
-        bundled(mapping)?
-    } else {
-        github::resolve(mapping, matches!(command, Command::Init(_)))
-            .await
-            .map_err(|e| format!("{e:#}"))?
-    };
+fn check_arguments(snapshot: &Snapshot) -> Result<crate::Arguments, String> {
     if let Some(pattern) = snapshot.files.get(1) {
         for directory in Path::new(pattern).ancestors().skip(1) {
             if directory.is_symlink() {
@@ -190,7 +195,7 @@ pub(crate) async fn run(command: Command) -> Result<u8, String> {
             }
         }
     }
-    let mut args = crate::Arguments::try_parse_from(
+    crate::Arguments::try_parse_from(
         [
             "check",
             "--no-env-file",
@@ -202,7 +207,27 @@ pub(crate) async fn run(command: Command) -> Result<u8, String> {
         .into_iter()
         .chain(snapshot.files.iter().map(String::as_str)),
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())
+}
+
+pub(crate) async fn run(command: Command) -> Result<u8, String> {
+    let (Command::Inspect(mapping) | Command::Try { mapping, .. } | Command::Init(mapping)) =
+        &command
+    else {
+        println!("{}", json!([description()]));
+        return Ok(0);
+    };
+    if mapping.id != ID && matches!(command, Command::Try { summary: true, .. }) {
+        return Err("--summary applies only to bundled adr@1".into());
+    }
+    let snapshot = if mapping.id == ID {
+        bundled(mapping)?
+    } else {
+        github::resolve(mapping, matches!(command, Command::Init(_)))
+            .await
+            .map_err(|e| format!("{e:#}"))?
+    };
+    let mut args = check_arguments(&snapshot)?;
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let config: crate::Config =
         serde_json::from_value(snapshot.config.clone()).map_err(|e| e.to_string())?;
@@ -210,7 +235,12 @@ pub(crate) async fn run(command: Command) -> Result<u8, String> {
         .clone()
         .compile(&crate::composition::registry()?, &cwd)?;
     args.preview = Some(config);
-    if matches!(command, Command::Try(_)) {
+    if let Command::Try {
+        summary,
+        full_excerpts,
+        ..
+    } = &command
+    {
         if snapshot.project.is_null() {
             return Box::pin(crate::lint(args)).await;
         }
@@ -223,6 +253,18 @@ pub(crate) async fn run(command: Command) -> Result<u8, String> {
         args.project = Some(file.path().to_owned());
         if mapping.id == ID {
             let selected = prepare_adr_preview(&mut args, &cwd, &snapshot.files[1])?;
+            if *summary {
+                args.adr_summary = Some(Box::new(Summary {
+                    directory: mapping
+                        .records
+                        .clone()
+                        .unwrap_or_else(|| "docs/decisions".into()),
+                    records: omnicaliber_core::config::compile_pattern(&snapshot.files[1])?
+                        .compile_matcher(),
+                    names: section_names(mapping),
+                    full: *full_excerpts,
+                }));
+            }
             return Box::pin(crate::lint_prepared(args, selected, cwd)).await;
         }
         return Box::pin(crate::lint(args)).await;
@@ -291,5 +333,148 @@ impl Snapshot {
                 .map_err(|e| format!("cannot create {name}: {e}"))?;
         }
         Ok(())
+    }
+}
+
+pub(crate) struct Summary {
+    records: globset::GlobMatcher,
+    directory: String,
+    names: Vec<String>,
+    full: bool,
+}
+
+impl Summary {
+    pub(crate) fn print(&self, report: &crate::RunReport) -> bool {
+        let mut records = Vec::new();
+        let mut problems = Vec::new();
+        let mut ok = true;
+        let mut truncated = false;
+        for artifact in report.artifacts() {
+            let path = artifact.path();
+            if self.records.is_match(path) {
+                let mut row = json!({"path":path, "complete":artifact.is_complete()});
+                match artifact
+                    .snapshot()
+                    .as_ref()
+                    .ok_or_else(|| "no checked snapshot".to_owned())
+                    .and_then(|snapshot| self.sections(path, snapshot))
+                {
+                    Ok((sections, clipped)) => {
+                        truncated |= clipped;
+                        row["sections"] = sections;
+                    }
+                    Err(error) => {
+                        ok = false;
+                        row["complete"] = false.into();
+                        row["error"] = error.into();
+                    }
+                }
+                records.push(row);
+            }
+            for finding in artifact.findings() {
+                problems
+                    .push(json!({"path":path,"rule":finding.rule_id,"message":finding.message}));
+            }
+            for failure in artifact.failures() {
+                problems.push(json!({"path":path,"error":failure.message}));
+            }
+            for error in artifact.execution_errors() {
+                problems.push(json!({"path":path,"error":error.message}));
+            }
+        }
+        if records.is_empty() {
+            ok = false;
+            problems.push(json!({"error":"no decision record in the check report"}));
+        }
+        let mut result = json!({"complete":ok && report.exit_code()!=2,
+            "records":records,"problems":problems,"command":report.command(),
+            "detail":"Remove --summary for the check report"});
+        if truncated {
+            let mut command = [
+                "omnicaliber",
+                "pack",
+                "try",
+                ID,
+                "--summary",
+                "--full-excerpts",
+            ]
+            .map(String::from)
+            .to_vec();
+            command.push(format!("--records={}", self.directory));
+            for name in &self.names {
+                command.push(format!("--section={name}"));
+            }
+            result["full_excerpts_argv"] = json!(command);
+        }
+        println!("{result}");
+        ok
+    }
+
+    fn sections(
+        &self,
+        path: &str,
+        snapshot: &omnicaliber_core::artifacts::evidence::Snapshot,
+    ) -> Result<(Value, bool), String> {
+        use omnicaliber_core::artifacts::{
+            headings::{HeadingArtifact, HeadingLocation},
+            markdown::Document,
+            text::{SourceSnapshot, TextSource},
+        };
+        let bytes =
+            omnicaliber_core::plugins::read_stable(Path::new(path), snapshot.byte_length() as u64)?;
+        if &omnicaliber_core::artifacts::evidence::Snapshot::new(&bytes) != snapshot {
+            return Err("decision changed after checking".into());
+        }
+        let text = SourceSnapshot::new(String::from_utf8(bytes).map_err(|e| e.to_string())?);
+        let document =
+            Document::parse_with_front_matter(text.source()).map_err(|e| e.to_string())?;
+        let facts = document.heading_facts().map_err(|e| e.to_string())?;
+        let mut boundaries = Vec::new();
+        for heading in facts
+            .headings()
+            .iter()
+            .filter(|h| h.top_level && h.level.get() <= 2)
+        {
+            let HeadingLocation::Text(span) = &heading.location else {
+                return Err("missing Markdown heading span".into());
+            };
+            boundaries.push((heading, span));
+        }
+        let mut sections = Vec::new();
+        let mut truncated = false;
+        for name in &self.names {
+            let mut found = false;
+            for (index, (heading, span)) in boundaries.iter().enumerate() {
+                if heading.level.get() != 2 || heading.text != *name {
+                    continue;
+                }
+                found = true;
+                let position = text.position(span.start).ok_or("invalid heading start")?;
+                let end = boundaries
+                    .get(index + 1)
+                    .map_or(text.source().len(), |(_, next)| next.start);
+                let body = text
+                    .source()
+                    .get(span.end..end)
+                    .ok_or("invalid section extent")?
+                    .trim();
+                let limit = if self.full {
+                    None
+                } else {
+                    body.char_indices().nth(100).map(|(i, _)| i)
+                };
+                let mut item = json!({"name":name,"line":position.line,"column":position.column,
+                    "excerpt":&body[..limit.unwrap_or(body.len())]});
+                if limit.is_some() {
+                    truncated = true;
+                    item["truncated"] = true.into();
+                }
+                sections.push(item);
+            }
+            if !found {
+                sections.push(json!({"name":name,"missing":true}));
+            }
+        }
+        Ok((Value::Array(sections), truncated))
     }
 }

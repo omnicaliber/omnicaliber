@@ -862,8 +862,14 @@ impl Run {
             on_file(None, &mut records)?;
             reports.push(records);
         }
+        let mut report = RunReport::merge_all(reports);
+        if let Some(baseline) = &run.baseline {
+            report.baseline_usage = Some(baseline.review(&report, |rule, file_set| {
+                verify_baseline_rule(&host, rule, file_set)
+            }));
+        }
         Ok(RunOutcome {
-            report: RunReport::merge_all(reports),
+            report,
             skips,
             host,
         })
@@ -1157,6 +1163,28 @@ impl Run {
         super::sdk::resolve_report(&mut report, input.key(), &policy, baseline);
         Ok(report)
     }
+}
+
+fn verify_baseline_rule(host: &Host, rule: &str, file_set: bool) -> Result<(), &'static str> {
+    if let Some(definition) = host.registry.get(rule) {
+        let metadata = definition.metadata();
+        if metadata.needs(RuleService::DecisionModel) {
+            return Err("model judgments can vary");
+        }
+        if metadata.locality() != crate::rules::Locality::Project
+            && metadata.services() == RuleServices::NONE
+        {
+            return Ok(());
+        }
+    } else if let Ok(worker) = host.rule_definition(rule) {
+        if !worker.services.is_empty() {
+            return Err("model judgments can vary");
+        }
+        if file_set {
+            return Ok(());
+        }
+    }
+    Err("rule dependencies cannot be verified")
 }
 
 /// Why a blocking task ended early. It leaves out the task's number, so that one panic has

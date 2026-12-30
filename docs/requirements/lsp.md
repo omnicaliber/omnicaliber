@@ -113,7 +113,9 @@ so an editing session cannot spend.
   in the editor rather than silently empty, and shall also be logged to standard
   error. This includes a file whose rules are all skipped. The command line
   [passes such a file](rules.md#rules-that-cant-check-a-file) because it reports the skips,
-  which the editor doesn't show.
+  which the editor doesn't show. The editor also keeps the parse error when
+  [linked-source rules report no targets](rules.md#scope-and-evidence)
+  because it doesn't display rule coverage.
 - A failure with a known location, such as a
   [mistake in a directive](finding-management.md#mistakes-in-directives), shall mark
   that location instead.

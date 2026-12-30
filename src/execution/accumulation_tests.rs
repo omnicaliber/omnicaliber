@@ -241,7 +241,7 @@ fn only_selected_rule_failures_allow_independent_matches() {
             let mut report = run(partial);
             baseline.apply(&mut report).unwrap();
             let comparison = report.artifacts()[0].comparison().as_ref().unwrap();
-            assert!(!comparison.previous[0].resolved);
+            assert_eq!(comparison.previous[0].resolved, accepted && !present);
             if present {
                 assert_eq!(comparison.matches[0].accepted, accepted);
             }

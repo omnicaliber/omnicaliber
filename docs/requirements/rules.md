@@ -133,7 +133,12 @@ has none of its files says nothing about this file, whose result shall not depen
 run's other files. The editor server doesn't show skips, so it shall
 [report the failure](lsp.md#diagnostics) instead.
 
-A file with no rule skipped shall still be parsed, even if its configuration
+When every linked-source rule that ran on a JSON or YAML file reports
+[no targets](#scope-and-evidence), that explains why the records went
+unread. Hosts that report skips shall omit the record parser if no remaining
+rule needs it. The [editor](lsp.md#diagnostics) still reports parse errors.
+
+Otherwise a file with no rule skipped shall still be parsed, even if its configuration
 selects no rules or only source-text rules. Nothing else in the report would say
 that its content went unread. An image's signature shall then be checked without
 decoding its pixels. Source code shall not be parsed, and a custom format's adapter
@@ -377,6 +382,7 @@ only when a rule can depend on other files.
 | `omnicaliber/max-lines`                                           | `Document`   | Line count, the limit, current suppressions                                                     |
 | `omnicaliber/suppression-reason`                                  | `Document`   | Suppression directives and their reasons                                                        |
 | `omnicaliber/unslop-decision-model`                               | `Document`   | Sentence judgments, segmentation, suppressions, word count, provider settings                   |
+| `omnicaliber/member-names`                                        | `Document`   | Member signatures, schema keys, suppressions and model settings                                 |
 | `omnicaliber/name-sets`                                           | `Project`    | The members and selectors on both sides of each comparison                                      |
 | `omnicaliber/sync`, `omnicaliber/sync-consistency`                | `Project`    | The file's directives, declarations, and blocks, and the files they link                        |
 | `omnicaliber/references-exist`, `omnicaliber/stale-adr-reference` | `Project`    | The document's references, the project inventory, and the records they name                     |
@@ -542,6 +548,27 @@ budget of one checked file and up to 32 peers. A run needs at least one
 selected member to trigger that group. Pass every path explicitly in CI
 to catch deletions and files omitted from discovery.
 
+When the checked path belongs to no group, `check` shall stay quiet and
+`--rule-coverage` shall report an empty selection for that path. A
+[policy test](#project-policy-tests) that expects `lines: []` shall fail
+and explain that no pin group matched. For example, a configuration in
+`nested/` resolves the fixture path `.pre-commit-config.yaml` to
+`nested/.pre-commit-config.yaml`. Matching by basename would let a hook
+in another environment stand in for the root hook.
+
+[Open Policy Agent](https://www.openpolicyagent.org/docs/policy-testing)
+can fail an empty test run with `--fail-on-empty`.
+[Azure Pipelines VSTest](https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/vstest-v2?view=azure-pipelines)
+can require a minimum number of tests. Follow both tools in checking
+that the expected work ran. A run total misses this case because the
+test runs even when the rule selects no group. Require a match for each
+clean assertion without an opt-in flag. This guards against the kind of
+vacuous success [Kupferman and Vardi](https://cris.huji.ac.il/en/publications/vacuity-detection-in-temporal-model-checking-14/)
+describe when a property about requests holds because nobody sends one.
+Their study concerns temporal logic. Neither it nor the tool documentation
+establishes how to resolve fixture paths. Keeping paths checkout-relative
+lets the test exercise the same group as an ordinary check.
+
 - In YAML hook files, read the `rev` of the official HTTPS
   `omnicaliber/omnicaliber-pre-commit` installer on GitHub and
   `additional_dependencies` on all hooks, including local test hooks.
@@ -563,9 +590,10 @@ to catch deletions and files omitted from discovery.
   Read that file as UTF-8 and parse its TOML in the rule. Listing a project
   lock makes it eligible for an explicit check and a linked read. It does
   not register a reader for `.lock` or add the file to directory scans.
-  Use `omnicaliber check uv.lock` to check a lock alone. The
-  `--pre-commit` filter still skips an unrecognized extension.
-  Compare only explicitly listed locks. Require one `[[package]]` entry
+  Use `omnicaliber check uv.lock` to check a lock alone. Staging a
+  `uv.lock` listed by the selected rule also triggers the
+  [pre-commit hook](cli.md#pre-commit-hook) comparison. The hook skips
+  unlisted files with unknown extensions. Require one `[[package]]` entry
   named `omnicaliber-worker` after normalization and read its `version`.
   Ignore manifest requirements and references from other packages.
   Missing or multiple worker entries leave the resolution unknown.
@@ -1727,6 +1755,24 @@ input shall identify the missing fixture and interrupt the check even if
 that path exists on disk. The configuration, Git history and programs
 that read files directly still see the checkout.
 
+For local references, use the configured project inputs and validate the
+declared roots as usual. In a `files` case, inventory only the supplied paths
+under those roots. Skip the checkout walk, including its ignore files and
+symlinks. Use the same logical paths and fixture contents for the source,
+target and heading lookup. An omitted target can prove a link is broken.
+If the host cannot read a listed fixture as UTF-8, report an
+execution failure. A single-file case replaces only the primary file.
+Ordinary project checks keep their checkout inventory.
+
+Like [Go's MapFS](https://pkg.go.dev/testing/fstest#MapFS), use a map of
+paths to files. Falling back to disk for a missing entry would let a
+developer's copy hide a broken link. [Salesforce Apex tests](https://trailhead.salesforce.com/content/learn/modules/apex-testing-prepare-for-unit-testing/get-data-for-your-tests)
+keep setup metadata available while isolating test data. Keep project
+settings for the same reason, so a test uses the project's heading rules.
+Skip an option like Apex's `SeeAllData` because single-file cases already
+let authors test against the checkout. Neither source specifies how a
+Markdown checker should handle fragments.
+
 Follow [ESLint RuleTester](https://eslint.org/docs/latest/integrate/nodejs-api#ruletester)
 in pairing allowed and forbidden inputs with filenames. A single rule
 invocation would miss interactions with overrides and other rules. Use
@@ -1736,7 +1782,9 @@ because checking the peer separately could move a finding to the peer.
 
 [CheckList](https://aclanthology.org/2020.acl-main.442/) tests specific
 capabilities with small examples and controlled changes. Follow that method
-when reducing review feedback. Reject automatic label generation from the
+when reducing review feedback. For a link test, change the checkout heading
+and require the same result. Change the fixture heading and check that the
+result changes. Reject automatic label generation from the
 current output because it would preserve the false alarm under review.
 The paper studies NLP tasks. It cannot settle which exceptions a project
 allows. The [regression skill](../../skills/omnicaliber-regression/examples.md#keep-the-server-and-readme-together)
@@ -1993,7 +2041,17 @@ each call through the last yielded finding. Count module entries as launches.
 
 ### Expected interruptions in either suite
 
-A case may name one `stop`. It is an assertion in its own right. For example,
+Both suites accept a single `stop` object. A project case can also use a
+nonempty array of these objects under `stop`. Each entry asserts one
+interruption. The same rule can appear more than once.
+
+Pair each expectation with a distinct interruption in any order. Require
+a pairing that covers both lists. For example, when both name selectors
+miss, use `comparisons[0].left` and `comparisons[0].right` as separate
+reason fragments. Two left errors leave the right expectation unmet and
+one left error unexpected. Report both differences.
+
+A case can check findings alongside these assertions. For example,
 this project enables `omnicaliber/no-em-dash` and the `team/check` worker.
 The case requires a worker error and a finding from the prose rule.
 
@@ -2018,9 +2076,11 @@ Match the qualified rule and scope before testing the cause.
   configuration-relative `member`. For example, add
   `"stop":{"rule":"project/one-action-version","status":"incomplete","set":"workflows","member":"workflows/b.yml","reason_contains":"has no version"}`
   to a plugin case. Check all members and errors before accepting the
-  summary. Two malformed members can produce one summary.
-- For `incomplete` without either field, require complete collection and
-  exactly one error returned by the worker during comparison. For example,
+  summary. Two malformed members can produce one summary. If one member
+  returns several errors, give each its own entry with the same set and member
+  in a project case.
+- For `incomplete` without either field, match one error returned by
+  the worker during comparison. Assert any collection gaps separately. For example,
   `"stop":{"rule":"project/routes","status":"incomplete","reason_contains":"unknown route mapping"}`
   fails if collection reports the same message. A malformed response also
   fails. Reject a lone `set` or `member` and reject `input` or `target`
@@ -2033,7 +2093,7 @@ of the cause. Match within the reason alone. A shared fragment cannot
 distinguish two causes. Test a different cause and a repaired input as
 controls. For a document worker, match errors returned with the result.
 A worker that fails to start or return a result cannot satisfy the assertion.
-An unrelated failure, a second error or a complete check shall
+An unrelated failure, an extra error or a complete check shall
 fail the case. Setup, configuration, fixture and harness errors cannot
 satisfy `stop`.
 
@@ -2103,17 +2163,28 @@ published behavior. We did not run the other tools against these fixtures.
   Like Jest, we fail the case if the expected interruption disappears.
 - [Terraform tests](https://developer.hashicorp.com/terraform/language/tests#expecting-failures)
   name the object whose custom condition should fail and reject unrelated
-  failures. We require one cause and its scope. A failed condition alone
+  failures. We require each cause and its scope. A failed condition alone
   cannot distinguish an incomplete comparison from an execution failure,
   so `stop` also names the status. Terraform distinguishes failures during
   planning and application. We follow that distinction for collection and
   comparison. The member fields identify the stage without a separate
   switch that could contradict them.
+- [pytest RaisesGroup](https://docs.pytest.org/en/stable/reference/reference.html#pytest.RaisesGroup)
+  requires all expected exceptions and rejects extras. We follow that rule.
+  Its greedy matching can fail when expectations overlap. A shared fragment
+  such as `selected 0 names` could take the only match for `left`.
+  We reuse the finding matcher to move that match to the right error.
+  This applies the maximum matching model of
+  [Hopcroft and Karp](https://doi.org/10.1137/0202019).
+  Their paper addresses graph algorithms. It gives no evidence that
+  batching searches would help on policy cases.
 - [HashiCorp Sentinel](https://developer.hashicorp.com/sentinel/docs/writing/testing),
   a commercial policy framework, lets a test check individual rule values
   alongside the main decision. We pair a failure with independent evidence,
   such as the dash above. A false predicate can be a completed decision,
-  so it cannot prove that evaluation stopped. We also separate the member
+  so it cannot prove that evaluation stopped. A map keyed by rule would
+  lose repeated assertions for one rule. An array preserves each one.
+  We also separate the member
   error from run completion. A Boolean result alone cannot
   identify which file caused a comparison to stop. Sentinel's guide
   does not establish whether a test can match an interruption by stage.
@@ -3871,6 +3942,31 @@ is finite. Report coverage against the configured inventory and retain
 partial results. Neither a successful preview nor the paper establishes
 that a collector recognized every record.
 
+##### Code snippets as occurrences
+
+The [snippet example](../../examples/snippets/README.md) uses
+`code/snippets@1` as an ordinary semantic view. Its manifest defines
+`language` and `source`. The project selects the region, determines its
+language and supplies parser input. The consumer chooses the parser and
+policy. The host checks evidence against the enclosing file. A comparison
+can cite the collected region. Parser offsets refer to the extracted text
+unless the provider maps them back to the original.
+
+- Follow [ESLint processors](https://eslint.org/docs/latest/extend/custom-processors)
+  in separating extraction from analysis. Keep snippets as facts because
+  routing them as files would require new rules for configuration and
+  suppression. An ordinary consumer can call a parser directly.
+- Follow [actionlint](https://github.com/rhysd/actionlint) in selecting a
+  script by workflow structure. Leave shell conventions and placeholder
+  handling with the provider. A replacement that makes code parse can
+  change the answer. Report incomplete coverage when an unresolved value
+  could supply a missing name.
+- Keep the project’s inventory and meaning of a hook in the rule. A
+  literal list followed by a loop establishes a source pattern. Proving
+  that a runner executes every hook requires additional evidence.
+
+See the comparison and adoption criteria.
+
 #### Compare routes and structured lists
 
 Use [Python or TypeScript file-set rules](../../examples/file-sets/README.md#check-routes-and-ci-hooks)
@@ -5302,6 +5398,69 @@ Evidence: [extractor](../../syntax/src/comments.rs),
 [comment runner](../../src/execution/comments.rs), and
 [integration tests](../../tests/code_comments.rs).
 
+## Member names
+
+The opt-in preview rule `omnicaliber/member-names` adapts
+[Microsoft's member naming guidance](https://learn.microsoft.com/en-us/dotnet/standard/design-guidelines/names-of-type-members).
+An action such as `save_report` tells a caller what will happen. A setting
+such as `case_sensitive` tells a reader what `true` means, even when two
+rules choose [different defaults](#letter-case-in-name-comparisons).
+
+Run the check against the generated options to see the keys users write,
+including renamed and nested fields.
+
+```sh
+omnicaliber check --config lint-member-names.json --rule omnicaliber/member-names --budget plugins/code-comments/budget.json schemas/rule-options.schema.json
+```
+
+- In `.schema.json` files and JSON documents declaring a JSON Schema dialect,
+  check `properties` entries whose explicit type includes `boolean`.
+  Visit local definitions, nested properties, array items, dependent schemas
+  and composition branches. Include schemas for additional and unevaluated
+  items and properties. Skip examples, defaults and reference targets outside the file.
+  Report a negative name such as `case_insensitive` on its quoted key.
+- In Rust, check explicit `pub` fields of named-field structs and `pub`
+  inherent methods with a self parameter, including explicit receiver types
+  such as `self: Box<Self>`. Check `bool` fields for affirmative
+  names. Other fields describe data, with plural names for collections.
+  Methods name actions, allowing accessors, predicates and conversions.
+  Highlight the identifier. Visibility is syntactic. The rule does not
+  resolve re-exports, type aliases or macros. Review event conventions,
+  property and getter collisions, and casing separately.
+
+Send the name and type or method signature to the decision provider.
+For methods include the first paragraph of attached outer Rustdoc comments
+when available. Skip ordinary comments, examples in later paragraphs and
+method bodies. A change to the summary changes the cache key.
+
+Ask two questions in one request. Does the method perform an action?
+Is its name a noun or adjective phrase? For example, `node(&mut self, node)`
+adds a node and should be called `add_node`. A method that returns a mutable
+reference can still be an accessor. The receiver alone cannot settle this.
+
+The Boolean question calls out the negating prefix in `insensitive`.
+It distinguishes `case_insensitive` from `case_sensitive` and from
+`include_code`, where the first letters do not negate anything.
+For schema keys include the description and Boolean default when available.
+Ask whether reading the option as false forces a double negative.
+For example, `disable_logging: false` enables logging. A default of
+`false` alone says nothing about the polarity of a name. Skip suppressed names
+before requesting a decision. The host can reuse identical questions and
+inputs through the [decision cache](decisions.md#persistent-decision-cache).
+The sample budget caps a run at $0.10.
+
+For `negative-boolean`, scores through 0.2 pass and scores of 0.85 or
+higher produce a finding. The corresponding limits for `field-name`
+are 0.1 and 0.85. Report `method-action` when the action score reaches
+0.75 and the noun or adjective score reaches 0.55. Use the lower score
+as confidence for ranking. A score of 0.25 or less on either question
+clears the method. Intermediate scores produce an `inconclusive` outcome at the name.
+A failed request produces a failure. Both leave the check incomplete and
+retain findings for other names. These thresholds are provisional. Review each rename by
+hand because reversing a flag also changes its callers and default.
+
+See the [source runner tests](../../tests/member_names.rs).
+
 ## Declaration facts
 
 `omnicaliber/declarations@1` reports the named declarations in one file, each
@@ -5819,7 +5978,7 @@ could contain the missing key.
 
 Require at least one comparison. Each side names a path or [file group](#structured-names-and-route-inventories)
 from the checkout root. Follow [ADR 0052](../decisions/0052-linked-source-stage.md)
-for supported files, read limits and suppressions. Checking any member
+for supported files, byte limits and suppressions. Checking any member
 evaluates the configured relation in full. Unrelated files trigger no
 comparison. A missing or unreadable peer makes the check incomplete.
 
@@ -5828,6 +5987,22 @@ and saved runs. A [clean policy case](#project-policy-tests) on that path
 fails because it exercised no comparison. If the check also includes a
 member, report its findings and count that file once as `completed` on
 success. Two selectors that both return empty sets still establish equality.
+
+For example, comparing environment keys with a TypeScript object leaves
+a commented `tsconfig.json` and a YAML deployment file with `!Ref` tags
+empty. Both `strict` and `configured` selection shall give the same result
+with or without `--rule-coverage`. A selector that needs malformed records
+shall still fail, as shall a schema check on either file.
+
+We follow [Semgrep's rule-specific path filters](https://docs.semgrep.dev/writing-rules/rule-syntax#paths).
+A [SonarQube Cloud project exclusion](https://docs.sonarsource.com/sonarqube-cloud/managing-your-projects/project-analysis/setting-analysis-scope/excluding-files-based-on-patterns)
+would remove the file from other checks too. We keep it in coverage so
+authors can see which paths exercised a comparison.
+[Horwitz, Reps and Sagiv](https://research.cs.wisc.edu/wpis/papers/fse95a.pdf)
+propagate demand from a dataflow query. We apply that idea to parsing
+because validating every record can fail an unrelated comparison.
+The paper studies dataflow, and neither product guide specifies how to
+count malformed files outside a comparison.
 
 Set `require_match: true` beside `file` on either side to require at least
 one distinct name before applying `allow_extra`. For example, an empty
@@ -5918,13 +6093,13 @@ A directive inside a JSON string has no effect.
   matches gives a complete empty set. The [limits on tracking writes](#collection-aliases)
   apply even when extraction succeeds.
 - `subset` requires each left name on the right. `superset` requires each
-  right name on the left. `equal` requires both. Compare decoded keys and
-  captured text exactly, without trimming, case folding or Unicode
-  normalization. Order and repetition don't affect membership. Report
+  right name on the left. `equal` requires both. By default, compare decoded keys and
+  captured text exactly. Neither mode trims or normalizes Unicode.
+  Order and repetition don't affect membership. Report
   each unmatched occurrence at its key or capture when its file runs the
   comparison. Otherwise cite it from the missing side as described above.
-  Identify the opposite file and selector. A side's `allow_extra` exempts those exact names from
-  reporting there. They still count as members. Accept a string, an array for a tuple or an object
+  Identify the opposite file and selector. A side's `allow_extra` exempts
+  matching names from reporting there. They still count as members. Accept a string, an array for a tuple or an object
   with `name` and a nonblank `reason`. Preserve each entry in order under its
   side in `rule explain omnicaliber/name-sets --for FILE`. Only the name
   affects membership.
@@ -5934,6 +6109,46 @@ can record a reason and an expiry for an exception. Keep the reason with
 each name because one comment above a list can leave some names unexplained.
 Omit expiry because a comparison should give the same result tomorrow if
 its inputs and policy stay the same.
+
+### Letter case in name comparisons
+
+Each comparison defaults to `"case_sensitive": true`. Set it to `false`
+to compare A through Z as a through z in every component on both sides.
+`GET` and `get` then count as one distinct name per side in coverage.
+`PUT` remains distinct, as do `Ä` and `ä`. Use the same keys for
+`allow_extra` so an exemption covers the same spellings as a match.
+Keep each original occurrence and span for diagnostics. Otherwise a
+reader searching for the reported spelling could miss the source.
+
+Use the same option name as `omnicaliber/preferred-terms`. That rule
+defaults to case-insensitive Unicode matching for prose.
+[Checkstyle](https://checkstyle.org/checks/imports/importorder.html)
+also uses a positive flag and defaults to exact case for import sorting.
+[Elasticsearch](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-term-query)
+offers `case_insensitive: true` for term queries. That reads well as an
+opt-in, but switching polarity between rules invites configuration errors.
+
+Follow [Power Query's explicit comparer](https://learn.microsoft.com/en-us/powerquery-m/comparer-ordinalignorecase)
+in letting authors choose equality locally. A policy can compare
+framework methods loosely while checking option names exactly.
+Leave file paths and selectors alone. A regex flag such as `(?i)`
+changes which strings the pattern captures but preserves their spelling.
+
+Use the ASCII range of [SQLite NOCASE](https://www.sqlite.org/datatype3.html#collation)
+because it covers these method names without merging non-ASCII letters.
+Compare the entire string even across embedded null characters where SQLite stops.
+[Manning, Raghavan and Schütze](https://nlp.stanford.edu/IR-book/pdf/irbookprint.pdf#page=53)
+describe how folding can erase meaningful distinctions in retrieval.
+That's a reason to keep exact matching as the default. These sources
+don't measure false matches in code and documentation.
+
+Folding a tuple also equates `/Projects` and `/projects`. For a framework
+that spells GET as `get`, use the [Python worker](../../examples/file-sets/README.md#normalize-framework-methods)
+to publish an uppercase method with the original path. Keep field rules
+in the parser where authors can test the framework convention.
+[HTTP method tokens](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.1)
+are case-sensitive on the wire. A general method rewrite would lose that
+distinction.
 
 ### Structured names and route inventories
 
@@ -5966,7 +6181,7 @@ Write a tuple exception as an array of that width, for example
 [Codd's relational model](https://cs.uwaterloo.ca/~david/cs848s14/codd-relational.pdf)
 by comparing entire tuples. Independent method and path sets would accept
 a swap between `GET /projects` and `PUT /users`. Concatenation could
-confuse component boundaries. Typed numeric fields, method case conversion
+confuse component boundaries. Typed numeric fields, method-only case conversion
 and framework-specific route templates need a worker.
 
 [42Crunch](https://docs.42crunch.com/latest/content/concepts/api_firewall.htm)
@@ -5983,7 +6198,8 @@ runtime and an SDK version to maintain.
 
 Use one leading star before a literal dot suffix in the last component,
 such as `specs/*.md`. Take the union of non-hidden direct matches, including
-ignored files. Apply the linked file limits and require a match as in
+ignored files. Apply the [comparison file limits](#comparison-file-limits)
+and require a match as in
 [Bazel glob](https://bazel.build/reference/be/functions#glob) with
 `allow_empty=False`. A new spec joins without another copy of the server
 selector. Pairwise equality would require all routes in every spec.
@@ -5995,8 +6211,78 @@ check the server or audit configured paths. A failed listing, unmatched
 pattern or unreadable member leaves the side incomplete. Withhold only
 claims of absence from that side. A known stale route in a good spec
 still fails against a complete server. When several members run, the
-first checked path in lexical order cites occurrences outside the run.
+first checked path in lexical order whose limit covers the groups and
+distinct peers in the comparison cites occurrences outside the run.
 Each checked member reports its own occurrences.
+
+### Comparison file limits
+
+Set `rules["omnicaliber/name-sets"].options.max_files` to an integer
+from 1 through 64. Reject other values. The default is 32. In the
+[48-workflow example](../../examples/name-sets/README.md#compare-a-registry-with-48-workflows),
+set it to 64 beside `comparisons`. Apply the effective options for the
+checked path after overrides.
+
+- Count every distinct path in each group, including the checked file.
+  The path audit checks this limit after resolving applicability. It
+  lists names without opening peers, so it cannot certify the read budget.
+- Count distinct peer paths across both sides of every comparison triggered
+  by the checked file. Charge each path once, even on a failed read or
+  when groups overlap. Use the checked text directly. Checking the registry
+  needs 48 peers. Checking one workflow needs 47 others and the registry.
+  Two disjoint groups of 40 need 79 peers and exceed the host ceiling.
+- Start both counts afresh for each checked file. Other linked rules
+  still share 32 peers under [ADR 0088](../decisions/0088-comparison-reads.md).
+  Even a path in both budgets counts against each. At most 96 distinct
+  peers can enter a mixed check. Keep checkout containment, the native
+  4 MiB limit per disk peer and the browser's 256 KiB per loaded file.
+
+On overflow, fail the check with the path or pattern and effective limit.
+Explain how to raise `max_files` or narrow the comparison at the ceiling.
+Never compare a truncated group as complete. Keep independent findings
+and withhold absence claims from the incomplete side.
+
+#### Why these limits
+
+Follow [ESLint import/no-cycle](https://github.com/import-js/eslint-plugin-import/blob/main/docs/rules/no-cycle.md#maxdepth)
+in putting the cost control on the rule. Depth would leave a single
+wide directory unbounded. A separate allowance for every pair would
+let a checkout multiply reads by repeating the same checked path with
+different peers. Raising the shared limit would also let comments
+request more files. The host enforces 64 even for untrusted project
+configuration. A project can still request that maximum for every
+checked file. Use process memory and time limits for untrusted runs.
+Neither count bounds directory entries visited or total work across a run.
+
+[GitLab CI/CD](https://docs.gitlab.com/ci/yaml/#rulesexists) assumes a
+pattern matches after exhausting its check budget. That can schedule
+extra work. [GitHub Enterprise Server path filters](https://docs.github.com/en/enterprise-server@3.19/actions/reference/workflows-and-actions/workflow-syntax#git-diff-comparisons)
+can miss a change beyond the first 300 files in a diff. Reject both
+fallbacks here. A guessed match or a skipped file could hide a stale job.
+
+Follow the correctness test in
+Build Systems à la Carte
+by requiring enough dependencies to reproduce a complete result.
+Keep per-file evaluation despite the extra work so that each checked
+file retains its own suppressions. These sources establish no safe
+group size for this workload.
+
+On an arm64 Mac, an unoptimized CLI build produced these median wall
+times in milliseconds. Each cell used five fresh processes after one
+warmup, including startup. Each YAML file defined one unique job under
+`jobs`. A TypeScript object listed all job keys. Run `omnicaliber check --no-env-file flows/00.yml` or select `flows` for the directory.
+
+| Workflows | One workflow | Directory |
+| --------: | -----------: | --------: |
+|        32 |           47 |        61 |
+|        48 |           55 |        84 |
+|        64 |           60 |       171 |
+
+A directory scan repeats selection for each workflow, so doubling the
+group quadruples workflow selections. Keep 32 as the starting point to
+limit that cost for accidental matches. Allow twice that many to fit
+48 workflows with room for growth. This small sample measures neither
+peak memory nor large inputs. It cannot identify an optimal cutoff.
 
 ### Why either file triggers the comparison
 
@@ -6402,7 +6688,8 @@ Evidence: [rule](../../rules-engineering/src/evaluation/sync_consistency.rs) and
 
 [`lint_file`](cli.md#format-views) runs the rule in a source stage before the file's
 views and combines both results into one artifact report. The host reads targets only inside the
-checkout, at most 32 distinct files for one checked file, and reads them afresh
+checkout, up to 32 distinct targets per checked file outside the
+[comparison allowance](#comparison-file-limits), and reads them afresh
 on each run. The [browser playground](bindings.md#browser-playground) runs the
 same stage and resolves targets among its loaded files. Rules in the stage that
 await a host service, such as the decision provider or
@@ -6635,7 +6922,8 @@ authoritative documents and their shared scope. Run it with
   non-hidden entries in one directory, in lexical order. Each pattern must
   match. Reject absolute paths, traversal, references outside the checkout,
   repeated files and aliases of the checked document. The linked-source
-  limit of 32 distinct files applies across rules. The target may contain
+  limit of 32 distinct files applies across rules except for
+  [name comparisons](#comparison-file-limits). The target may contain
   up to 256 KiB. Each disk reference may contain up to 4 MiB and the total
   reference text up to 8 MiB. A missing or unreadable reference shall fail
   the review before any model call for that target.

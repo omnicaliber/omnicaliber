@@ -49,12 +49,12 @@ impl EmailAddressArtifact for Document<'_> {
                     jsx(node, element, context, &mut links, &mut addresses);
                 }
                 NodeKind::HtmlBlock => {
-                    code.block_break();
+                    code.insert_block_break();
                     let mut hrefs = Vec::new();
                     if let Err(error) = prose::html(self, id, Select::Code(&mut hrefs), &mut code) {
                         code.unread(node.span(), error.to_string());
                     }
-                    code.block_break();
+                    code.insert_block_break();
                     html_links.extend(hrefs);
                 }
                 NodeKind::InlineHtml(tag) => {
@@ -94,9 +94,9 @@ impl EmailAddressArtifact for Document<'_> {
                                 .into(),
                         });
                     }
-                    code.block_break();
+                    code.insert_block_break();
                     self.push_code(node, text, &mut code);
-                    code.block_break();
+                    code.insert_block_break();
                 }
                 NodeKind::Text(text) if context == Context::Code => {
                     self.push_code(node, text, &mut code);
@@ -106,7 +106,7 @@ impl EmailAddressArtifact for Document<'_> {
                 | NodeKind::Emphasis
                 | NodeKind::Strong
                 | NodeKind::FootnoteReference(_) => {}
-                _ => code.block_break(),
+                _ => code.insert_block_break(),
             }
         }
         links.extend(self.html_links(html_links));
@@ -254,7 +254,7 @@ impl Document<'_> {
                 );
             }
             if word.len() < piece.len() {
-                code.separator();
+                code.insert_separator();
             }
         }
     }

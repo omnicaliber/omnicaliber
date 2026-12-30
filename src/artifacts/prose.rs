@@ -225,7 +225,7 @@ impl<'a> ProseBuilder<'a> {
 
     /// Separate excluded or inline-broken content without introducing source
     /// evidence. Text on either side may still belong to one sentence.
-    pub fn separator(&mut self) {
+    pub fn insert_separator(&mut self) {
         if !self.at_separator() {
             self.view.text.push(' ');
         }
@@ -233,8 +233,8 @@ impl<'a> ProseBuilder<'a> {
 
     /// Separate structural blocks, such as a heading and the paragraph after it.
     /// Sentence-level consumers never join text across a block break.
-    pub fn block_break(&mut self) {
-        self.separator();
+    pub fn insert_block_break(&mut self) {
+        self.insert_separator();
         let at = self.view.text.len();
         if at > 0 && self.view.breaks.last() != Some(&at) {
             self.view.breaks.push(at);
@@ -255,9 +255,9 @@ impl ProseView {
             let text = line.trim();
             let indent = line.len() - line.trim_start().len();
             if text.is_empty() {
-                builder.block_break();
+                builder.insert_block_break();
             } else {
-                builder.separator();
+                builder.insert_separator();
                 let from = start + indent;
                 builder.push(text, from..from + text.len())?;
             }

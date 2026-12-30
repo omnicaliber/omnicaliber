@@ -301,14 +301,14 @@ fn requirement_covered_by_a_test_over_the_overlay() {
     let covers = EdgeKind::new("core.covers");
     let mut builder = RelationshipGraph::builder().complete(true);
     // R1 and R3 are covered; R2 is not.
-    builder.edge(
+    builder.add_edge(
         test_node("auth"),
         requirement_node("R1"),
         covers.clone(),
         Some(0..40),
     );
-    builder.node(requirement_node("R2"));
-    builder.edge(
+    builder.add_node(requirement_node("R2"));
+    builder.add_edge(
         test_node("export"),
         requirement_node("R3"),
         covers.clone(),

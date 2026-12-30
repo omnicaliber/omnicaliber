@@ -78,6 +78,7 @@ impl TargetSource for Roots {
 /// The project inventory that references and project relationships resolve against.
 pub struct ReferenceInputs {
     index: ReferenceIndex,
+    inline: bool,
     configuration: String,
     targets: BTreeMap<PathBuf, ArtifactRef>,
     supersession: Option<Box<SupersessionOverlay>>,
@@ -111,7 +112,8 @@ impl ReferenceInputs {
     /// reports it to the rules that read project inputs, so other rules still run.
     ///
     /// `texts` stand for the files at their paths, except the inputs file itself. One
-    /// below a root joins the inventory even if it has no file.
+    /// below a root joins the inventory even if it has no file. Inline cases
+    /// supply the entire inventory under each configured root.
     ///
     /// `log` receives the inputs file, a root that is a symlink or can't be used,
     /// each supersession record, and later each path that a reference looks up. It
@@ -173,12 +175,7 @@ impl ReferenceInputs {
                 directories: BTreeSet::from([root.clone()]),
                 symlinks: BTreeMap::new(),
             };
-            if project.gitignore {
-                walk.collect_unignored()?;
-            } else {
-                walk.collect(&root)?;
-            }
-            walk.collect_texts(texts)?;
+            walk.populate(texts)?;
             symlinks.extend(walk.symlinks());
             scopes.push(Scope {
                 name: project.name,
@@ -220,6 +217,7 @@ impl ReferenceInputs {
             .transpose()
             .map_err(|error| format!("{}: {error}", path.display()))?;
         Ok(Self {
+            inline: texts.is_inline(),
             configuration: configuration_digest(&source, &roots),
             index,
             targets,
@@ -248,9 +246,13 @@ impl ReferenceInputs {
 
     fn inputs(&self, path: Option<&Path>) -> ProjectInputs<'_> {
         ProjectInputs {
-            target: path
-                .and_then(|path| resolved_path(path).ok())
-                .and_then(|path| self.targets.get(&path)),
+            target: path.and_then(|path| {
+                if self.inline {
+                    self.targets.get(path)
+                } else {
+                    self.targets.get(&resolved_path(path).ok()?)
+                }
+            }),
             configuration: &self.configuration,
             index: &self.index,
             supersession: self.supersession.as_deref(),
@@ -338,6 +340,7 @@ fn records(
 fn read_text(path: &Path, texts: &Texts) -> Result<String, String> {
     match texts.get(path) {
         Some(text) => String::from_utf8(text.to_vec()).map_err(|error| error.to_string()),
+        None if texts.is_inline() => Err(format!("missing fixture for {}", path.display())),
         None => std::fs::read_to_string(path).map_err(|error| error.to_string()),
     }
 }
@@ -464,6 +467,17 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
+    fn populate(&mut self, texts: &Texts) -> Result<(), String> {
+        if !texts.is_inline() {
+            if self.project.gitignore {
+                self.collect_unignored()?;
+            } else {
+                self.collect(self.root)?;
+            }
+        }
+        self.collect_texts(texts)
+    }
+
     fn collect(&mut self, directory: &Path) -> Result<(), String> {
         let entries = match std::fs::read_dir(directory) {
             Ok(entries) => entries,
@@ -496,14 +510,14 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Inventory each text below the root that has no file.
+    /// Add fixture paths or supplement the checkout with unsaved files.
     fn collect_texts(&mut self, texts: &Texts) -> Result<(), String> {
         for path in texts.paths() {
             let Ok(relative) = path.strip_prefix(self.root) else {
                 continue;
             };
             let in_git = relative.components().any(|part| part.as_os_str() == ".git");
-            if path.exists() || in_git {
+            if in_git || (!texts.is_inline() && path.exists()) {
                 continue;
             }
             let below = |directory: &&Path| directory.starts_with(self.root);

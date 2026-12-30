@@ -1,0 +1,48 @@
+{
+  "plugins": [
+    {
+      "manifest": "plugin.json",
+      "version": "1.0.0"
+    }
+  ],
+  "semantic_views": {
+    "examples": {
+      "provider": "snippets/extract",
+      "options": {},
+      "roles": {
+        "docs": {
+          "files": [
+            "guide.md"
+          ]
+        },
+        "workflow": {
+          "files": [
+            "ci.yml"
+          ]
+        }
+      }
+    }
+  },
+  "rules": {
+    "snippets/syntax": {
+      "sets": {
+        "docs": {
+          "view": "examples"
+        }
+      }
+    },
+    "snippets/hooks": {
+      "sets": {
+        "workflow": {
+          "view": "examples"
+        }
+      },
+      "options": {
+        "required": [
+          "matching-names",
+          "adr-index"
+        ]
+      }
+    }
+  }
+}

@@ -59,7 +59,7 @@ pub(super) fn blocks(document: &Document<'_>) -> Result<Vec<Block>, ProseError> 
             match node.kind() {
                 NodeKind::Text(text) if !text.is_empty() => view.push(text, node.span())?,
                 NodeKind::Code(_) => view.push("◊", node.span())?,
-                _ => view.separator(),
+                _ => view.insert_separator(),
             }
         }
         let view = view.finish();

@@ -537,7 +537,7 @@ pub async fn lint_file(
     let mut native = None;
     if !linked.is_empty() {
         let slot = views_read.then_some(&mut native);
-        let stage = linked_stage(&request, &linked, services, cancel, slot).await;
+        let stage = linked_stage(&mut request, &linked, services, cancel, slot).await;
         directives.extend(stage.directives);
         others = Some(beside(others, stage.report));
     }
@@ -561,7 +561,7 @@ pub async fn lint_file(
     }
 
     let unread_is_reported =
-        request.unread_is_reported || (!gate.unshown && !gate.skipped.is_empty());
+        !gate.unshown && (request.unread_is_reported || !gate.skipped.is_empty());
     let rules = share_directives(&viewed, directives);
     let views = if unread_is_reported && !views_read {
         // The other stages reported what they couldn't read.
@@ -601,7 +601,7 @@ fn record_types(
 }
 
 async fn linked_stage(
-    request: &FileRequest<'_>,
+    request: &mut FileRequest<'_>,
     rules: &[Rule],
     services: HostServices<'_>,
     cancel: &Cancellation,
@@ -627,7 +627,7 @@ async fn linked_stage(
         }
         _ => None,
     };
-    linked_source::run(
+    let stage = linked_source::run(
         request.format,
         request.input.bytes(),
         rules,
@@ -636,7 +636,15 @@ async fn linked_stage(
         Some(offered),
         cancel,
     )
-    .await
+    .await;
+    if matches!(request.format, Format::Json | Format::Yaml)
+        && let [artifact] = stage.report.artifacts()
+    {
+        request.unread_is_reported |= rules
+            .iter()
+            .all(|rule| artifact.empty_targets(rule.rule_id()).is_some());
+    }
+    stage
 }
 
 async fn worker_stage(

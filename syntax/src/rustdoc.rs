@@ -1,5 +1,8 @@
 //! Associate Rust documentation comments with the items they document.
-use crate::{DEFAULT_CONTEXT_BYTES, Language, comments::is_comment, extract_comments};
+use crate::{
+    DEFAULT_CONTEXT_BYTES, Language,
+    comments::{self, is_comment},
+};
 use std::ops::Range;
 
 /// The syntax a documentation comment documents.
@@ -30,11 +33,18 @@ pub struct Documentation {
 /// Fails when the source does not parse, because recovered syntax cannot
 /// establish ownership.
 pub fn rust_documentation(source: &str) -> Result<Vec<Documentation>, String> {
-    let extraction = extract_comments(source, Language::Rust, DEFAULT_CONTEXT_BYTES);
+    let tree = Language::Rust.parse(source.as_bytes())?;
+    from_tree(source, &tree)
+}
+
+pub(crate) fn from_tree(
+    source: &str,
+    tree: &tree_sitter::Tree,
+) -> Result<Vec<Documentation>, String> {
+    let extraction = comments::from_tree(source, Ok(tree), DEFAULT_CONTEXT_BYTES);
     if !extraction.errors.is_empty() {
         return Err("source parse failed while binding Rustdoc declarations".into());
     }
-    let tree = Language::Rust.parse(source.as_bytes())?;
     let mut documentation = Vec::new();
     for comment in extraction.comments.iter().filter(|c| c.documentation) {
         let start = comment.span.start;

@@ -529,6 +529,91 @@ Each rule selects `"sets": {"manifests": {"view": "tools"}}`.
 Run `omnicaliber plugin preview-view tools manifests` to inspect dependency values and byte ranges before writing a comparison.
 See the [three-role example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#inspect-a-collector-before-writing-a-comparison) for different file lists.
 
+### Check Python in a GitHub Actions step
+
+A step title can contain a hook name after you remove the hook from a Python list.
+Use the [snippet example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/snippets/README.md) to check the assignment that supplies the loop.
+The rule reads the workflow without running its code.
+
+1. Activate the environment with `omnicaliber-worker` from [Write the rule](#write-the-rule).
+   Install the Markdown parser that the example imports.
+
+   ```sh
+   python -m pip install "markdown-it-py>=4.3.0"
+   ```
+
+2. Put copies of `plugin.json` and `snippets.py` from `examples/snippets/` in `tools/snippets/` in your project.
+   Remove the `sys.path.insert` line from the copy to use the installed worker package.
+   Examine the worker before you run it.
+   For a test project, use a copy of `ci.yml` at `.github/workflows/ci.yml`.
+
+3. In `snippets.py`, give `STEP` the same name as the workflow step.
+   Change the job name `linter` in the job lookup and the evidence path together.
+   The shell command must start with `python - <<'PYTHON'`.
+   The Python list assignment must come immediately before `for hook in hooks:`.
+
+4. Add these settings to `omnicaliber.json` at the project root.
+   Set the workflow path and required names for your project.
+
+   ```json
+   {
+     "plugins": [{ "manifest": "tools/snippets/plugin.json", "version": "1.0.0" }],
+     "semantic_views": {
+       "examples": {
+         "provider": "snippets/extract",
+         "options": {},
+         "roles": { "workflow": { "files": [".github/workflows/ci.yml"] } }
+       }
+     },
+     "rules": {
+       "snippets/hooks": {
+         "sets": { "workflow": { "view": "examples" } },
+         "options": { "required": ["matching-names", "adr-index"] }
+       }
+     }
+   }
+   ```
+
+5. Examine the code in the snippet before you check the list.
+
+   ```sh
+   omnicaliber plugin preview-view examples workflow
+   omnicaliber check .github/workflows/ci.yml
+   ```
+
+   Make sure that the preview shows one Python snippet with the correct source and location.
+   In a test copy, remove `matching-names` from the list.
+   Keep that name in another step title.
+   The check must report the missing hook at the selected `run` field.
+
+#### Supply a value for a placeholder
+
+A placeholder is text that another program replaces before it runs the code.
+The example reports incomplete coverage for GitHub expressions in the script.
+If your project needs substitutions, change the collector before you call `member.field_fact`.
+The collector must identify the position and type of each expression.
+
+- For a syntax check, replace an integer assignment such as `retries = ${{ inputs.retries }}` with `retries = 0`.
+  This checks the surrounding code. It gives no evidence about the retry count at runtime.
+  Only use this substitution if you know that the input must be an integer.
+- For a hook name, replace the full string `"${{ inputs.hook }}"` with the Python expression `...`.
+  For example, use `hooks = ["adr-index", ...]` if the input can supply only one name.
+  This rule treats the second item as unknown. A quoted `"..."` would count as a real name.
+- If a substitution can change the structure of the program, yield `Incomplete` instead.
+  Keep the workflow field as evidence. A replacement can change character positions.
+
+Add [test cases](#test-a-rule) for the initial value, the replacement and incorrect syntax.
+Use the correct syntax for the language and the position.
+For example, use `const RETRIES: u32 = 0;` in Rust or `const retries: number = 0;` in TypeScript.
+Do not use a replacement to check the value at runtime.
+
+For `hooks = ["adr-index", "adr-index", ...]`, the rule must report a duplicate and incomplete coverage.
+The rule cannot determine whether `matching-names` is missing.
+
+The same view can supply Python, Rust and TypeScript from Markdown code blocks.
+For that check, [build the Rust helper](https://github.com/omnicaliber/omnicaliber/blob/main/examples/snippets/README.md) in the source checkout.
+Each occurrence has a `language` and a `source`. The collector selects the blocks and the consumer selects the parser.
+
 ### Declare inputs for each subject
 
 Suppose a rule checks menu links and the existence of a featured file.

@@ -346,6 +346,32 @@ The other rule, `project/hook-scripts`, compares the list at
 A different job can't supply a missing hook. Empty lists and objects
 are valid. Missing sections and invalid entries make the run incomplete.
 
+### Normalize framework methods
+
+The [Python collector](inventory.py) reads endpoint annotations in the
+[three-role policy](roles.json). Try these inputs from this directory.
+
+```sh
+printf '// endpoint get /Projects\n' > client.ts
+printf '# endpoint put /users\n' > server.py
+printf 'endpoint GET /Projects\nendpoint PUT /users\n' > api.md
+../../target/debug/omnicaliber check --config roles.json --rule inventory/document-routes api.md
+```
+
+The check passes. Change `/Projects` in the client to `/projects` and
+the rule flags that path. Restore the path and swap `get` and `put`
+in the code. Both pairs now lack documentation.
+
+For TypeScript and Python annotations, `inventory/operations` accepts ASCII
+letters in either case and publishes `(method.upper(), path)` with the
+original span. The guide still requires uppercase methods. To read
+framework calls directly, replace the annotation parser with one for
+your framework. The `inventory/document-routes` consumer checks each code
+pair against the guide. It allows extra entries in the guide.
+
+When several rules need the same extraction, bind them to the same
+semantic view and role as in the mixed policy below.
+
 ### Share route evidence across languages
 
 The [mixed policy](mixed-consistency.json) uses Python to collect operations

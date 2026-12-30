@@ -250,6 +250,13 @@ impl<'a> Reader<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Listing {
+    Audit,
+    Comparison(usize),
+    Approved,
+}
+
 impl Checkout {
     /// Resolve a literal or a single directory's suffix pattern.
     ///
@@ -257,10 +264,10 @@ impl Checkout {
     /// Reject unsafe paths and failed listings. The audit needs every path
     /// to evaluate overrides before applying the linked file limit.
     pub fn audit_members(&self, pattern: &str) -> Result<Vec<String>, String> {
-        self.expand(pattern, None)
+        self.expand(pattern, Listing::Audit)
     }
 
-    fn expand(&self, pattern: &str, required: Option<&str>) -> Result<Vec<String>, String> {
+    fn expand(&self, pattern: &str, listing: Listing) -> Result<Vec<String>, String> {
         if pattern
             .split('/')
             .any(|part| matches!(part, "" | "." | ".."))
@@ -289,10 +296,16 @@ impl Checkout {
                 } else {
                     format!("{dir}/{name}")
                 });
-                if let Some(kind) = required
-                    && matched.len() > MAX_LINKED_FILES
-                {
-                    return Err(format!("too many {kind} matching {pattern}"));
+                match listing {
+                    Listing::Comparison(limit) if matched.len() > limit => {
+                        return Err(crate::execution::linked_source::comparison_overflow(
+                            pattern, limit, "files",
+                        ));
+                    }
+                    Listing::Approved if matched.len() > MAX_LINKED_FILES => {
+                        return Err(format!("too many approved documents matching {pattern}"));
+                    }
+                    _ => {}
                 }
             }
             Ok(())
@@ -317,10 +330,12 @@ impl Checkout {
                 consider(name)?;
             }
         }
-        if let Some(kind) = required
-            && matched.is_empty()
-        {
-            return Err(format!("no {kind} match {pattern}"));
+        if matched.is_empty() {
+            match listing {
+                Listing::Comparison(_) => return Err(format!("no files match {pattern}")),
+                Listing::Approved => return Err(format!("no approved documents match {pattern}")),
+                Listing::Audit => {}
+            }
         }
         Ok(matched.into_iter().collect())
     }
@@ -355,8 +370,8 @@ impl Reader<'_> {
 }
 
 impl LinkedFiles for Reader<'_> {
-    fn members(&self, pattern: &str) -> Result<Vec<String>, String> {
-        self.checkout.expand(pattern, Some("files"))
+    fn members(&self, pattern: &str, limit: usize) -> Result<Vec<String>, String> {
+        self.checkout.expand(pattern, Listing::Comparison(limit))
     }
 
     fn checks_separately(
@@ -401,7 +416,7 @@ impl LinkedFiles for Reader<'_> {
             {
                 return Err(format!("invalid approved path: {pattern}"));
             }
-            for path in self.checkout.expand(pattern, Some("approved documents"))? {
+            for path in self.checkout.expand(pattern, Listing::Approved)? {
                 if path == self.checked || paths.contains(&path) {
                     return Err(format!(
                         "{path}: duplicate approved document or self-reference"

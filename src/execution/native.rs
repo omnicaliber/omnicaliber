@@ -308,7 +308,7 @@ impl<I> NativeCheck<I> {
     }
     /// Ground a positive finding. Invalid references become failures in the report.
     /// Partial inputs may support positive findings about observed facts.
-    pub fn finding(&mut self, message: impl Into<String>, references: &[EvidenceRef]) {
+    pub fn report_finding(&mut self, message: impl Into<String>, references: &[EvidenceRef]) {
         let result = (|| {
             if references.is_empty() {
                 return Err("finding requires evidence".into());
@@ -340,18 +340,18 @@ impl<I> NativeCheck<I> {
     }
     /// Report absence only for an evidenced target and complete declared inputs.
     /// Every requested input is conservatively part of this check's dependency scope.
-    pub fn absence(&mut self, message: impl Into<String>, target: &EvidenceRef) {
+    pub fn report_absence(&mut self, message: impl Into<String>, target: &EvidenceRef) {
         if self.report.failures().is_empty()
             && self.report.outcomes().is_empty()
             && self.facts.values().all(|input| input.complete())
         {
-            self.finding(message, std::slice::from_ref(target));
+            self.report_finding(message, std::slice::from_ref(target));
         } else {
-            self.inconclusive(target, "absence requires complete declared inputs");
+            self.mark_inconclusive(target, "absence requires complete declared inputs");
         }
     }
     /// Retain an inconclusive judgment for a registered fact.
-    pub fn inconclusive(&mut self, target: &EvidenceRef, reason: impl Into<String>) {
+    pub fn mark_inconclusive(&mut self, target: &EvidenceRef, reason: impl Into<String>) {
         let reason = reason.into();
         if let Err(error) = self.resolve(target) {
             self.fail(error);

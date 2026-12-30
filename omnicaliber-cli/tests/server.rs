@@ -175,6 +175,24 @@ fn a_malformed_buffer_shows_its_error_when_every_rule_is_skipped() {
 }
 
 #[test]
+fn a_malformed_buffer_shows_its_error_outside_name_set_comparisons() {
+    let (_directory, root) = prose_workspace();
+    let config = json!({"rules": {"omnicaliber/name-sets": {"options": {"comparisons": [{
+        "left": {"file": "left.md", "select": {"pattern": "(alpha)"}},
+        "relation": "equal",
+        "right": {"file": "right.md", "select": {"pattern": "(alpha)"}}
+    }]}}}});
+    std::fs::write(root.join("omnicaliber.json"), config.to_string()).unwrap();
+    let mut client = Client::launch(&root, &[], &root);
+    client.open("a.yaml", "a: !var x\n");
+    let items = client.diagnostics("a.yaml");
+    assert_eq!(items.len(), 1, "{items:?}");
+    let message = items[0]["message"].as_str().unwrap();
+    assert!(message.contains("invalid YAML at line 1"), "{message}");
+    client.shut_down();
+}
+
+#[test]
 fn a_mistake_in_a_directive_is_marked_at_the_wrong_word() {
     let (_directory, root) = prose_workspace();
     let mut client = Client::launch(&root, &[], &root);

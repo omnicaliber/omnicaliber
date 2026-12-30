@@ -18,7 +18,7 @@ pub(crate) async fn compare(host: &Host, check: &mut ProseCheck) -> Result<(), S
         .ok_or("statement has no mapped evidence")?
         .evidence();
     if reference.segments().is_empty() {
-        check.inconclusive(&target, "reference has no mapped evidence");
+        check.mark_inconclusive(&target, "reference has no mapped evidence");
         return Ok(());
     }
     if [statement, reference].iter().any(|input| {
@@ -29,7 +29,7 @@ pub(crate) async fn compare(host: &Host, check: &mut ProseCheck) -> Result<(), S
                     .iter()
                     .any(|segment| segment.confidence().is_none_or(|value| value < 0.9)))
     }) {
-        check.inconclusive(
+        check.mark_inconclusive(
             &target,
             "spoken evidence has omissions or unassessed confidence",
         );
@@ -71,9 +71,9 @@ pub(crate) async fn compare(host: &Host, check: &mut ProseCheck) -> Result<(), S
     let supported = *answers.get("supported").ok_or("missing supported answer")?;
     // Demonstration thresholds require calibration against the intended policy.
     if contradiction >= 0.9 && supported <= 0.1 {
-        check.finding("Statement contradicts the reference", &evidence);
+        check.report_finding("Statement contradicts the reference", &evidence);
     } else if supported < 0.9 || contradiction > 0.1 {
-        check.inconclusive(
+        check.mark_inconclusive(
             &target,
             "comparison is ambiguous or lacks supporting evidence",
         );

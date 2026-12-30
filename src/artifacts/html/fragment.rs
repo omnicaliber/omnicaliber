@@ -140,7 +140,7 @@ pub(in crate::artifacts) fn extract(
                     }
                 }
                 if !empty && excluded {
-                    prose.separator();
+                    prose.insert_separator();
                     skipped = Some(depth);
                 }
             }
@@ -254,9 +254,9 @@ fn closes_paragraph(name: &str) -> bool {
 
 fn boundary(name: &str, prose: &mut ProseBuilder<'_>) {
     if block(name) {
-        prose.block_break();
+        prose.insert_block_break();
     } else if !inline(name) {
-        prose.separator();
+        prose.insert_separator();
     }
 }
 
@@ -279,7 +279,7 @@ impl Run {
         // next line's indentation adds nothing.
         if matches!(value, '\n' | '\r') || span.is_empty() {
             self.flush(prose)?;
-            prose.separator();
+            prose.insert_separator();
             return Ok(());
         }
         if literal && matches!(value, ' ' | '\t') && self.text.is_empty() && prose.at_separator() {

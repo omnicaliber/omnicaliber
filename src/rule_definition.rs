@@ -205,6 +205,10 @@ pub trait RuleDefinition: Send + Sync + 'static {
     const GUIDANCE: Option<&'static str> = None;
     /// The host skips declarations only when every linked-source rule opts out.
     const SOURCE_REQUIREMENTS: SourceRequirements = SourceRequirements::CommentsAndDeclarations;
+    /// Distinct peers for inventory comparisons, separate from directive reads.
+    fn comparison_limit(_options: &Self::Options) -> Option<usize> {
+        None
+    }
     /// Exact checkout paths this rule can read as UTF-8 without a format provider.
     fn text_inputs(_options: &Self::Options) -> Vec<String> {
         Vec::new()
@@ -264,6 +268,7 @@ struct ParsedRule {
 /// Normalized options bound to their typed preparation function.
 #[derive(Clone)]
 pub struct ValidatedRule {
+    pub(crate) comparison_limit: Option<usize>,
     text_inputs: Arc<[String]>,
     options: Value,
     metadata: Metadata,
@@ -505,6 +510,7 @@ fn parse<D: RuleDefinition>(value: Value) -> Result<ParsedRule, String> {
             D::validate(&mut options)?;
             let normalized = serde_json::to_value(&options).map_err(|error| error.to_string())?;
             Ok(ValidatedRule {
+                comparison_limit: D::comparison_limit(&options),
                 text_inputs: D::text_inputs(&options).into(),
                 options: normalized,
                 metadata: D::metadata_for(&options),
@@ -520,6 +526,7 @@ fn parse<D: RuleDefinition>(value: Value) -> Result<ParsedRule, String> {
 /// Prepared configuration retains its exact definition and immutable evaluator.
 #[derive(Clone)]
 pub struct ConfiguredRule {
+    pub(crate) comparison_limit: Option<usize>,
     text_inputs: Arc<[String]>,
     descriptor: Arc<Descriptor>,
     metadata: Metadata,
@@ -884,6 +891,7 @@ impl Registry {
         }
         let rule = ConfiguredRule {
             descriptor: Arc::clone(descriptor),
+            comparison_limit: validated.comparison_limit,
             text_inputs: validated.text_inputs,
             metadata: validated.metadata,
             options: validated.options,
@@ -942,6 +950,7 @@ pub fn configure_typed<D: RuleDefinition>(
         ));
     }
     let normalized = serde_json::to_value(&options).map_err(|error| error.to_string())?;
+    let comparison_limit = D::comparison_limit(&options);
     let text_inputs = D::text_inputs(&options).into();
     let reference = D::reference(&options);
     let executor = D::prepare(options)?.into_executor();
@@ -958,6 +967,7 @@ pub fn configure_typed<D: RuleDefinition>(
         reference.is_some() || executor.reads_other_files(),
     )?;
     let rule = ConfiguredRule {
+        comparison_limit,
         text_inputs,
         reference,
         reference_identity: None,

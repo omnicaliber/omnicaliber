@@ -19,20 +19,24 @@ use super::stages::Stage;
 struct Loaded<'a>(&'a super::RunOptions);
 
 impl LinkedFiles for Loaded<'_> {
-    fn members(&self, pattern: &str) -> Result<Vec<String>, String> {
-        use omnicaliber_core::execution::linked_source::{MAX_LINKED_FILES, matches_member};
+    fn members(&self, pattern: &str, limit: usize) -> Result<Vec<String>, String> {
+        use omnicaliber_core::execution::linked_source::{comparison_overflow, matches_member};
+        let checked = checked_path(self.0);
         let paths = self
             .0
             .files
             .keys()
             .map(String::as_str)
-            .chain([checked_path(self.0)])
+            .filter(|path| *path != checked)
+            .chain([checked])
             .filter(|path| matches_member(pattern, path))
+            .take(limit + 1)
             .collect::<std::collections::BTreeSet<_>>();
-        if paths.is_empty() || paths.len() > MAX_LINKED_FILES {
-            return Err(format!(
-                "expected 1 to {MAX_LINKED_FILES} loaded files matching {pattern}"
-            ));
+        if paths.len() > limit {
+            return Err(comparison_overflow(pattern, limit, "files"));
+        }
+        if paths.is_empty() {
+            return Err(format!("no loaded files matching {pattern}"));
         }
         Ok(paths.into_iter().map(str::to_owned).collect())
     }

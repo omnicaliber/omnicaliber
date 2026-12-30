@@ -374,7 +374,7 @@ impl ProseArtifact for Document {
     fn prose(&self) -> ProseView {
         let mut builder = ProseBuilder::new(&self.transcript);
         for item in &self.evidence {
-            builder.separator();
+            builder.insert_separator();
             builder
                 .push(&self.transcript[item.span.clone()], item.span.clone())
                 .unwrap_or_else(|error| panic!("invalid transcript invariant: {error}"));

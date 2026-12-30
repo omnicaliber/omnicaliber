@@ -43,13 +43,13 @@ ordered segments. Each segment supplies text, optional extractor confidence, and
 an opaque evidence reference. `outcomes()` exposes extraction gaps. A failed input
 stays unavailable; successful sibling inputs remain usable.
 
-The rule owns prompts, traversal, thresholds, and branching. `finding` resolves
+The rule owns prompts, traversal, thresholds, and branching. `report_finding` resolves
 supporting references against retained captures. It records invalid evidence as
 a failure without erasing valid findings. References from another invocation
-are rejected even if the files are unchanged. `inconclusive` records uncertainty
+are rejected even if the files are unchanged. `mark_inconclusive` records uncertainty
 for a registered segment. `fail` records failures without a segment target.
 
-Use `absence` only after checking the relevant predicate. It requires a registered
+Use `report_absence` only after checking the relevant predicate. It requires a registered
 target and complete extraction for every declared input. This conservative scope
 fits a pairwise comparison; it does not implement relationship inventory coverage.
 A missing reference, empty extraction, or omission prevents an absence finding.
@@ -95,7 +95,7 @@ that every record is valid. The host preserves extraction errors even if the
 rule ignores them. Independent failed inputs remain unavailable while usable
 siblings can still support findings.
 
-The returned `StructuredCheck` shares `finding`, `absence`, `inconclusive`,
+The returned `StructuredCheck` shares `report_finding`, `report_absence`, `mark_inconclusive`,
 `fail`, `decide`, and `finish` with `ProseCheck` through `NativeCheck`.
 Absence requires an evidenced target and complete declared inputs without
 extraction or evaluation failures. The rule still chooses authority, matching
@@ -175,7 +175,7 @@ consistency. It distinguishes public analysis APIs from host-managed preparation
 
 | Consumer or operation                                | Public APIs that already suffice                                                                  | Gap addressed or retained                                                                                                                                                                                                                                                         |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Statement/reference prose                            | `TextSource::resolve_evidence`, `ProseView`, typed `Evidence`, `ModelService`, shared `RunReport` | `prepare_prose_check` now connects configured capture and extraction to typed native inputs. `finding`, `inconclusive`, and `finish` remove response-envelope bookkeeping.                                                                                                        |
+| Statement/reference prose                            | `TextSource::resolve_evidence`, `ProseView`, typed `Evidence`, `ModelService`, shared `RunReport` | `prepare_prose_check` now connects configured capture and extraction to typed native inputs. `report_finding`, `mark_inconclusive`, and `finish` remove response-envelope bookkeeping.                                                                                            |
 | Original/derived locations                           | `ProseView` location mapping and native evidence representations                                  | No new location model. Grounding continues through the existing captured-source path.                                                                                                                                                                                             |
 | Structured predicates                                | Structured records and cells, including `Cell::date()` and `Cell::decimal()`                      | Public analysis supports caller-owned documents. `prepare_structured_check` supplies managed named scalar and bounded record inputs with shared capture, dependencies, and evidence.                                                                                              |
 | Distinct approved reviewers in `coverage.py`         | `RelationshipGraph`, `NodeRef`, `resolve`, and `ResolvedContext::is_complete`                     | Public graph APIs support caller-assembled overlays. The bounded inventory request, projection, and preparation types in `relationships::inventory` remain private. Target-specific `absence_complete` requires inventory semantics, so it is not replaced by prose completeness. |

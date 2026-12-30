@@ -71,7 +71,7 @@ fn build(complete: bool) -> Result<RelationshipGraph, regex::Error> {
     let covers = Regex::new(r"// covers: (\S+)")?;
     let mut builder = RelationshipGraph::builder().complete(complete);
     for &(path, text) in FILES {
-        builder.node(node(path));
+        builder.add_node(node(path));
         for found in link.captures_iter(text) {
             let (Some(whole), Some(target)) = (found.get(0), found.get(2)) else {
                 continue;
@@ -81,13 +81,13 @@ fn build(complete: bool) -> Result<RelationshipGraph, regex::Error> {
             } else {
                 EdgeKind::REFERENCES
             };
-            builder.edge(node(path), node(target.as_str()), kind, Some(whole.range()));
+            builder.add_edge(node(path), node(target.as_str()), kind, Some(whole.range()));
         }
         for found in covers.captures_iter(text) {
             let (Some(whole), Some(target)) = (found.get(0), found.get(1)) else {
                 continue;
             };
-            builder.edge(
+            builder.add_edge(
                 node(path),
                 node(target.as_str()),
                 EdgeKind::COVERS,

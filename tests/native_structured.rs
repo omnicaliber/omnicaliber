@@ -118,7 +118,7 @@ async fn missing_null_dates_and_absence_have_distinct_contracts() {
         "1".parse().unwrap()
     );
     let target = fields["day"].evidence().unwrap();
-    check.absence("required value absent", &target);
+    check.report_absence("required value absent", &target);
     assert_eq!(check.finish(Ok(())).gate(), Gate::Findings);
 }
 
@@ -129,7 +129,7 @@ async fn malformed_records_block_absence_even_when_enumeration_is_complete() {
     let target = check.input("offers").unwrap().records()[0].fields["price"]
         .evidence()
         .unwrap();
-    check.absence("no matching offers", &target);
+    check.report_absence("no matching offers", &target);
     let report = check.finish(Ok(()));
     assert_eq!(report.gate(), Gate::Error);
     assert!(report.artifacts()[0].findings().is_empty());
@@ -158,7 +158,7 @@ async fn recaptures_primary_and_reference_and_rejects_stale_handles() {
     .unwrap();
     let mut third = prepare(&host, dir.path(), &requests()).await;
     let result = comparison::compare(&mut third);
-    third.finding("stale", &[old]);
+    third.report_finding("stale", &[old]);
     let report = third.finish(result);
     assert_eq!(report.gate(), Gate::Error);
     assert_eq!(report.artifacts()[0].findings().len(), 1);
@@ -211,7 +211,7 @@ async fn bounded_enumeration_and_missing_sources_preserve_usable_siblings() {
         let reference = check.input("reference").unwrap().fields()["minimum"]
             .evidence()
             .unwrap();
-        check.finding("reference observed", &[reference]);
+        check.report_finding("reference observed", &[reference]);
         let report = check.finish(Ok(()));
         assert_eq!(report.gate(), Gate::Error);
         assert_eq!(report.artifacts()[0].findings().len(), 1);
@@ -366,7 +366,7 @@ async fn equivalent_worker_requests_keep_values_evidence_completeness_and_gates(
             if let ScalarValue::Decimal(_) = &field.value
                 && field.value.decimal(false).unwrap() < minimum.value.decimal(false).unwrap()
             {
-                native.finding(
+                native.report_finding(
                     "below minimum",
                     &[field.evidence().unwrap(), minimum.evidence().unwrap()],
                 );
@@ -490,7 +490,7 @@ async fn coarse_yaml_fields_retain_precision_and_selector_changes_recompute() {
     let field = &input.fields()["value"];
     assert!(field.address.as_ref().unwrap().coarse);
     assert_eq!(field.address.as_ref().unwrap().field_pointer, "/text");
-    first.finding("observed", &[field.evidence().unwrap()]);
+    first.report_finding("observed", &[field.evidence().unwrap()]);
     assert_eq!(first.finish(Ok(())).gate(), Gate::Findings);
     inputs
         .get_mut("root")

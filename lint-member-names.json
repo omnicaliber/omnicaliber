@@ -1,0 +1,6 @@
+{
+  "cache": { "scope": "repository" },
+  "rules": {
+    "omnicaliber/member-names": { "severity": "error" }
+  }
+}

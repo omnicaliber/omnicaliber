@@ -41,7 +41,7 @@ pub fn check(
     };
     let mut builder = overlay.builder();
     let referrer = NodeRef::artifact(project.from.clone());
-    builder.node(referrer.clone());
+    builder.add_node(referrer.clone());
     let mut record_links = Vec::new();
     for reference in project.references.occurrences() {
         // This rule doesn't check comments in source files either.
@@ -61,7 +61,7 @@ pub fn check(
             // and same-page anchors are never stale.
             Resolution::Resolved(target) if &target == project.from => {}
             Resolution::Resolved(target) if overlay.contains(&target) => {
-                builder.edge(
+                builder.add_edge(
                     referrer.clone(),
                     NodeRef::artifact(target.clone()),
                     EdgeKind::REFERENCES,
@@ -313,27 +313,27 @@ mod tests {
         let mut builder = RelationshipGraph::builder().complete(true);
 
         // 0009 supersedes 0005 supersedes 0002.
-        builder.edge(adr("0009.md"), adr("0005.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(adr("0005.md"), adr("0002.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(adr("0009.md"), adr("0005.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(adr("0005.md"), adr("0002.md"), EdgeKind::SUPERSEDES, None);
         // 0008 supersedes 0003 (a separate, one-hop chain).
-        builder.edge(adr("0008.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(adr("0008.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
 
         // spec-a correctly references the current 0009.
-        builder.edge(
+        builder.add_edge(
             spec("a.md"),
             adr("0009.md"),
             EdgeKind::REFERENCES,
             Some(40..70),
         );
         // spec-b references 0002, superseded twice over.
-        builder.edge(
+        builder.add_edge(
             spec("b.md"),
             adr("0002.md"),
             EdgeKind::REFERENCES,
             Some(12..42),
         );
         // spec-c references 0008, which is current.
-        builder.edge(
+        builder.add_edge(
             spec("c.md"),
             adr("0008.md"),
             EdgeKind::REFERENCES,
@@ -347,8 +347,8 @@ mod tests {
     fn flags_a_superseded_target() {
         // spec references 0003; 0005 supersedes 0003.
         let mut builder = RelationshipGraph::builder();
-        builder.edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(
+        builder.add_edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(
             adr("spec.md"),
             adr("0003.md"),
             EdgeKind::REFERENCES,
@@ -372,8 +372,8 @@ mod tests {
     fn is_silent_for_current_targets() {
         // spec references 0005, which is the head of the chain.
         let mut builder = RelationshipGraph::builder();
-        builder.edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(
+        builder.add_edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(
             adr("spec.md"),
             adr("0005.md"),
             EdgeKind::REFERENCES,
@@ -388,9 +388,9 @@ mod tests {
     fn resolves_through_a_multi_hop_chain() {
         // spec references 0001; 0005 supersedes 0003 supersedes 0001.
         let mut builder = RelationshipGraph::builder();
-        builder.edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(adr("0003.md"), adr("0001.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(adr("spec.md"), adr("0001.md"), EdgeKind::REFERENCES, None);
+        builder.add_edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(adr("0003.md"), adr("0001.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(adr("spec.md"), adr("0001.md"), EdgeKind::REFERENCES, None);
         let graph = builder.build();
 
         let findings = stale(&graph);
@@ -409,20 +409,20 @@ mod tests {
         // The same reference edge added twice is one finding, but two distinct
         // reference occurrences (different anchors) are two findings.
         let mut builder = RelationshipGraph::builder();
-        builder.edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(
+        builder.add_edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(
             adr("spec.md"),
             adr("0003.md"),
             EdgeKind::REFERENCES,
             Some(1..5),
         );
-        builder.edge(
+        builder.add_edge(
             adr("spec.md"),
             adr("0003.md"),
             EdgeKind::REFERENCES,
             Some(1..5),
         );
-        builder.edge(
+        builder.add_edge(
             adr("spec.md"),
             adr("0003.md"),
             EdgeKind::REFERENCES,
@@ -442,14 +442,14 @@ mod tests {
         // anchor. The findings are byte-identical except for the referrer, so a
         // referrer-blind dedup would wrongly collapse them to one.
         let mut builder = RelationshipGraph::builder();
-        builder.edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(
+        builder.add_edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(
             adr("a.md"),
             adr("0003.md"),
             EdgeKind::REFERENCES,
             Some(1..5),
         );
-        builder.edge(
+        builder.add_edge(
             adr("b.md"),
             adr("0003.md"),
             EdgeKind::REFERENCES,
@@ -469,16 +469,16 @@ mod tests {
         // A cycle in one chain is reported as its own finding without losing a
         // valid finding from the well-formed chain.
         let mut builder = RelationshipGraph::builder();
-        builder.edge(adr("0002.md"), adr("0004.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(adr("0004.md"), adr("0002.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(
+        builder.add_edge(adr("0002.md"), adr("0004.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(adr("0004.md"), adr("0002.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(
             adr("spec_bad.md"),
             adr("0002.md"),
             EdgeKind::REFERENCES,
             Some(1..5),
         );
-        builder.edge(adr("0009.md"), adr("0007.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(
+        builder.add_edge(adr("0009.md"), adr("0007.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(
             adr("spec_ok.md"),
             adr("0007.md"),
             EdgeKind::REFERENCES,
@@ -522,9 +522,9 @@ mod tests {
     #[test]
     fn a_cycle_in_the_chain_is_surfaced_as_a_malformed_finding() {
         let mut builder = RelationshipGraph::builder().complete(true);
-        builder.edge(adr("0002.md"), adr("0005.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(adr("0005.md"), adr("0002.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(
+        builder.add_edge(adr("0002.md"), adr("0005.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(adr("0005.md"), adr("0002.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(
             spec("b.md"),
             adr("0002.md"),
             EdgeKind::REFERENCES,
@@ -542,8 +542,8 @@ mod tests {
         // Completeness only gates *absence* claims; a supersession that is present
         // is a true finding regardless of whether the whole scope was loaded.
         let mut builder = RelationshipGraph::builder().complete(false);
-        builder.edge(adr("0005.md"), adr("0002.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(spec("b.md"), adr("0002.md"), EdgeKind::REFERENCES, None);
+        builder.add_edge(adr("0005.md"), adr("0002.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(spec("b.md"), adr("0002.md"), EdgeKind::REFERENCES, None);
         let graph = builder.build();
 
         assert!(!graph.is_complete());
@@ -556,19 +556,19 @@ mod tests {
     fn parallel_supersession_edges_keep_each_reference_occurrence() {
         let mut builder = RelationshipGraph::builder();
         for anchor in [Some(0..2), Some(4..6)] {
-            builder.edge(
+            builder.add_edge(
                 adr("new.md"),
                 adr("middle.md"),
                 EdgeKind::SUPERSEDES,
                 anchor.clone(),
             );
-            builder.edge(
+            builder.add_edge(
                 adr("middle.md"),
                 adr("old.md"),
                 EdgeKind::SUPERSEDES,
                 anchor.clone(),
             );
-            builder.edge(spec("a.md"), adr("old.md"), EdgeKind::REFERENCES, anchor);
+            builder.add_edge(spec("a.md"), adr("old.md"), EdgeKind::REFERENCES, anchor);
         }
         let findings = stale(&builder.build());
         let mut spans: Vec<_> = findings

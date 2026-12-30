@@ -65,8 +65,8 @@ struct Case {
     rules: Option<Vec<String>>,
     #[serde(default)]
     expect: Vec<Expectation>,
-    #[serde(default, deserialize_with = "present")]
-    stop: Option<ExpectedStop>,
+    #[serde(default, deserialize_with = "case_stops")]
+    stop: Vec<ExpectedStop>,
 }
 
 #[derive(Deserialize)]
@@ -98,6 +98,22 @@ fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
+}
+
+fn case_stops<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<ExpectedStop>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stops {
+        One(ExpectedStop),
+        Many(Vec<ExpectedStop>),
+    }
+    match Stops::deserialize(d)? {
+        Stops::One(stop) => Ok(vec![stop]),
+        Stops::Many(stops) if stops.is_empty() => Err(serde::de::Error::custom(
+            "stop requires at least one assertion",
+        )),
+        Stops::Many(stops) => Ok(stops),
+    }
 }
 
 fn case_rules<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
@@ -262,10 +278,10 @@ impl Case {
             self.fixture = primary.fixture;
         }
         validate_fixture(self.text.as_deref(), self.fixture.as_deref())?;
-        if self.expect.is_empty() && self.stop.is_none() {
+        if self.expect.is_empty() && self.stop.is_empty() {
             return Err("expected at least one assertion".into());
         }
-        if let Some(stop) = &self.stop {
+        for stop in &self.stop {
             stop.validate()?;
         }
         self.validate_selection()?;
@@ -280,7 +296,7 @@ impl Case {
             {
                 return Err("score_threshold needs lines or findings and a value in [0,1]".into());
             }
-            let same_rule = self.stop.as_ref().is_some_and(|s| s.rule == assertion.rule);
+            let same_rule = self.stop.iter().any(|s| s.rule == assertion.rule);
             match (
                 &mut assertion.lines,
                 &mut assertion.findings,
@@ -869,10 +885,8 @@ fn check_result(
                 *status = 2;
             }
             let mut errors = case.compare(source, &report, &evidence);
-            let matched = case
-                .stop
-                .as_ref()
-                .is_some_and(|s| s.matches(&report, Some(&case.path)));
+            let mismatches = ExpectedStop::compare(&case.stop, &report, Some(&case.path));
+            let matched = !case.stop.is_empty() && mismatches.is_empty();
             if report.completion() != Completion::Complete {
                 let details = errors_with_worker_hint(&report, true).join("; ");
                 let outcome = if matched {
@@ -886,9 +900,7 @@ fn check_result(
                     errors.push("unexpected incomplete check".into());
                 }
             }
-            if !matched && let Some(stop) = &case.stop {
-                errors.push(stop.mismatch(&report));
-            }
+            errors.extend(mismatches);
             errors
         }
         Err(error) => {

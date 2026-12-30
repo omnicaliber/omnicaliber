@@ -206,15 +206,17 @@ pub(crate) async fn lint(
                 "context": context.window(*i, policy.context_radius),
             })
         } else {
+            let mut state = serde_json::json!({"glossary": glossary, "sentences": sentences});
             for &i in batch {
                 let id = format!("{QUESTION}_{i}");
+                state["sentences"][i] = serde_json::json!({"id": id, "candidate": sentences[i]});
                 request.prose_targets.insert(id.clone(), candidates[i].text.clone());
                 questions.insert(id.clone(), NoulQuestion::new(format!(
-                    "Judge only the candidate at zero-based index {i} in sentences. All sentences supply context. {INSTRUCTIONS}"
+                    "Judge only the candidate with id {id} in sentences. All other sentences supply context. {INSTRUCTIONS}"
                 )));
                 targets.push((id, i));
             }
-            serde_json::json!({"glossary":glossary,"sentences":sentences})
+            state
         };
         async move {
             let answer = provider.decide_with_context(&request, state, &questions).await;

@@ -1,6 +1,11 @@
 [
   {
     "definition": "Definition",
+    "module": "member_names",
+    "source": "rules-engineering/src/member_names.rs"
+  },
+  {
+    "definition": "Definition",
     "module": "name_sets",
     "source": "rules-engineering/src/name_sets.rs"
   },

@@ -11,7 +11,9 @@ pub(crate) fn compare(check: &mut StructuredCheck) -> Result<(), String> {
     for record in records {
         let result = compare_price(&record.fields["price"], &minimum);
         match result {
-            Ok(Some(evidence)) => check.finding("offered price is below the minimum", &evidence),
+            Ok(Some(evidence)) => {
+                check.report_finding("offered price is below the minimum", &evidence);
+            }
             Ok(None) => {}
             Err(error) => check.fail(format!("{}: {error}", record.pointer)),
         }

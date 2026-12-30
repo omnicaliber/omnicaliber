@@ -1,0 +1,220 @@
+{
+  "config": "omnicaliber.json",
+  "cases": [
+    {
+      "name": "both names in the assignment",
+      "rule": "snippets/hooks",
+      "files": [
+        {
+          "path": "ci.yml",
+          "text": "jobs:\n  linter:\n    steps:\n      - name: Lint changed documentation and skill instructions\n        run: |\n          python - <<'PYTHON'\n          hooks = [\"matching-names\", \"adr-index\"]\n          for hook in hooks:\n              print(hook)\n          PYTHON\n"
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "ignore other mentions",
+      "rule": "snippets/hooks",
+      "files": [
+        {
+          "path": "ci.yml",
+          "text": "jobs:\n  linter:\n    steps:\n      - name: matching-names\n        run: echo ok\n      - name: Lint changed documentation and skill instructions\n        run: |\n          python - <<'PYTHON'\n          other = [\"matching-names\"]\n          # matching-names\n          hooks = [\"adr-index\"]\n          for hook in hooks:\n              print(hook)\n          PYTHON\n"
+        }
+      ],
+      "expect": [
+        {
+          "finding": "snippets/hooks",
+          "path": "ci.yml",
+          "substring": "hooks = [\"adr-index\"]"
+        }
+      ]
+    },
+    {
+      "name": "missing step",
+      "rule": "snippets/hooks",
+      "files": [
+        {
+          "path": "ci.yml",
+          "text": "jobs: {linter: {steps: []}}"
+        }
+      ],
+      "expect": [],
+      "stop": {
+        "rule": "snippets/hooks",
+        "status": "incomplete",
+        "reason_contains": "Expected one",
+        "set": "workflow",
+        "member": "ci.yml"
+      }
+    },
+    {
+      "name": "unsupported inherited shell",
+      "rule": "snippets/hooks",
+      "files": [
+        {
+          "path": "ci.yml",
+          "text": "defaults: {run: {shell: pwsh}}\njobs:\n  linter:\n    steps:\n      - name: Lint changed documentation and skill instructions\n        run: |\n          python - <<'PYTHON'\n          hooks = [\"matching-names\", \"adr-index\"]\n          for hook in hooks:\n              print(hook)\n          PYTHON\n"
+        }
+      ],
+      "expect": [],
+      "stop": {
+        "rule": "snippets/hooks",
+        "status": "incomplete",
+        "reason_contains": "shell script",
+        "set": "workflow",
+        "member": "ci.yml"
+      }
+    },
+    {
+      "name": "broken Python",
+      "rule": "snippets/hooks",
+      "files": [
+        {
+          "path": "ci.yml",
+          "text": "jobs:\n  linter:\n    steps:\n      - name: Lint changed documentation and skill instructions\n        run: |\n          python - <<'PYTHON'\n          hooks = [\n          PYTHON\n"
+        }
+      ],
+      "expect": [],
+      "stop": {
+        "rule": "snippets/hooks",
+        "status": "incomplete",
+        "reason_contains": "Python syntax"
+      }
+    },
+    {
+      "name": "keep duplicate beside unknown hook",
+      "rule": "snippets/hooks",
+      "files": [
+        {
+          "path": "ci.yml",
+          "text": "jobs:\n  linter:\n    steps:\n      - name: Lint changed documentation and skill instructions\n        run: |\n          python - <<'PYTHON'\n          hooks = [\"adr-index\", \"adr-index\", name]\n          for hook in hooks:\n              pass\n          PYTHON\n"
+        }
+      ],
+      "expect": [
+        {
+          "finding": "snippets/hooks",
+          "path": "ci.yml",
+          "substring": "hooks = ["
+        }
+      ],
+      "stop": {
+        "rule": "snippets/hooks",
+        "status": "incomplete",
+        "reason_contains": "dynamic"
+      }
+    },
+    {
+      "name": "expression before shell expansion",
+      "rule": "snippets/hooks",
+      "files": [
+        {
+          "path": "ci.yml",
+          "text": "jobs:\n  linter:\n    steps:\n      - name: Lint changed documentation and skill instructions\n        run: |\n          python - <<'PYTHON'\n          hooks = [\"${{ inputs.hook }}\", \"adr-index\"]\n          for hook in hooks:\n              print(hook)\n          PYTHON\n"
+        }
+      ],
+      "expect": [],
+      "stop": {
+        "rule": "snippets/hooks",
+        "status": "incomplete",
+        "reason_contains": "heredoc",
+        "set": "workflow",
+        "member": "ci.yml"
+      }
+    },
+    {
+      "name": "list changes before iteration",
+      "rule": "snippets/hooks",
+      "files": [
+        {
+          "path": "ci.yml",
+          "text": "jobs:\n  linter:\n    steps:\n      - name: Lint changed documentation and skill instructions\n        run: |\n          python - <<'PYTHON'\n          hooks = [\"matching-names\", \"adr-index\"]\n          hooks.append(name)\n          for hook in hooks:\n              print(hook)\n          PYTHON\n"
+        }
+      ],
+      "expect": [],
+      "stop": {
+        "rule": "snippets/hooks",
+        "status": "incomplete",
+        "reason_contains": "loop"
+      }
+    },
+    {
+      "name": "three languages",
+      "rule": "snippets/syntax",
+      "files": [
+        {
+          "path": "guide.md",
+          "text": "# Retry limits\n\nAll three clients use the same retry limit.\n\n```python\nRETRIES = 3\n```\n\n```rust\npub const RETRIES: usize = 3;\n```\n\n```typescript\nexport const RETRIES: number = 3;\n```\n"
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "broken python",
+      "rule": "snippets/syntax",
+      "files": [
+        {
+          "path": "guide.md",
+          "text": "```python\ndef broken(\n```\n"
+        }
+      ],
+      "expect": [
+        {
+          "finding": "snippets/syntax",
+          "path": "guide.md",
+          "substring": "def broken("
+        }
+      ]
+    },
+    {
+      "name": "broken rust",
+      "rule": "snippets/syntax",
+      "files": [
+        {
+          "path": "guide.md",
+          "text": "```rust\nconst BAD: = ;\n```\n"
+        }
+      ],
+      "expect": [
+        {
+          "finding": "snippets/syntax",
+          "path": "guide.md",
+          "substring": "const BAD: = ;"
+        }
+      ]
+    },
+    {
+      "name": "broken ts",
+      "rule": "snippets/syntax",
+      "files": [
+        {
+          "path": "guide.md",
+          "text": "```ts\nconst x: = 1;\n```\n"
+        }
+      ],
+      "expect": [
+        {
+          "finding": "snippets/syntax",
+          "path": "guide.md",
+          "substring": "const x: = 1;"
+        }
+      ]
+    },
+    {
+      "name": "missing Python indentation",
+      "rule": "snippets/syntax",
+      "files": [
+        {
+          "path": "guide.md",
+          "text": "```python\nif True:\nprint(42)\n```\n"
+        }
+      ],
+      "expect": [
+        {
+          "finding": "snippets/syntax",
+          "path": "guide.md",
+          "substring": "print(42)"
+        }
+      ]
+    }
+  ]
+}

@@ -1478,11 +1478,22 @@
       "title": "Options",
       "type": "object"
     },
+    "options:omnicaliber/member-names": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
     "options:omnicaliber/name-sets": {
       "$defs": {
         "Comparison": {
           "additionalProperties": false,
           "properties": {
+            "case_sensitive": {
+              "default": true,
+              "description": "Set to false to ignore ASCII case in every component on both sides.",
+              "type": "boolean"
+            },
             "left": {
               "$ref": "#/$defs/options:omnicaliber~1name-sets/$defs/Side"
             },
@@ -1640,6 +1651,14 @@
             "$ref": "#/$defs/options:omnicaliber~1name-sets/$defs/Comparison"
           },
           "type": "array"
+        },
+        "max_files": {
+          "default": 32,
+          "description": "Maximum members per group and distinct peers per checked file.",
+          "format": "uint",
+          "maximum": 64,
+          "minimum": 1,
+          "type": "integer"
         }
       },
       "required": [
@@ -4547,6 +4566,60 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/options:omnicaliber~1max-lines"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/member-names": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1member-names"
                 },
                 {
                   "type": "null"
@@ -8058,6 +8131,49 @@
             },
             "options": {
               "$ref": "#/$defs/options:omnicaliber~1max-lines"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/member-names": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "default": true,
+              "type": "boolean"
+            },
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1member-names"
             },
             "requires": {
               "anyOf": [

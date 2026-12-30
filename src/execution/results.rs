@@ -148,6 +148,9 @@ pub struct LocalFailureContext {
 /// A failure with caller attribution and the origin of shared work, when known.
 #[derive(Clone, Debug, Serialize)]
 pub struct ExecutionError {
+    /// Selector that failed or returned no required matches.
+    #[serde(skip)]
+    pub selection_failure: Option<Box<super::run_results::SelectionFailure>>,
     /// Validated scores from siblings of failed questions in a prose batch.
     #[serde(skip)]
     pub partial_scores: Option<Box<std::collections::BTreeMap<String, f64>>>,
@@ -221,6 +224,7 @@ impl ExecutionError {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn from_request(message: String, context: &RequestContext) -> Self {
         Self {
+            selection_failure: None,
             partial_scores: None,
             message,
             context: Some(Box::new(context.clone())),
@@ -233,6 +237,7 @@ impl ExecutionError {
 impl From<String> for ExecutionError {
     fn from(message: String) -> Self {
         Self {
+            selection_failure: None,
             partial_scores: None,
             message,
             context: None,

@@ -130,8 +130,13 @@ pub(crate) enum PluginCommand {
     },
     /// Collect a configured semantic view role with trusted workers. Print JSON even on partial coverage.
     PreviewView {
+        /// Key under `semantic_views`, such as `api` in `semantic_views.api`.
         binding: String,
+        /// Key under that binding's roles, such as `python` in `semantic_views.api.roles.python`.
         role: String,
+        /// Show values and source locations without digests or byte ranges.
+        #[arg(long)]
+        summary: bool,
         #[arg(long)]
         config: Option<PathBuf>,
     },
@@ -178,6 +183,7 @@ pub(crate) async fn run(command: PluginCommand) -> Result<u8, String> {
     match command {
         PluginCommand::Component(command) => crate::sandbox::run(command).await,
         PluginCommand::PreviewView {
+            summary,
             binding,
             role,
             config,
@@ -188,11 +194,16 @@ pub(crate) async fn run(command: PluginCommand) -> Result<u8, String> {
                 eprintln!("{notice}");
             }
             let (host, _) = crate::compile_policy(loaded.config, &loaded.root)?;
-            let preview = host
-                .preview_view(&binding, &role, &Cancellation::default())
+            let complete = host
+                .preview_view(
+                    std::io::BufWriter::new(std::io::stdout()),
+                    summary,
+                    &binding,
+                    &role,
+                    &Cancellation::default(),
+                )
                 .await?;
-            println!("{preview}");
-            Ok(if preview["complete"] == true { 0 } else { 2 })
+            Ok(if complete { 0 } else { 2 })
         }
         PluginCommand::PreviewDeclarations { file, config } => {
             let cwd = std::env::current_dir().map_err(|e| e.to_string())?;

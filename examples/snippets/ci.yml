@@ -1,0 +1,10 @@
+jobs:
+  linter:
+    steps:
+      - name: Lint changed documentation and skill instructions
+        run: |
+          python - <<'PYTHON'
+          hooks = ["matching-names", "adr-index"]
+          for hook in hooks:
+              print(hook)
+          PYTHON

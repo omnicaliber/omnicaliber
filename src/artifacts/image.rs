@@ -307,7 +307,7 @@ impl ProseArtifact for Document {
     fn prose(&self) -> ProseView {
         let mut builder = ProseBuilder::new(&self.transcript);
         for word in &self.words {
-            builder.separator();
+            builder.insert_separator();
             builder
                 .push(&self.transcript[word.span.clone()], word.span.clone())
                 .unwrap_or_else(|error| panic!("invalid OCR transcript invariant: {error}"));

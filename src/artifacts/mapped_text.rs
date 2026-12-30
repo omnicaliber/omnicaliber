@@ -247,7 +247,7 @@ impl super::text::ProseArtifact for MappedText {
         let mut builder = super::prose::ProseBuilder::new(&self.text);
         for segment in &self.segments {
             if segment.location.is_some() {
-                builder.separator();
+                builder.insert_separator();
                 builder
                     .push(&self.text[segment.span.clone()], segment.span.clone())
                     .unwrap_or_else(|error| panic!("invalid mapped segment invariant: {error}"));

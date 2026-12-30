@@ -1,0 +1,88 @@
+{
+  "protocol": 2,
+  "id": "snippets",
+  "version": "1.0.0",
+  "command": [
+    "python3",
+    "./snippets.py"
+  ],
+  "view_schemas": {
+    "code/snippets@1": {
+      "type": "object",
+      "required": [
+        "language",
+        "source"
+      ],
+      "properties": {
+        "language": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "rules": {
+    "extract": {
+      "provides": "code/snippets@1",
+      "sets": {
+        "workflow": {
+          "requires": [
+            "data",
+            "source"
+          ]
+        },
+        "docs": {
+          "requires": [
+            "source"
+          ]
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "hooks": {
+      "guidance": "Include every required hook in the Python list.",
+      "sets": {
+        "workflow": {
+          "view": "code/snippets@1"
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "required"
+        ],
+        "properties": {
+          "required": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "syntax": {
+      "guidance": "Use complete Python, Rust and TypeScript examples.",
+      "sets": {
+        "docs": {
+          "view": "code/snippets@1"
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  }
+}

@@ -2163,7 +2163,9 @@ fn name_sets_coverage_counts_only_files_that_trigger_comparisons() {
     let out = f.check(&args, &["other.md"]);
     assert!(out.status.success(), "{}", text(&out));
     assert!(
-        text(&out).contains("omnicaliber/name-sets: empty (1 empty)"),
+        text(&out).contains("omnicaliber/name-sets: empty")
+            && text(&out).contains("Paths outside all comparison patterns: 1")
+            && text(&out).contains("No comparison ran"),
         "{}",
         text(&out)
     );
@@ -2455,6 +2457,67 @@ fn name_sets_use_the_json_reader_for_jsonld() {
 }
 
 #[test]
+fn name_sets_leave_unrelated_structured_files_empty() {
+    let f = Fixture::new(
+        "unrelated-records",
+        r#"
+        "omnicaliber/json-schema": {"options":{"schema":{}}},
+        "omnicaliber/name-sets": {"options":{"comparisons":[{
+            "left":{"file":".env.example","select":{"pattern":"(?m)^([A-Z_]+)="},"require_match":true},
+            "relation":"equal",
+            "right":{"file":"config.ts","select":{"keys":"CONFIG"}}
+        }]}}"#,
+    );
+    f.git(&["init", "-q"]);
+    f.write(".env.example", "HOST=x\nPORT=1\n");
+    f.write("config.ts", "const CONFIG = {HOST: true, PORT: true};");
+    f.write("tsconfig.json", "{//test\n}\n");
+    f.write("deploy.yaml", "host: !Ref Host\n");
+    let id = "omnicaliber/name-sets";
+    for mode in ["strict", "configured"] {
+        let args = ["--selection", mode, "--rule", id];
+        for coverage in [&[][..], &["--rule-coverage", "--output-format", "json"]] {
+            let out = f.check(&[&args[..], coverage].concat(), &["."]);
+            assert!(out.status.success(), "{}", text(&out));
+            if !coverage.is_empty() {
+                let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+                let row = &report["rule_coverage"][id];
+                assert_eq!(row["completed"], 1, "{report}");
+                assert_eq!(row["empty"], 3, "{report}");
+            }
+        }
+    }
+    for path in ["tsconfig.json", "deploy.yaml"] {
+        let out = f.check(
+            &["--rule", id, "--rule", "omnicaliber/json-schema"],
+            &[path],
+        );
+        assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    }
+    f.write(".env.example", "HOST=x\n");
+    let out = f.check(&["--rule", id, "--rule-coverage"], &["."]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let log = text(&out);
+    assert!(log.contains(r#""PORT" is missing"#), "{log}");
+}
+
+#[test]
+fn name_sets_fail_on_malformed_selected_records() {
+    for (path, source) in [("a.json", "{//test\n}"), ("a.yaml", "names: !Ref Names")] {
+        let f = names_fixture(
+            "selected-records",
+            serde_json::json!({"file":path,"select":{"items_at":"/names"}}),
+            names_in("b.md"),
+            "equal",
+        );
+        f.write(path, source);
+        f.write("b.md", "alpha");
+        let out = f.check(&["--rule", "omnicaliber/name-sets"], &[path]);
+        assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    }
+}
+
+#[test]
 fn name_sets_compare_only_the_named_environment_sample() {
     let sample = ".env.example";
     let f = names_fixture(
@@ -2494,6 +2557,55 @@ fn name_sets_compare_only_the_named_environment_sample() {
         ] {
             assert_eq!(log.matches(message).count(), 1, "{log}");
         }
+    }
+}
+
+#[test]
+fn staged_exact_text_inputs_trigger_name_sets() {
+    for sample in [".env.example", ".slugignore", "names.txt"] {
+        let f = names_fixture("staged-text", names_in(sample), registry(), "equal");
+        f.git(&["init", "-q"]);
+        f.write("rules.ts", "const RULES = {alpha: true};");
+        f.write("other.md", "unrelated");
+        fs::write(f.0.join("other.unknown"), [0xff]).unwrap();
+        for flags in [&["--pre-commit"][..], &["--pre-commit", "--force-exclude"]] {
+            f.write(sample, "alpha");
+            let clean = f.check(flags, &[sample]);
+            assert!(clean.status.success(), "{}", text(&clean));
+            f.write(sample, "beta");
+            for paths in [&[sample][..], &[sample, "other.md", "other.unknown"]] {
+                let out = f.check(flags, paths);
+                let log = text(&out);
+                assert_eq!(out.status.code(), Some(1), "{paths:?}: {log}");
+                for message in [
+                    format!(r#""alpha" is missing from {sample}"#),
+                    r#""beta" is missing from rules.ts"#.to_owned(),
+                ] {
+                    assert_eq!(log.matches(&message).count(), 1, "{log}");
+                }
+            }
+            fs::write(f.0.join(sample), [0xff]).unwrap();
+            let failed = f.check(flags, &[sample]);
+            assert_eq!(failed.status.code(), Some(2), "{}", text(&failed));
+        }
+
+        f.write(sample, "beta");
+        let config = f.0.join("omnicaliber.json");
+        let mut policy: serde_json::Value =
+            serde_json::from_slice(&fs::read(config).unwrap()).unwrap();
+        policy["exclude"] = serde_json::json!([sample]);
+        f.write("omnicaliber.json", &policy.to_string());
+        let excluded = f.check(&["--pre-commit", "--force-exclude"], &[sample]);
+        assert!(excluded.status.success(), "{}", text(&excluded));
+        let explicit = f.check(&["--pre-commit"], &[sample]);
+        assert_eq!(explicit.status.code(), Some(1), "{}", text(&explicit));
+
+        policy["overrides"] = serde_json::json!([{
+            "files": [sample], "rules": {"omnicaliber/name-sets": {"enabled": false}}
+        }]);
+        f.write("omnicaliber.json", &policy.to_string());
+        let disabled = f.check(&["--pre-commit"], &[sample]);
+        assert!(disabled.status.success(), "{}", text(&disabled));
     }
 }
 
@@ -2875,6 +2987,193 @@ fn project_policy_counts_uncertain_sync_as_abstention() {
 }
 
 #[test]
+fn name_sets_case_is_local_to_each_comparison() {
+    use serde_json::json;
+    let side = |file| json!({"file":file,"select":{"pattern":"method (\\w+)" }});
+    let exact = json!({"left":side("a.md"),"right":side("b.md"),"relation":"equal"});
+    let mut folded = exact.clone();
+    folded["case_sensitive"] = json!(false);
+    let f = Fixture::new(
+        "case",
+        &format!(r#""omnicaliber/name-sets": {{"options":{{"comparisons":[{exact},{folded}]}}}}"#),
+    );
+    f.write("a.md", "method GET\nmethod get\nMETHOD ignored");
+    f.write("b.md", "method get");
+    let files = ["a.md", "b.md"];
+    let log = text(&f.check(&[], &files));
+    assert_eq!(log.matches("is missing from").count(), 1, "{log}");
+    assert!(
+        log.contains("a.md:1:8:") && log.contains(r#""GET" is missing"#),
+        "{log}"
+    );
+    let report = f.json_with(&["--rule-coverage"], &files);
+    let counts = &report["rule_coverage"]["omnicaliber/name-sets"]["target_selections"];
+    assert_eq!(counts[0]["selected"], 2);
+    assert_eq!(counts[2]["selected"], 1);
+}
+
+#[test]
+fn name_sets_fold_ascii_in_every_component_and_side_exception() {
+    use serde_json::json;
+    let side = |file, extra| json!({"file":file,"select":{"pattern":"(\\w+) (/\\w+)"},"allow_extra":[extra]});
+    for (relation, expected) in [("equal", 4), ("subset", 2), ("superset", 2)] {
+        let pair = json!({"case_sensitive":false,"relation":relation,
+            "left":side("a.md", ["post","/LOCAL"]), "right":side("b.md", ["delete","/extra"])});
+        let f = Fixture::new(
+            "case-tuples",
+            &format!(r#""omnicaliber/name-sets": {{"options":{{"comparisons":[{pair}]}}}}"#),
+        );
+        f.write("a.md", "GET /Projects\nPOST /local\nGeT /Ä\nGET /Ä");
+        f.write("b.md", "get /projects\nDELETE /Extra\nPUT /Ä\nget /ä");
+        let log = text(&f.check(&[], &["a.md", "b.md"]));
+        assert_eq!(log.matches("is missing from").count(), expected, "{log}");
+        if relation != "superset" {
+            assert!(
+                log.contains("a.md:3:1:")
+                    && log.contains(r#"["GeT", "/Ä"]"#)
+                    && log.contains("a.md:4:1:"),
+                "{log}"
+            );
+        }
+        if relation != "subset" {
+            assert!(log.contains(r#"["PUT", "/Ä"]"#), "{log}");
+        }
+    }
+}
+
+#[test]
+fn name_sets_identify_failed_sides_without_claiming_zero_names() {
+    use serde_json::json;
+    let f = Fixture::new("coverage-unavailable", "");
+    f.git(&["init", "-q"]);
+    let id = "omnicaliber/name-sets";
+    let config = json!({"rules":{(id):{"options":{"comparisons":[
+        {"left":docs("a.md"),"right":docs("b.md"),"relation":"equal"},
+        {"left":names_in("a.md"),"right":names_in("b.md"),"relation":"equal"}
+    ]}}}});
+    f.write("omnicaliber.json", &config.to_string());
+    for path in ["a.md", "b.md"] {
+        f.write(path, "alpha");
+    }
+    let out = f.check(&["--rule-coverage"], &["a.md", "b.md"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(2), "{log}");
+    assert!(log.contains("Comparison 0 (incomplete,"), "{log}");
+    assert!(
+        log.contains("comparisons[0].left (a.md): count unavailable"),
+        "{log}"
+    );
+    assert!(
+        log.contains("comparisons[0].right (b.md): count unavailable"),
+        "{log}"
+    );
+    assert!(log.contains("Comparison 1 (completed,"), "{log}");
+    assert!(
+        !log.contains("0 names selected") && !log.contains("stop.status"),
+        "{log}"
+    );
+    let report = f.json_with(&["--rule-coverage"], &["a.md"]);
+    assert_eq!(
+        report["rule_coverage"][id]["target_selections"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn name_sets_group_pairs_and_report_each_required_side_once() {
+    use serde_json::json;
+    let id = "omnicaliber/name-sets";
+    let f = names_fixture(
+        "coverage-pairs",
+        names_in("a.md"),
+        names_in("b.md"),
+        "equal",
+    );
+    f.git(&["init", "-q"]);
+    for file in ["a.md", "b.md", "other.md"] {
+        f.write(file, "nothing");
+    }
+    let mut pairs =
+        vec![json!({"left":names_in("a.md"),"right":names_in("b.md"),"relation":"equal"}); 7];
+    let configure = |pairs: &[serde_json::Value]| {
+        f.write(
+            "omnicaliber.json",
+            &json!({"rules":{(id):{"options":{"comparisons":pairs}}}}).to_string(),
+        );
+    };
+    configure(&pairs);
+    let args = ["--rule-coverage", "--rule", id];
+    let files = ["a.md", "b.md", "other.md"];
+    let out = f.check(&args, &files);
+    let log = text(&out);
+    assert!(out.status.success(), "{log}");
+    assert!(log.contains("paths: 2 completed"), "{log}");
+    assert!(
+        log.contains("Paths outside all comparison patterns: 1"),
+        "{log}"
+    );
+    assert!(!log.contains("no comparisons for this path"), "{log}");
+    let lines: Vec<_> = log.lines().collect();
+    assert_eq!(log.matches("names selected").count(), 14, "{log}");
+    for i in 0..7 {
+        let start = lines
+            .iter()
+            .position(|line| line.contains(&format!("Comparison {i} (completed,")))
+            .unwrap();
+        assert!(
+            lines[start + 1].contains(&format!("comparisons[{i}].left (a.md): 0 names selected")),
+            "{log}"
+        );
+        assert!(
+            lines[start + 2].contains(&format!("comparisons[{i}].right (b.md): 0 names selected")),
+            "{log}"
+        );
+    }
+
+    for side in ["left", "right"] {
+        pairs[0][side]["require_match"] = json!(true);
+    }
+    configure(&pairs);
+    let out = f.check(&args, &files);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(2), "{log}");
+    assert!(log.contains("Comparison 0 (incomplete,"), "{log}");
+    assert!(log.contains("Comparison 1 (completed,"), "{log}");
+    assert_eq!(
+        log.matches("require_match selected 0 names").count(),
+        2,
+        "{log}"
+    );
+    for (path, side) in [("a.md", "left"), ("b.md", "right")] {
+        assert!(
+            log.lines().any(|line| line.starts_with(path)
+                && line.contains(&format!("comparisons[0].{side}"))
+                && line.contains(r#"stop.status = "failed""#)),
+            "{log}"
+        );
+    }
+    let report = f.json_with(&args, &files[..2]);
+    for artifact in report["artifacts"].as_array().unwrap() {
+        assert_eq!(
+            artifact["failures"].as_array().unwrap().len(),
+            2,
+            "{report}"
+        );
+    }
+    pairs[1]["left"]["require_match"] = json!(true);
+    configure(&pairs);
+    let log = text(&f.check(&[], &files));
+    assert_eq!(
+        log.matches("require_match selected 0 names").count(),
+        3,
+        "{log}"
+    );
+}
+
+#[test]
 fn name_sets_count_distinct_names_and_require_each_side_independently() {
     use serde_json::json;
     let id = "omnicaliber/name-sets";
@@ -3123,4 +3422,189 @@ fn name_sets_locate_yaml_keys_below_escaped_pointers() {
     );
     let out = f.check(&[], &["list.md"]);
     assert!(text(&out).contains("ci.yaml:4:5"), "{}", text(&out));
+}
+
+#[test]
+fn name_sets_bound_workflows_from_either_member_and_in_isolated_cases() {
+    let f = Fixture::new("workflow-limit", "");
+    let mut config = serde_json::json!({"rules":{"omnicaliber/name-sets":{"options":{"comparisons":[{
+        "left":registry(),"right":{"file":"flows/*.yml","select":{"keys_at":"/jobs"}},"relation":"equal"
+    }]}}}});
+    let audit = ["--error-on=missing-comparison-file"];
+    let registry_text = "const RULES = {alpha: true, beta: true};";
+    f.write("rules.ts", registry_text);
+    f.write("other.md", "");
+    f.write("omnicaliber.json", &config.to_string());
+    for i in 0..32 {
+        f.write(&format!("flows/{i:02}.yml"), "jobs: {alpha: {}}");
+    }
+    f.write("flows/31.yml", "jobs: {beta: {}}");
+    for path in ["rules.ts", "flows/00.yml"] {
+        let out = f.check(&audit, &[path]);
+        assert!(out.status.success(), "{}", text(&out));
+    }
+    let overflow = |limit: usize| {
+        for (args, path) in [
+            (&[][..], "rules.ts"),
+            (&[][..], "flows/00.yml"),
+            (&audit[..], "other.md"),
+        ] {
+            let out = f.check(args, &[path]);
+            let log = text(&out);
+            assert_eq!(out.status.code(), Some(2), "{log}");
+            for detail in ["flows/*.yml", "max_files", &format!("limit {limit}")] {
+                assert!(log.contains(detail), "{log}");
+            }
+            assert!(!log.contains("is missing from"), "{log}");
+        }
+    };
+    f.write("flows/32.yml", "jobs: {alpha: {}}");
+    overflow(32);
+    let setting = "/rules/omnicaliber~1name-sets/options";
+    config.pointer_mut(setting).unwrap()["max_files"] = 64.into();
+    f.write("omnicaliber.json", &config.to_string());
+    let mut files = vec![serde_json::json!({"path":"rules.ts","text":registry_text})];
+    for i in 0..48 {
+        let path = format!("flows/{i:02}.yml");
+        let yaml = if i == 47 {
+            "jobs: {beta: {}}"
+        } else {
+            "jobs: {alpha: {}}"
+        };
+        f.write(&path, yaml);
+        files.push(serde_json::json!({"path":path,"text":yaml}));
+    }
+    for path in ["rules.ts", "flows/00.yml", "flows/47.yml"] {
+        let out = f.check(&audit, &[path]);
+        assert!(out.status.success(), "{}", text(&out));
+    }
+    f.write("flows/47.yml", "jobs: {gamma: {}}");
+    for path in ["rules.ts", "flows/00.yml", "flows/47.yml"] {
+        let out = f.check(&[], &[path]);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{log}");
+        assert!(
+            log.contains("flows/47.yml") && log.contains("gamma") && log.contains("beta"),
+            "{log}"
+        );
+    }
+    f.write("flows/47.yml", "jobs: {beta: {}}");
+    for i in 48..64 {
+        f.write(&format!("flows/{i}.yml"), "jobs: {alpha: {}}");
+    }
+    assert!(f.check(&audit, &["rules.ts"]).status.success());
+    f.write("flows/64.yml", "jobs: {alpha: {}}");
+    overflow(64);
+    let suite = serde_json::json!({"config":"omnicaliber.json","cases":[{
+        "name":"isolated workflows","path":"rules.ts","files":files,"expect":[{"rule":"omnicaliber/name-sets","lines":[]}]
+    }]});
+    f.write("suite.json", &suite.to_string());
+    let out = f.invoke(&["test", "suite.json"]);
+    assert!(out.status.success(), "{}", text(&out));
+}
+
+#[test]
+fn name_sets_charge_overlapping_peers_once_across_comparisons() {
+    let f = Fixture::new("shared-peers", "");
+    let pair = |path| serde_json::json!({"left":names_in("index.md"),"right":names_in(path),"relation":"equal"});
+    let mut config = serde_json::json!({"rules":{"omnicaliber/name-sets":{"options":{
+        "max_files":2,"comparisons":[pair("docs/*.md"),pair("docs/a.md")]
+    }}}});
+    for path in ["index.md", "docs/a.md", "docs/b.md", "extra.md"] {
+        f.write(path, "alpha");
+    }
+    f.write("omnicaliber.json", &config.to_string());
+    assert!(f.check(&[], &["index.md"]).status.success());
+    config["rules"]["omnicaliber/name-sets"]["options"]["comparisons"][1] = pair("extra.md");
+    f.write("omnicaliber.json", &config.to_string());
+    let out = f.check(&[], &["index.md"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(2), "{log}");
+    assert!(
+        log.contains("distinct peers") && log.contains("limit 2") && log.contains("max_files"),
+        "{log}"
+    );
+}
+
+#[test]
+fn name_sets_do_not_extend_or_consume_directive_reads() {
+    use std::fmt::Write as _;
+    let f = Fixture::new(
+        "mixed-budgets",
+        r#""omnicaliber/sync":{},"omnicaliber/name-sets":{"options":{"max_files":64,"comparisons":[{
+        "left":{"file":"index.ts","select":{"pattern":"(alpha)"}},
+        "right":{"file":"docs/*.md","select":{"pattern":"(alpha)"}},
+        "relation":"equal"
+    }]}}"#,
+    );
+    let mut source = String::from("// alpha\n");
+    for i in 0..33 {
+        f.write(&format!("docs/{i}.md"), "alpha");
+        f.write(&format!("peer{i}.ts"), "export const VALUE = 1;");
+        writeln!(
+            source,
+            "// omnicaliber-sync: peer{i}.ts#VALUE\nexport const V{i} = 1;"
+        )
+        .unwrap();
+        if i == 31 {
+            f.write("index.ts", &source);
+            let out = f.check(&[], &["index.ts"]);
+            assert!(out.status.success(), "{}", text(&out));
+        }
+    }
+    f.write("index.ts", &source);
+    let out = f.check(&[], &["index.ts"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert!(
+        text(&out).contains("more than 32 other files"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn name_sets_reject_invalid_limits_for_a_single_peer() {
+    let f = Fixture::new("invalid-limit", "");
+    let mut config = serde_json::json!({"rules":{"omnicaliber/name-sets":{"options":{"comparisons":[{
+        "left":registry(),"right":names_in("docs.md"),"relation":"equal"
+    }]}}}});
+    f.write("rules.ts", "const RULES = {alpha:true};");
+    f.write("docs.md", "alpha");
+    let setting = "/rules/omnicaliber~1name-sets/options";
+    for invalid in ["0", "65", "-1", "1.5", "null", "\"64\""] {
+        config.pointer_mut(setting).unwrap()["max_files"] = serde_json::from_str(invalid).unwrap();
+        f.write("omnicaliber.json", &config.to_string());
+        assert_eq!(
+            f.check(&[], &["rules.ts"]).status.code(),
+            Some(2),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn name_sets_keep_a_peer_finding_when_an_earlier_member_exceeds_its_limit() {
+    let f = Fixture::new("mixed-override", "");
+    let rule = |limit| {
+        serde_json::json!({"omnicaliber/name-sets":{"options":{
+            "max_files":limit,"comparisons":[{"left":names_in("a.md"),"right":names_in("docs/*.md"),"relation":"equal"}]
+        }}})
+    };
+    f.write("a.md", "alpha");
+    f.write("docs/a.md", "alpha");
+    f.write("docs/b.md", "beta");
+    for limit in [1, 2, 3] {
+        let config = serde_json::json!({"rules":rule(2),"overrides":[{"files":["a.md"],"rules":rule(limit)}]});
+        f.write("omnicaliber.json", &config.to_string());
+        let out = f.check(&[], &["a.md", "docs/a.md"]);
+        let log = text(&out);
+        assert_eq!(
+            out.status.code(),
+            Some(if limit == 1 { 2 } else { 1 }),
+            "{log}"
+        );
+        assert_eq!(log.contains("limit 1"), limit == 1, "{log}");
+        assert_eq!(log.matches("is missing from").count(), 1, "{log}");
+        assert!(log.contains("docs/b.md") && log.contains("beta"), "{log}");
+    }
 }

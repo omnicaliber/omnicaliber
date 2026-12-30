@@ -37,8 +37,8 @@
 //!
 //! // 0005 supersedes 0003; a spec still references the superseded 0003.
 //! let mut overlay = RelationshipGraph::builder();
-//! overlay.edge(adr("decisions/0005.md"), adr("decisions/0003.md"), EdgeKind::SUPERSEDES, None);
-//! overlay.edge(adr("spec.md"), adr("decisions/0003.md"), EdgeKind::REFERENCES, Some(10..24));
+//! overlay.add_edge(adr("decisions/0005.md"), adr("decisions/0003.md"), EdgeKind::SUPERSEDES, None);
+//! overlay.add_edge(adr("spec.md"), adr("decisions/0003.md"), EdgeKind::REFERENCES, Some(10..24));
 //! let overlay = overlay.build();
 //!
 //! // Rules walk the reference edges and follow each target's supersession
@@ -277,13 +277,13 @@ impl RelationshipGraphBuilder {
     }
 
     /// Add a standalone node to the overlay.
-    pub fn node(&mut self, node: NodeRef) {
+    pub fn add_node(&mut self, node: NodeRef) {
         self.intern(node);
     }
 
     /// Add a typed edge, interning both endpoints. `anchor` is the byte span of
     /// the relationship in `from`'s source snapshot, when the edge has one.
-    pub fn edge(
+    pub fn add_edge(
         &mut self,
         from: NodeRef,
         to: NodeRef,
@@ -637,7 +637,7 @@ mod tests {
     #[test]
     fn neighbors_is_one_hop_and_direction_sensitive() {
         let mut builder = RelationshipGraph::builder();
-        builder.edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
         let graph = builder.build();
 
         // 0005 supersedes 0003: outgoing from 0005 reaches 0003...
@@ -666,13 +666,13 @@ mod tests {
     #[test]
     fn neighbors_filters_by_edge_kind() {
         let mut builder = RelationshipGraph::builder();
-        builder.edge(
+        builder.add_edge(
             adr("spec.md"),
             adr("0003.md"),
             EdgeKind::REFERENCES,
             Some(0..4),
         );
-        builder.edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
         let graph = builder.build();
 
         // Incoming References to 0003 is the spec, not the superseding ADR.
@@ -688,8 +688,8 @@ mod tests {
     fn chain_head_follows_a_multi_hop_chain() {
         // 0005 supersedes 0003 supersedes 0001.
         let mut builder = RelationshipGraph::builder();
-        builder.edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(adr("0003.md"), adr("0001.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(adr("0003.md"), adr("0001.md"), EdgeKind::SUPERSEDES, None);
         let graph = builder.build();
 
         // From the oldest, the head is the newest, two hops away.
@@ -712,8 +712,8 @@ mod tests {
     fn chain_head_detects_cycles() {
         // 0001 supersedes 0005 supersedes 0001: malformed.
         let mut builder = RelationshipGraph::builder();
-        builder.edge(adr("0005.md"), adr("0001.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(adr("0001.md"), adr("0005.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(adr("0005.md"), adr("0001.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(adr("0001.md"), adr("0005.md"), EdgeKind::SUPERSEDES, None);
         let graph = builder.build();
 
         assert!(matches!(
@@ -726,8 +726,8 @@ mod tests {
     fn chain_head_reports_ambiguous_forks() {
         // Two ADRs each claim to supersede 0003.
         let mut builder = RelationshipGraph::builder();
-        builder.edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(adr("0006.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(adr("0006.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
         let graph = builder.build();
 
         assert_eq!(
@@ -748,8 +748,8 @@ mod tests {
     #[test]
     fn resolve_surfaces_a_malformed_chain_as_an_error() {
         let mut builder = RelationshipGraph::builder();
-        builder.edge(adr("0002.md"), adr("0005.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(adr("0005.md"), adr("0002.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(adr("0002.md"), adr("0005.md"), EdgeKind::SUPERSEDES, None);
+        builder.add_edge(adr("0005.md"), adr("0002.md"), EdgeKind::SUPERSEDES, None);
         let graph = builder.build();
 
         let selector = RelationshipSelector {

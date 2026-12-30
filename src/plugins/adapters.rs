@@ -209,7 +209,7 @@ impl Host {
                         .push(&fragment.text, start..end)
                         .map_err(|e| format!("{}: invalid source mapping: {e}", selection.id))?;
                 }
-                None => builder.separator(),
+                None => builder.insert_separator(),
             }
         }
         Ok((builder.finish(), adapted.dependencies))

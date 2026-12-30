@@ -35,27 +35,27 @@ fn overlay() -> RelationshipGraph {
     let mut builder = RelationshipGraph::builder().complete(true);
 
     // 0009 supersedes 0005 supersedes 0002.
-    builder.edge(adr("0009.md"), adr("0005.md"), EdgeKind::SUPERSEDES, None);
-    builder.edge(adr("0005.md"), adr("0002.md"), EdgeKind::SUPERSEDES, None);
+    builder.add_edge(adr("0009.md"), adr("0005.md"), EdgeKind::SUPERSEDES, None);
+    builder.add_edge(adr("0005.md"), adr("0002.md"), EdgeKind::SUPERSEDES, None);
     // 0008 supersedes 0003 (a separate, one-hop chain).
-    builder.edge(adr("0008.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
+    builder.add_edge(adr("0008.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
 
     // spec-a correctly references the current 0009.
-    builder.edge(
+    builder.add_edge(
         spec("a.md"),
         adr("0009.md"),
         EdgeKind::REFERENCES,
         Some(40..70),
     );
     // spec-b references 0002, superseded twice over.
-    builder.edge(
+    builder.add_edge(
         spec("b.md"),
         adr("0002.md"),
         EdgeKind::REFERENCES,
         Some(12..42),
     );
     // spec-c references 0008, which is current.
-    builder.edge(
+    builder.add_edge(
         spec("c.md"),
         adr("0008.md"),
         EdgeKind::REFERENCES,
@@ -114,7 +114,7 @@ fn a_provider_can_declare_and_query_its_own_edge_kind() {
     let other = EdgeKind::new("other.covers");
 
     let mut builder = RelationshipGraph::builder().complete(true);
-    builder.edge(spec("b.md"), adr("0002.md"), covers.clone(), Some(0..8));
+    builder.add_edge(spec("b.md"), adr("0002.md"), covers.clone(), Some(0..8));
     let graph = builder.build();
 
     assert_eq!(
@@ -143,13 +143,13 @@ fn a_provider_can_declare_and_query_its_own_edge_kind() {
 fn parallel_edges_resolve_chains_and_remain_visible_as_neighbors() {
     for anchor in [None, Some(0..2), Some(4..6)] {
         let mut builder = RelationshipGraph::builder();
-        builder.edge(
+        builder.add_edge(
             adr("new.md"),
             adr("old.md"),
             EdgeKind::SUPERSEDES,
             Some(0..2),
         );
-        builder.edge(adr("new.md"), adr("old.md"), EdgeKind::SUPERSEDES, anchor);
+        builder.add_edge(adr("new.md"), adr("old.md"), EdgeKind::SUPERSEDES, anchor);
         let graph = builder.build();
         for (start, head, direction) in [
             (adr("old.md"), adr("new.md"), Direction::Incoming),
@@ -173,22 +173,22 @@ fn parallel_edges_resolve_chains_and_remain_visible_as_neighbors() {
 fn parallel_edges_resolve_multi_hop_chains_and_preserve_reference_anchors() {
     let mut builder = RelationshipGraph::builder();
     for anchor in [Some(0..2), Some(4..6)] {
-        builder.edge(
+        builder.add_edge(
             adr("new.md"),
             adr("middle.md"),
             EdgeKind::SUPERSEDES,
             anchor.clone(),
         );
-        builder.edge(
+        builder.add_edge(
             adr("middle.md"),
             adr("old.md"),
             EdgeKind::SUPERSEDES,
             anchor.clone(),
         );
-        builder.edge(spec("a.md"), adr("old.md"), EdgeKind::REFERENCES, anchor);
+        builder.add_edge(spec("a.md"), adr("old.md"), EdgeKind::REFERENCES, anchor);
     }
     // Other edge kinds do not create a fork in the supersession chain.
-    builder.edge(
+    builder.add_edge(
         adr("unrelated.md"),
         adr("middle.md"),
         EdgeKind::COVERS,
@@ -234,7 +234,7 @@ fn parallel_edges_do_not_hide_real_forks() {
                 Direction::Incoming => (adr(neighbor), adr("fork.md")),
                 Direction::Outgoing => (adr("fork.md"), adr(neighbor)),
             };
-            builder.edge(from, to, EdgeKind::SUPERSEDES, None);
+            builder.add_edge(from, to, EdgeKind::SUPERSEDES, None);
         }
         assert_eq!(
             builder
@@ -250,13 +250,13 @@ fn parallel_edges_still_report_cycles_including_self_loops() {
     for other in ["a.md", "b.md"] {
         let mut builder = RelationshipGraph::builder();
         for anchor in [Some(0..2), Some(4..6)] {
-            builder.edge(
+            builder.add_edge(
                 adr("a.md"),
                 adr(other),
                 EdgeKind::SUPERSEDES,
                 anchor.clone(),
             );
-            builder.edge(adr(other), adr("a.md"), EdgeKind::SUPERSEDES, anchor);
+            builder.add_edge(adr(other), adr("a.md"), EdgeKind::SUPERSEDES, anchor);
         }
         let graph = builder.build();
         for direction in [Direction::Incoming, Direction::Outgoing] {
@@ -279,7 +279,7 @@ fn missing_targets_are_errors_for_every_query_form_and_identity_component() {
     wrong_fragment.fragment = Some(1);
     for complete in [false, true] {
         let mut builder = RelationshipGraph::builder().complete(complete);
-        builder.node(registered.clone());
+        builder.add_node(registered.clone());
         let graph = builder.build();
         for missing in [
             spec("outside.md"),

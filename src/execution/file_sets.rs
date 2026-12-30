@@ -368,6 +368,7 @@ fn locate_fact(
 
 /// What collecting from one file returned.
 struct ReadFile {
+    bytes: Option<Arc<[u8]>>,
     snapshot: Option<Snapshot>,
     results: Vec<Result<Collected, String>>,
 }
@@ -427,6 +428,19 @@ struct MemberResult {
 }
 
 impl MemberResult {
+    fn collection_errors(&self) -> Vec<String> {
+        match &self.collected {
+            Ok(collected) => collected.errors.clone(),
+            Err(error)
+                if self.snapshot.is_some()
+                    && !error.starts_with(crate::adapter_process::CANNOT_START) =>
+            {
+                vec![error.clone()]
+            }
+            Err(_) => Vec::new(),
+        }
+    }
+
     /// Why the set is incomplete with this member.
     fn error(&self) -> Option<String> {
         match &self.collected {
@@ -436,17 +450,89 @@ impl MemberResult {
     }
 }
 
+#[derive(serde::Serialize)]
+struct PreviewSpan<'a> {
+    #[serde(flatten)]
+    range: Option<Range<usize>>,
+    column: usize,
+    line: usize,
+    source: &'a str,
+}
+
+#[derive(serde::Serialize)]
+struct PreviewFact<'a> {
+    spans: Option<Vec<PreviewSpan<'a>>>,
+    value: serde_json::Value,
+}
+
+#[derive(serde::Serialize)]
+struct PreviewMember<'a> {
+    complete: bool,
+    errors: Vec<String>,
+    occurrences: Vec<PreviewFact<'a>>,
+    path: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snapshot: Option<serde_json::Value>,
+}
+
+fn preview_occurrences(
+    collection: Collected,
+    bytes: Option<&[u8]>,
+    summary: bool,
+) -> (Vec<PreviewFact<'_>>, Vec<String>) {
+    let source = bytes.and_then(|data| std::str::from_utf8(data).ok());
+    let index = crate::artifacts::text::SourceIndex::default();
+    let mut problems = collection.errors;
+    let mut facts = Vec::with_capacity(collection.facts.len());
+    let locate = |range: Range<usize>| {
+        let location = index.location(source?, range.clone())?;
+        Some(PreviewSpan {
+            range: (!summary).then_some(range),
+            column: location.position.column,
+            line: location.position.line,
+            source: location.source_text,
+        })
+    };
+    for fact in collection.facts {
+        let spans = fact.spans.map(|ranges| {
+            let count = ranges.len();
+            let spans: Vec<_> = ranges.into_iter().filter_map(locate).collect();
+            if spans.len() != count {
+                problems.push("cannot locate occurrence in collected source".into());
+            }
+            spans
+        });
+        facts.push(PreviewFact {
+            value: fact.value,
+            spans,
+        });
+    }
+    (facts, problems)
+}
+
+fn finish_preview(out: &mut impl std::io::Write, report: &serde_json::Value) -> Result<(), String> {
+    out.write_all(b"]").map_err(|e| e.to_string())?;
+    for (key, value) in report.as_object().ok_or("invalid preview metadata")? {
+        write!(out, ",{}:{}", serde_json::Value::String(key.clone()), value)
+            .map_err(|e| e.to_string())?;
+    }
+    writeln!(out, "}}").map_err(|e| e.to_string())?;
+    out.flush().map_err(|e| e.to_string())
+}
+
 impl Host {
-    /// Collect one configured role and return located occurrences without comparison.
+    /// Write one JSON object, borrowing source spans one member at a time. Return whether collection was complete.
     ///
     /// # Errors
-    /// Rejects unknown bindings, blocked programs and inventories too large to list.
+    /// Rejects unknown bindings, blocked programs, oversized inventories and output failures.
     pub async fn preview_view(
         &self,
+        mut out: impl std::io::Write,
+        summary: bool,
         name: &str,
         role: &str,
         cancel: &Cancellation,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<bool, String> {
         use serde_json::json;
         let view = self.configuration().plugins().view(name, role)?;
         if let ConfiguredPrograms::Blocked { hint } = self.programs() {
@@ -454,6 +540,9 @@ impl Host {
         }
         let id = RuleId::new(&view.binding.provider)?;
         let mut report = self.view_info(view).ok_or("missing provider identity")?;
+        if summary {
+            report = json!({"provider":report["provider"], "binding_name":name});
+        }
         report["role"] = role.into();
         let (set, unmatched) = self.preview_inventory(&view.binding.inventory)?;
         let mut errors = Vec::new();
@@ -479,9 +568,10 @@ impl Host {
             planning: false,
         };
         let before = self.file_set_revision(&id, cancel);
-        let mut members = Vec::new();
+        out.write_all(br#"{"members":["#)
+            .map_err(|e| e.to_string())?;
         let mut complete = true;
-        for member in set.members {
+        for (position, member) in set.members.into_iter().enumerate() {
             let job = Job {
                 view: Some(view),
                 rule: 0,
@@ -489,47 +579,45 @@ impl Host {
                 set: role,
                 path: &member.path,
             };
-            let (snapshot, result) = if let Some(problem) = member.problem {
-                (None, Err(problem))
+            let (snapshot, bytes, result) = if let Some(problem) = member.problem {
+                (None, None, Err(problem))
             } else {
                 let mut read = self
                     .read_member(&[&id], &member.absolute, &[job], &options, cancel)
                     .await;
                 (
                     read.snapshot,
+                    read.bytes,
                     read.results.pop().ok_or("missing collection result")?,
                 )
             };
             let (facts, problems) = match result {
                 Err(error) => (Vec::new(), vec![error]),
-                Ok(collection) => (
-                    collection
-                        .facts
-                        .into_iter()
-                        .map(|fact| {
-                            json!({
-                                "value":fact.value, "spans":fact.spans
-                            })
-                        })
-                        .collect(),
-                    collection.errors,
-                ),
+                Ok(collection) => preview_occurrences(collection, bytes.as_deref(), summary),
             };
             complete &= problems.is_empty();
-            members.push(
-                json!({"path":member.path, "snapshot":snapshot,"occurrences":facts,
-                "complete":problems.is_empty(), "errors":problems}),
-            );
+            let row = PreviewMember {
+                path: &member.path,
+                complete: problems.is_empty(),
+                errors: problems,
+                occurrences: facts,
+                snapshot: (!summary).then(|| json!(snapshot)),
+            };
+            if position > 0 {
+                out.write_all(b",").map_err(|e| e.to_string())?;
+            }
+            serde_json::to_writer(&mut out, &row).map_err(|e| e.to_string())?;
         }
         match (before, self.file_set_revision(&id, cancel)) {
             (Err(error), _) | (_, Err(error)) => errors.push(error),
             (Ok(a), Ok(b)) if a != b => errors.push("provider changed during collection".into()),
             _ => {}
         }
-        report["complete"] = (complete && errors.is_empty()).into();
+        complete &= errors.is_empty();
+        report["complete"] = complete.into();
         report["errors"] = json!(errors);
-        report["members"] = members.into();
-        Ok(report)
+        finish_preview(&mut out, &report)?;
+        Ok(complete)
     }
 
     /// List the files of the enabled file-set rules, and find the rules that a run on
@@ -744,6 +832,7 @@ impl Host {
         cancel: &Cancellation,
     ) -> ReadFile {
         let failed = |snapshot, error: String| ReadFile {
+            bytes: None,
             snapshot,
             results: jobs.iter().map(|_| Err(error.clone())).collect(),
         };
@@ -830,6 +919,7 @@ impl Host {
             }));
         }
         ReadFile {
+            bytes: Some(bytes),
             snapshot: Some(snapshot),
             results,
         }
@@ -1393,13 +1483,10 @@ impl Host {
                                 .and_then(|r| r.collected.as_ref().ok())
                                 .map(|c| c.evidence.clone()),
                             path: (options.display)(&member.absolute),
-                            single_error: result.as_ref().is_some_and(|r| match &r.collected {
-                                Ok(collected) => collected.errors.len() == 1,
-                                Err(error) => {
-                                    r.snapshot.is_some()
-                                        && !error.starts_with(crate::adapter_process::CANNOT_START)
-                                }
-                            }),
+                            collection_errors: result
+                                .as_ref()
+                                .map(MemberResult::collection_errors)
+                                .unwrap_or_default(),
                             error: result
                                 .as_ref()
                                 .map_or_else(|| member.problem.clone(), MemberResult::error),
@@ -1412,7 +1499,7 @@ impl Host {
                         .map(|gap| FileSetMember {
                             collection: None,
                             path: (options.display)(&gap.absolute),
-                            single_error: false,
+                            collection_errors: Vec::new(),
                             snapshot: None,
                             error: Some(gap.reason.clone()),
                         })
@@ -1731,5 +1818,30 @@ impl FileSetRun {
             }
         }
         stage
+    }
+}
+
+#[test]
+fn overlapping_preview_spans_borrow_the_captured_text() {
+    let bytes = vec![b'x'; 1024 * 1024];
+    let collection = Collected {
+        evidence: serde_json::Value::Null,
+        errors: Vec::new(),
+        facts: (0..1024)
+            .map(|id| Fact {
+                value: serde_json::json!(id),
+                spans: Some(std::iter::once(0..bytes.len()).collect()),
+                separators: Vec::new(),
+            })
+            .collect(),
+    };
+    let (facts, errors) = preview_occurrences(collection, Some(&bytes), true);
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(facts.len(), 1024);
+    for fact in facts {
+        assert!(
+            fact.spans.is_some_and(|spans| spans.len() == 1
+                && std::ptr::eq(spans[0].source.as_bytes(), bytes.as_slice()))
+        );
     }
 }

@@ -1102,11 +1102,22 @@
       "title": "Options",
       "type": "object"
     },
+    "omnicaliber/member-names": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
     "omnicaliber/name-sets": {
       "$defs": {
         "Comparison": {
           "additionalProperties": false,
           "properties": {
+            "case_sensitive": {
+              "default": true,
+              "description": "Set to false to ignore ASCII case in every component on both sides.",
+              "type": "boolean"
+            },
             "left": {
               "$ref": "#/properties/omnicaliber~1name-sets/$defs/Side"
             },
@@ -1264,6 +1275,14 @@
             "$ref": "#/properties/omnicaliber~1name-sets/$defs/Comparison"
           },
           "type": "array"
+        },
+        "max_files": {
+          "default": 32,
+          "description": "Maximum members per group and distinct peers per checked file.",
+          "format": "uint",
+          "maximum": 64,
+          "minimum": 1,
+          "type": "integer"
         }
       },
       "required": [

@@ -94,6 +94,8 @@ async fn mismatched_options_fail_before_accessing_the_source() {
         }
     }
     for source in ["team.json", repo] {
+        let (_, error) = invoke(root, &["pack", "try", source, "--summary"], 2).await;
+        assert!(error.contains("only to bundled adr@1"), "{error}");
         let (_, error) = invoke(root, &["pack", "init", source], 2).await;
         assert!(
             error.contains("--approve") && error.contains("source.sha256"),
@@ -276,4 +278,59 @@ async fn local_pack_uses_the_reviewed_bytes_and_only_the_declared_scope() {
     fs::remove_file(file).unwrap();
     fs::write(root.join("docs/example.md"), "Repaired").unwrap();
     run(root, &["check", "**/*.md"], 0).await;
+}
+
+#[tokio::test]
+async fn summary_pairs_decisions_with_selected_sections() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("-decisions")).unwrap();
+    let long = "é".repeat(110);
+    fs::write(
+        root.join("-decisions/0001-store.md"),
+        format!("# Store\n\n## Decision Outcome\n\n{long}\n## Other\nprivate"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("-decisions/0002-wait.md"),
+        "> ## Decision Outcome\n",
+    )
+    .unwrap();
+    fs::write(root.join("guide.md"), "private").unwrap();
+    let args = [
+        TRY,
+        &[
+            "--records=-decisions",
+            "--section",
+            "  Decision   Outcome ",
+            "--section=-Appendix",
+            "--summary",
+        ],
+    ]
+    .concat();
+    let output = run(root, &args, 1).await;
+    assert!(!output.contains("private"));
+    let report: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(report["complete"], true);
+    let records = report["records"].as_array().unwrap();
+    assert_eq!(records.len(), 2);
+    let first = &records[0]["sections"][0];
+    assert_eq!(first["line"], 3);
+    assert_eq!(first["truncated"], true);
+    assert_eq!(first["excerpt"], "é".repeat(100));
+    assert_eq!(records[1]["sections"][0]["missing"], true);
+    let detail = report["full_excerpts_argv"].as_array().unwrap();
+    let args_full: Vec<_> = detail
+        .iter()
+        .skip(1)
+        .map(|arg| arg.as_str().unwrap())
+        .collect();
+    let full = run(root, &args_full, 1).await;
+    assert!(full.contains(&long));
+    assert!(!full.contains("private"));
+    fs::write(root.join("-decisions/0003-bad.md"), [0xff]).unwrap();
+    let partial: Value = serde_json::from_str(&run(root, &args, 2).await).unwrap();
+    assert_eq!(partial["complete"], false);
+    assert_eq!(partial["records"][0]["sections"][0], *first);
+    assert_eq!(partial["records"][2]["complete"], false);
 }

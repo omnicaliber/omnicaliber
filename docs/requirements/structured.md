@@ -527,9 +527,11 @@ The existing 16 MiB fact-cache limit and policy source-memory allowance apply.
 Preparation failures shall remain in the check alongside successful independent
 inputs. Extraction errors shall remain in the final report even when rule code
 ignores them. `NativeCheck::finish` shall preserve findings alongside failures,
-apply cancellation, and compute the shared completion and gate. Positive findings
-may use valid evidence from partial inputs. Absence shall require a registered
-target and complete declared dependencies without extraction or execution failures.
+apply cancellation, and compute the shared completion and gate.
+`NativeCheck::report_finding` may use valid evidence from partial inputs.
+`NativeCheck::report_absence` shall require a registered target and complete
+declared dependencies without extraction or execution failures.
+Use `NativeCheck::mark_inconclusive` to record an unresolved target and its reason.
 
 Evidence handles shall belong to one invocation. Foreign or stale handles shall
 become report failures without discarding valid findings. Grounding shall retain

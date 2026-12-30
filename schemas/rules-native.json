@@ -2068,6 +2068,42 @@
   },
   {
     "analysis": "linked-source",
+    "asynchronous": true,
+    "attribution": "OmniCaliber",
+    "availability": {
+      "available": true
+    },
+    "fix": "Use `save_report` for an action, `reports` for a collection and `case_sensitive` for the flag. Invert values and defaults when reversing polarity.",
+    "fix_safety": null,
+    "id": "omnicaliber/member-names",
+    "limitations": [
+      "Checks explicit `pub` struct fields and inherent methods with a receiver in Rust. Accessors and predicates may describe data or state.",
+      "In JSON Schema files, checks only properties explicitly typed as Boolean. It does not follow references.",
+      "The decision model sees names with field types, method signatures and Rustdoc summaries, or Boolean descriptions and defaults. Review suggestions before renaming an API."
+    ],
+    "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "preview",
+    "on_by_default": false,
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Readers can tell what a method does from its verb. An affirmative flag avoids double negatives such as `case_insensitive: false`.",
+    "semantics": "2",
+    "services": [
+      "decision-model"
+    ],
+    "severity": "info",
+    "suite": "engineering",
+    "summary": "A public Rust member or a Boolean JSON Schema property has a name that obscures its role.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "linked-source",
     "asynchronous": false,
     "attribution": "OmniCaliber",
     "availability": {
@@ -2077,8 +2113,8 @@
     "fix_safety": null,
     "id": "omnicaliber/name-sets",
     "limitations": [
-      "Check any member to compare both sets. A path such as `specs/*.md` combines all matching files in that directory. Findings cite the file where the name occurs. The linked file limits of `omnicaliber/sync` apply.",
-      "Use `equal`, `subset` or `superset` from left to right. Names match exactly. On each side, `allow_extra` accepts strings, arrays of captures or objects with `name` and `reason`.",
+      "Check any member to compare both sets. A path such as `specs/*.md` combines all matching files in that directory. Findings cite the file where the name occurs. Set `options.max_files` from 1 to 64 (default 32) to bound each group and the distinct peers across comparisons for one checked file.",
+      "Use `equal`, `subset` or `superset` from left to right. Names match exactly by default. Set `case_sensitive` to false on a comparison to ignore ASCII case in every component, including exceptions. On each side, `allow_extra` accepts strings, arrays of captures or objects with `name` and `reason`.",
       "An exact path with a pattern and no section can read plain UTF-8 text, including .env.example or an extensionless inventory. This does not expand discovery.",
       "Compare all regex captures in order per match, optionally under a unique Markdown heading. Use `items_at` or `keys_at` with a JSON Pointer in YAML or JSON. Use `keys` for a named JavaScript, TypeScript or TSX object or Python dictionary. Later writes through a simple alias can make the registry ambiguous. Unresolved keys prevent claims of absence on that side."
     ],
@@ -2091,6 +2127,11 @@
         "Comparison": {
           "additionalProperties": false,
           "properties": {
+            "case_sensitive": {
+              "default": true,
+              "description": "Set to false to ignore ASCII case in every component on both sides.",
+              "type": "boolean"
+            },
             "left": {
               "$ref": "#/$defs/Side"
             },
@@ -2248,6 +2289,14 @@
             "$ref": "#/$defs/Comparison"
           },
           "type": "array"
+        },
+        "max_files": {
+          "default": 32,
+          "description": "Maximum members per group and distinct peers per checked file.",
+          "format": "uint",
+          "maximum": 64,
+          "minimum": 1,
+          "type": "integer"
         }
       },
       "required": [

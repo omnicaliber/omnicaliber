@@ -516,11 +516,18 @@ else:
         "omnicaliber/no-em-dash": {"severity": "error"},
     }));
     project.write("a.md", "Old \u{2014} text.\n");
-    let written = project.run(&["--write-baseline", "baseline.json", "a.md"]);
+    project.write("independent.txt", "Old \u{2014} text.\n");
+    let written = project.run(&[
+        "--write-baseline",
+        "baseline.json",
+        "a.md",
+        "independent.txt",
+    ]);
     assert_eq!(written.code, Some(0), "{}", written.stderr);
 
     project.write("a.md", "Old \u{2014} text.\nNew \u{2014} broken.\n");
-    let run = project.json(&["--baseline", "baseline.json", "a.md"]);
+    project.write("independent.txt", "Fixed.\n");
+    let run = project.json(&["--baseline", "baseline.json", "a.md", "independent.txt"]);
     assert_eq!(run.code, Some(2), "{}", run.stderr);
     assert!(
         run.failures()
@@ -530,11 +537,19 @@ else:
         run.stdout
     );
     let report = run.report();
+    assert_eq!(report["baseline_usage"][0]["path"], "independent.txt");
+    assert_eq!(report["baseline_usage"][0]["state"], "unused");
     let artifact = &report["artifacts"][0];
     let found = artifact["findings"].as_array().unwrap();
     assert_eq!(found.len(), 1, "{report}");
     assert_eq!(found[0]["fragments"][0]["line"], 2);
     assert_eq!(artifact["comparison"]["matches"][0]["accepted"], true);
+    project.write("a.md", "Fixed broken.\n");
+    let partial = project.json(&["--baseline", "baseline.json", "a.md"]);
+    assert_eq!(partial.code, Some(2));
+    let report = partial.report();
+    assert_eq!(report["baseline_usage"][0]["path"], "a.md");
+    assert_eq!(report["baseline_usage"][0]["state"], "unused", "{report}");
     let blocked = project.run(&["--write-baseline", "partial.json", "a.md"]);
     assert_eq!(blocked.code, Some(2));
     assert!(!project.0.path().join("partial.json").exists());
@@ -569,7 +584,12 @@ fn a_file_set_rule_depends_on_its_declared_files() {
     let args = ["--baseline", "baseline.json", "a.md"];
     assert_eq!(project.json(&args).code, Some(0));
     project.write("messages.txt", "first\n");
-    assert_eq!(project.json(&args).findings(), ["a.md: first"]);
+    let changed = project.json(&args);
+    assert_eq!(changed.findings(), ["a.md: first"]);
+    assert_eq!(
+        changed.report()["baseline_usage"][0]["reason"],
+        "evaluation identity changed"
+    );
 }
 
 fn check_workflow_baseline(project: &Project, args: &[&str]) {
@@ -2355,7 +2375,15 @@ else:
     assert_eq!(run("clean", &stop).code, Some(1));
     let two = run("two", &stop);
     assert_eq!(two.code, Some(1));
-    assert!(two.stdout.contains("second error"));
+    for reason in ["unknown route mapping", "second error"] {
+        assert!(
+            two.stdout.contains(&format!(
+                "actual project/check Incomplete comparison with reason {reason:?}"
+            )),
+            "{}",
+            two.stdout
+        );
+    }
     let collection = run("collect", &stop);
     assert_eq!(collection.code, Some(1));
     assert!(collection.stdout.contains("Incomplete set all member a.md"));
@@ -2485,6 +2513,39 @@ fn suites_require_one_incomplete_member_and_report_withheld_findings() {
         "{}",
         outcome.stderr
     );
+}
+
+#[test]
+fn project_policy_matches_each_member_in_one_collection_summary() {
+    let project = Project::example();
+    let file = |path: &str| json!({"path":path,"text":workflow("broken")});
+    let stop = |path: &str| json!({"rule":ACTIONS,"status":"incomplete","set":"workflows","member":path,"reason_contains":"has no version"});
+    project.write(
+        "suite.json",
+        json!({"config":"omnicaliber.json","cases":[
+            {"name":"two members","path":"ci/d.yml","files":[file("ci/d.yml"),file("ci/e.yml")],
+             "stop":[stop("ci/e.yml"),stop("ci/d.yml")]}
+        ]})
+        .to_string(),
+    );
+    let outcome = project.invoke_with_timeout(&["test", "suite.json"]);
+    assert_eq!(outcome.code, Some(0), "{}", outcome.stderr);
+}
+
+#[test]
+fn project_policy_preserves_separate_errors_on_one_member() {
+    let project = Project::example();
+    let stop = |reason: &str| json!({"rule":ACTIONS,"status":"incomplete","set":"workflows","member":"ci/d.yml","reason_contains":reason});
+    let run = |second: &str| {
+        project.write("suite.json", json!({"config":"omnicaliber.json","cases":[
+            {"name":"two errors","path":"ci/d.yml","text":workflow("broken\n      - uses: another"),
+             "stop":[stop("'another' has no version"),stop(second)]}
+        ]}).to_string());
+        project.invoke_with_timeout(&["test", "suite.json"])
+    };
+    let matched = run("'broken' has no version");
+    assert_eq!(matched.code, Some(0), "{}", matched.stderr);
+    assert_eq!(run("'another' has no version").code, Some(2));
 }
 
 const PINS: [&str; 4] = [
@@ -3973,6 +4034,21 @@ fn semantic_view_example_uses_the_same_options_for_three_roles() {
     assert_eq!(member["occurrences"][0]["value"]["method"], "GET");
     project.write("api.md", "endpoint GET /users\nendpoint PUT /users\n");
     assert_eq!(check().code, Some(0));
+    project.write("client.ts", "// endpoint get /Projects\n");
+    project.write("server.py", "# endpoint put /users\n");
+    project.write("api.md", "endpoint GET /Projects\nendpoint PUT /users\n");
+    assert_eq!(check().code, Some(0));
+    project.write("client.ts", "// endpoint get /projects\n");
+    assert_eq!(check().findings(), ["client.ts: Document GET /projects"]);
+    project.write("client.ts", "// endpoint put /Projects\n");
+    project.write("server.py", "# endpoint get /users\n");
+    assert_eq!(
+        check().findings(),
+        [
+            "client.ts: Document PUT /Projects",
+            "server.py: Document GET /users"
+        ]
+    );
     fs::remove_file(project.0.path().join("api.md")).unwrap();
     let missing = preview();
     assert_eq!(missing.code, Some(2));
@@ -4002,7 +4078,7 @@ fn semantic_view_preview_without_consumers_retains_partial_facts() {
         report["members"][0]["occurrences"],
         json!([{
             "value":{"method":"GET","path":"/api/a","role":"definition"},
-            "spans":[{"start":0,"end":6}]
+            "spans":[{"start":0,"end":6,"line":1,"column":1,"source":"GET /a"}]
         }])
     );
     assert!(partial.stdout.contains("dynamic route"));
@@ -4011,6 +4087,34 @@ fn semantic_view_preview_without_consumers_retains_partial_facts() {
         fs::read_to_string(project.0.path().join("calls")).unwrap(),
         "definition app.txt\ndefinition app.txt\n"
     );
+    project.write("app.txt", "é\r\nGET /é\n");
+    let compact = project.invoke_with_timeout(&[
+        "plugin",
+        "preview-view",
+        "server",
+        "definition",
+        "--summary",
+    ]);
+    assert_eq!(compact.code, Some(2), "{}", compact.stderr);
+    let row = &compact.report()["members"][0];
+    assert_eq!(row["complete"], false);
+    assert_eq!(
+        row["occurrences"][0]["spans"],
+        json!([{"line":2,"column":1,"source":"GET /é"}])
+    );
+    assert!(row.get("snapshot").is_none());
+    project.write("app.txt", "GET /a\n".repeat(512));
+    let large = project.invoke_with_timeout(&[
+        "plugin",
+        "preview-view",
+        "server",
+        "definition",
+        "--summary",
+    ]);
+    assert_eq!(large.code, Some(0), "{}", large.stderr);
+    let facts = &large.report()["members"][0]["occurrences"];
+    assert_eq!(facts.as_array().unwrap().len(), 512);
+    assert_eq!(facts[511]["spans"][0]["line"], 512);
 }
 
 #[test]
@@ -4232,4 +4336,168 @@ fn semantic_view_verifies_a_longer_pin_on_a_focused_rerun() {
         ])
         .report();
     assert_eq!(diff["counts"]["resolved"], 1, "{diff}");
+}
+
+#[test]
+fn baseline_usage_requires_the_same_complete_set() {
+    let project = Project::with_worker(
+        &["source"],
+        &["*.md"],
+        r"
+if r['operation'] == 'collect':
+    if 'broken' in r['source']:
+        raise RuntimeError('collection failed')
+    result = {'facts': []}
+    if 'bad' in r['source']:
+        result['facts'].append({'value': 'bad', 'location': {'kind': 'source', 'span': {'start': 0, 'end': 3}}})
+else:
+    files = r['sets']['all']['files']
+    subjects = [f['path'] for f in files]
+    if not files[0]['facts']:
+        subjects.reverse()
+    result = {'subjects': subjects, 'targets_examined': len(files), 'findings': [
+        {'message': 'bad label', 'subject': f['path'], 'primary': {'kind': 'file', 'path': f['path']}}
+        for f in files if f['facts']]}
+result['dependencies'] = {'values': {}}
+",
+    );
+    let fixed = ["a.md", "b.md", "c.md"];
+    for path in fixed.into_iter().chain(["control.md"]) {
+        project.write(path, "bad");
+    }
+    project.write("peer.md", "ok");
+    let written = project.run(&["--write-baseline", "baseline.json", "."]);
+    assert_eq!(written.code, Some(0), "{}", written.stderr);
+    let file = project.0.path().join("baseline.json");
+    let original = fs::read(&file).unwrap();
+    let baseline: Value = serde_json::from_slice(&original).unwrap();
+    for path in fixed {
+        project.write(path, "ok");
+    }
+    let args = ["--baseline", "baseline.json", "."];
+    let text = project.run(&args);
+    assert_eq!(text.code, Some(0), "{}", text.stderr);
+    assert_eq!(
+        text.stderr.matches("baseline unused").count(),
+        3,
+        "{}",
+        text.stderr
+    );
+    for target in [".", "a.md"] {
+        let checked = project.json(&["--baseline", "baseline.json", target]);
+        assert_eq!(checked.code, Some(0), "{}", checked.stderr);
+        assert_eq!(checked.findings(), [""; 0]);
+        let report = checked.report();
+        let rows = report["baseline_usage"].as_array().unwrap();
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        for (row, path) in rows.iter().zip(fixed) {
+            let id = &baseline["entries"][path]["accepted"][0];
+            assert_eq!(row["state"], "unused", "{row}");
+            assert_eq!(row["rule"], "project/check");
+            assert_eq!(row["path"], path);
+            assert_eq!(row["occurrence"], *id);
+            assert!(
+                text.stderr
+                    .contains(&format!("{path}: project/check [{}]", id.as_str().unwrap()))
+            );
+        }
+    }
+    fs::remove_file(project.0.path().join("peer.md")).unwrap();
+    for (status, peer) in [(0, None), (2, Some("broken"))] {
+        if let Some(source) = peer {
+            project.write("peer.md", source);
+        }
+        let checked = project.json(&args);
+        assert_eq!(checked.code, Some(status), "{}", checked.stderr);
+        let report = checked.report();
+        let rows = report["baseline_usage"].as_array().unwrap();
+        assert!(
+            rows.len() >= 3 && rows.iter().all(|row| row["state"] == "unassessed"),
+            "{rows:?}"
+        );
+    }
+    assert_eq!(original, fs::read(file).unwrap());
+}
+
+#[test]
+fn baseline_usage_preserves_ambiguity_and_unchecked_paths() {
+    let project = Project::with_worker(&["source"], &["*.md"], MESSAGES);
+    project.configure(&json!({"omnicaliber/no-em-dash":{"severity":"error"}}));
+    project.write("a.md", "Same — text.\n\nSame — text.\n");
+    project.write("b.md", "Old — text.\n");
+    project.write("c.md", "Old — text.\n");
+    let written = project.run(&["--write-baseline", "baseline.json", "."]);
+    assert_eq!(written.code, Some(0), "{}", written.stderr);
+    project.write("a.md", "Same — text.\n");
+    project.write("b.md", "Fixed.\n");
+    let checked = project.json(&[
+        "--baseline",
+        "baseline.json",
+        "--pre-commit",
+        "--",
+        "a.md",
+        "b.md",
+    ]);
+    assert_eq!(checked.code, Some(1), "{}", checked.stderr);
+    assert_eq!(checked.findings().len(), 1);
+    let report = checked.report();
+    let rows = report["baseline_usage"].as_array().unwrap();
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    for row in &rows[..2] {
+        assert_eq!(row["reason"], "ambiguous correspondence", "{row}");
+    }
+    assert_eq!(rows[2]["state"], "unused", "{rows:?}");
+    assert_eq!(rows[3]["state"], "unassessed");
+    project.configure(&json!({"omnicaliber/repeated-sentence":{}}));
+    let filtered = project.json(&["--baseline", "baseline.json", "b.md"]);
+    assert_eq!(
+        filtered.report()["baseline_usage"][2]["state"],
+        "unassessed"
+    );
+}
+
+#[test]
+fn baseline_usage_cannot_confirm_a_variable_model_judgment() {
+    let project = Project::with_worker(
+        &["source"],
+        &["*.md"],
+        r"
+f = r['inputs']['outline']
+result = {'inputs': {'outline': {k:f[k] for k in ('identity','capability','snapshot')}}, 'findings': []}
+if not pathlib.Path('changed').exists():
+    result['findings'].append({'message':'judgment','facts':[{'input':'outline','identity':f['identity'],'fact':f['headings'][0]['id']}]})
+",
+    );
+    project.write("project.json",json!({
+        "protocol":2,"id":"project","version":"1.0.0","command":["python3","./worker.py"],
+        "rules":{"check":{"requires":["omnicaliber/fact-inputs@1"],"inputs":{"outline":{"capability":"omnicaliber/headings@1"}},"services":["omnicaliber/decisions@1"],"options_schema":{"type":"object"}}}
+    }).to_string());
+    project.configure(&json!({"project/check":{}}));
+    project.write("a.md", "# Bad.\n");
+    project.write(
+        "budget.json",
+        r#"{"source":"test","budget_usd":0,"models":{"typesafe/jev-1.14":{"per_request":0.001,"input_per_million":0,"output_per_million":0,"bytes_per_token":4,"output_tokens":100}}}"#,
+    );
+    let check = |mode| {
+        let mut command = project.command(&[
+            mode,
+            "baseline.json",
+            "--output-format",
+            "json",
+            "--budget",
+            "budget.json",
+            "a.md",
+        ]);
+        command.env("OPENROUTER_API_KEY", "unused");
+        let output = finish(command);
+        assert_eq!(output.code, Some(0), "{}", output.stderr);
+        output.report()
+    };
+    check("--write-baseline");
+    project.write("changed", "");
+    let report = check("--baseline");
+    assert_eq!(
+        report["baseline_usage"][0]["reason"], "model judgments can vary",
+        "{report}"
+    );
 }

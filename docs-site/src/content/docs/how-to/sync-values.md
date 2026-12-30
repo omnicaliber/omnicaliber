@@ -149,6 +149,17 @@ For example, use `"pattern": "(alpha|beta)"` on each side of an `equal` comparis
 If the registry contains `["alpha", "beta"]` and the list contains only `alpha`,
 checking either file reports the missing `beta`. The pattern reads the raw text, including values.
 
+<!-- TODO(release:0.22.0): Verify that case_sensitive shipped. -->
+
+**Unreleased.** This notice applies to `case_sensitive`.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks this option, [build the CLI from `main`](/how-to/build-cli/).
+
+Names match exactly by default. Set `"case_sensitive": false` beside
+`"relation": "equal"` to match `GET` with `get`. This ignores ASCII case
+in every tuple component. See the [side-by-side comparisons](https://github.com/omnicaliber/omnicaliber/blob/main/examples/name-sets/README.md#choose-case-sensitivity-per-comparison)
+and the [worker for case-sensitive route paths](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#normalize-framework-methods).
+
 The quickstart's `allow_extra` list gives a reason for `--demo`.
 Run this command from the repository root to see the reason.
 

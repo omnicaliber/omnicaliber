@@ -310,6 +310,113 @@ reportable when another check fails. A display filter (`--min-severity`,
 contents. The error threshold also suppresses URL progress. Baseline generation has
 the success semantics in [finding management](finding-management.md).
 
+### Choosing a preview for an agent
+
+Use `--summary` when deciding whether to trust a collector, fund a run or
+adopt the bundled decision policy. Each command writes one compact JSON
+object to stdout. Omit the flag for the full report. Keep notices and
+cost warnings on stderr, as the [CLI Guidelines](https://clig.dev/#the-basics)
+recommend. A wrapper that drops stderr still gets the cap and completeness.
+A wrapper that combines streams must separate them before parsing JSON.
+A setup error can leave stdout empty. Inspect the exit code in both modes.
+
+We follow Anthropic's tool guidance
+on offering concise and detailed responses and
+[Poehnelt's agent CLI guide](https://justin.poehnelt.com/posts/rewrite-your-cli-for-ai-agents/)
+on machine-readable output. Keep full detail as the default because the
+summary deliberately discards evidence needed to audit a run. That also
+keeps source excerpts from decision bodies opt-in. Reject automatic
+switching on terminal detection. A shell pipe and an agent tool can both
+look like redirected output. NDJSON helps streaming consumers, but a reader
+that stops early can miss a final failure. A single object carries the
+coverage decision alongside the rows. Treat quoted text as untrusted data.
+
+- **Collector.** `plugin preview-view` takes a key in `semantic_views` and a
+  key in that binding's `roles`. Pair every span with its exact `source`,
+  one-based line and one-based UTF-8 byte column from the collected bytes.
+  Keep the provider's `value` separate. A whole-file fact has null spans.
+  Follow the [SWE-agent viewer](https://arxiv.org/html/2405.15793v1)
+  in locating evidence for the reader. Reject a surrounding line window
+  because it can disclose unrelated text. Summary keeps every member,
+  occurrence and error, replacing provider metadata and byte ranges with
+  the provider ID, binding name, role and located spellings. Write one member
+  at a time and borrow the source for overlapping spans. This limits memory
+  use while preserving each occurrence in the output.
+- **Cost.** `check --plan --summary` projects the [ledger](accounting.md#planning)
+  to its base summary, missing prices, unpriced workers and conditional
+  stages. With `--estimate-reuse-from`, keep the resolved commit, assumptions
+  and projected savings. Null totals mean unknown. A priced subtotal can still exceed the
+  cap. A concise sentence on stderr works for a person but can round away
+  small amounts. [GitHub CLI](https://cli.github.com/manual/gh_help_formatting)
+  supports field selection and jq. Use a named projection here so callers
+  need neither the ledger schema nor shell-specific filter quoting. Omit
+  `--summary` to audit individual requests, selectors and per-file reuse.
+- **Decision records.** `pack try adr@1 --summary` lists each numbered path
+  and every matching top-level level-two heading in the checked snapshot.
+  Fold whitespace in section names just as the rule does.
+  The filename supplies the record ID. Report missing names and failed
+  reads separately. A missing heading can yield exit 1 on a complete run.
+  If the checked bytes cannot be verified, keep sibling results and exit 2.
+  Include the first 100 Unicode scalar values of the trimmed body up to the
+  next peer or higher heading. Mark longer excerpts with `truncated`.
+  Add `--full-excerpts` for the entire selected body.
+  [Snyk's severity filter](https://docs.snyk.io/developer-tools/snyk-cli/scan-and-maintain-projects-using-the-cli/set-severity-thresholds-for-cli-tests)
+  narrows reported problems. Filtering to problems here would hide successful
+  selections, precisely the records a caller needs to verify.
+
+No summary asks a model to interpret evidence. The caller judges intent.
+There is no row limit. Redirect very large results to a file if the wrapper
+clips output. Reruns read current inputs and can run trusted workers again.
+
+#### One-call replay
+
+On 2026-12-30 we compared default output at `f2a89ffd` with
+`--summary` on the same synthetic inputs. The table counts all stdout
+bytes including the final newline and tokens with tiktoken `o200k_base`.
+The last column counts additional files needed to establish the answer.
+
+| Task                        | Before bytes / tokens | Summary bytes / tokens | Files before / after |
+| --------------------------- | --------------------: | ---------------------: | -------------------: |
+| Route spelling and position |             481 / 173 |               276 / 74 |                1 / 0 |
+| Requests and cap            |        25,867 / 7,906 |              384 / 110 |                0 / 0 |
+| Decision selection          |         4,255 / 1,233 |              526 / 134 |                1 / 0 |
+
+These excerpts show the fields that changed the decision.
+
+- With the file-set example's `roles.json`, run
+  `omnicaliber plugin preview-view api python --config roles.json --summary`
+  on `server.py` containing `# café\n# endpoint put /users\n`.
+  Before, `"spans":[{"end":29,"start":19}]` accompanied the value
+  `{"method":"PUT","path":"/users"}`. Now the same value comes with
+  `"spans":[{"column":12,"line":2,"source":"put /users"}]`.
+  The spelling proves the provider changed case.
+- Pipe 38 copies of `First sentence.`, each with a trailing space, and one final newline to
+  `omnicaliber check --config examples/ubiquitous-language.json --budget examples/budget.json5 --plan --summary -`.
+  Before, the ledger included `"entries": [...]` and
+  `"estimated_requests": 38`. The summary keeps
+  `"estimated_requests":38,"estimated_usd":0.04427303999999998`
+  and `"budget_usd":0.1` with `"over_budget":false`.
+  Both answered the question. Dropping the entries saved context.
+- Run `omnicaliber pack try adr@1 --records decisions --section "Decision Outcome" --summary`
+  on `0001-store.md` with a matching section and `0002-retry.md` with only Context.
+  Before, the first record had `"findings": []` and the second reported a
+  missing H2. Now the first shows
+  `{"column":1,"excerpt":"Use SQLite.","line":3,"name":"Decision Outcome"}`
+  and the second shows `{"missing":true,"name":"Decision Outcome"}`.
+  For uncut text, run `omnicaliber pack try adr@1 --summary --full-excerpts --records decisions --section "Decision Outcome"`.
+  A clipped response supplies the arguments in `full_excerpts_argv`.
+
+Two fresh agent sessions each read one set of excerpts without tools.
+We asked for the value, spelling and location, the base estimate against
+the cap and each record's heading status, line and body. We checked
+answers against the fixtures and ledger. Both made zero follow-up calls.
+The first reader identified the two necessary reads above. The summary
+reader answered all three without a script, offset conversion or ID lookup.
+We supplied the relevant fields, so this checks sufficiency, not search
+accuracy in long reports. One example per command cannot establish the
+best excerpt length, a latency gain or a format ranking across models.
+Token counts depend on the tokenizer and exclude wrapper overhead.
+
 ### Rule option schema errors
 
 When a [rule option fails schema validation](rules.md#configuration-schema)
@@ -891,6 +998,38 @@ work fails.
   each enabled detector. Count the artifact as `empty` when no sentence
   qualified. A selected sentence with a negative judgment counts as checked.
 
+In text, label path counts separately from comparison results. Group each
+comparison by its index and configuration. Report whether it finished and
+give each side its own line with the selector, source path or pattern and
+distinct name count. If extraction fails, show the side with its count
+unavailable. Zero would imply a successful extraction. A failure in one
+comparison shall leave completed comparisons visible. Summarize paths
+outside all comparison patterns with one count. When every path falls
+outside the patterns, explain how to trigger a comparison. Give each
+sentence selector its own line too.
+
+Show a failed match requirement once per rule, configuration and selector
+in text. Cite the side's path or pattern even when a peer triggered the
+check. Identify a sentence minimum as a run-wide check. Keep every failure
+on its original artifact in JSON. Show the failure's `stop.status` next to
+the diagnostic so a policy author can assert `"failed"` even when the case
+says `INCOMPLETE`.
+
+[pytest](https://docs.pytest.org/en/stable/how-to/output.html) separates
+its short test summary from individual failures. We follow that distinction
+but keep both sides together because a count on one side only makes sense
+alongside its peer. Listing every unrelated path would obscure those counts.
+Like [Sentry](https://docs.sentry.io/concepts/data-management/event-grouping/),
+we group repeated events by identity. A path alone would merge distinct
+selectors, and a triggering file can differ from the source of the failure.
+
+Barik and colleagues
+studied how students explain compiler errors. We apply their idea of showing
+the evidence behind an error by naming the source and giving the assertion
+value directly. The run status alone cannot tell authors which stop to
+assert. The study examined IDE annotations. None of these sources tests
+this terminal layout or measures its effect on policy authors.
+
 Use `require_match` where an empty selection would invalidate the check.
 Like [structured selectors](structured.md), an unmet requirement makes the
 check incomplete and exits 2. Keep independent findings. A difference alone
@@ -1222,6 +1361,14 @@ hook or specifies how to report an incomplete override inventory.
   checks take regular files with default text extensions, including hidden
   files. Skip other JSON5 and binary formats. An explicit format overrides
   the extension filter. Never walk a staged directory link.
+- Also accept a staged regular file when a selected rule declares its
+  [exact text path](rules.md#exact-text-inputs) after path overrides.
+  Apply `--force-exclude` as for other explicit files. Staging only
+  `.env.example`, `.slugignore` or `names.txt` shall trigger a configured
+  `name-sets` comparison with its unchanged peer. Matching names pass,
+  differences fail with exit 1 and unreadable evidence fails with exit 2.
+  Keep unrelated unknown files and undeclared plain text out of the hook.
+  This exception does not expand directory discovery.
 - It shall set `require_serial`, so one commit runs as few processes as
   possible. Each process already checks files in parallel and has its own limit
   on model requests.
@@ -1241,6 +1388,21 @@ at dispatch. They save a launch on unrelated edits, but adding
 `service.pin` to a set would require a second edit. Generating a filename
 regex has the same risk when the generated file goes stale. A project
 that adds its own `files` or `exclude` filter accepts that gap.
+
+[GitHub Actions path filters](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetpathspaths-ignore)
+let one matching change trigger a workflow. We use the same trigger for
+either side of a comparison. We avoid a separate filter list because it
+can fall behind the rule configuration. Like
+[Semgrep's diff-aware scans](https://docs.semgrep.dev/semgrep-ci/sample-ci-configs),
+we limit what starts work. Restricting evidence to changed files would
+hide a name missing from the unchanged side.
+
+The Make example in
+Build Systems à la Carte, section 2.1
+uses declared dependencies and modification times. We use the declared
+paths, but pre-commit already tells us which files to check. Comparing
+timestamps could skip a path the caller explicitly requested. These
+sources don't measure hook latency or missed comparisons for this case.
 
 A full check on every commit would also run unrelated workers. Reserve
 that cost for CI. A project that needs it locally can use a separate
@@ -1734,9 +1896,12 @@ The CLI shall detect `.csv`, `.json`, `.jsonl`, `.ndjson`, `.yaml`, and `.yml`
 extensions without regard to case. `--format csv`, `--format json`, `--format jsonl`, and
 `--format yaml` shall override detection, including for stdin. Structured inputs
 accept schema and selected-field prose rules as defined by
-[structured records](structured.md). Other rules are
-[skipped](rules.md#rules-that-cant-check-a-file). A malformed input shall exit with code 2 if
-a rule reads its records, or if no rule was skipped for it.
+[structured records](structured.md). Linked-source rules can check the source
+separately. The host [skips unsupported rules](rules.md#rules-that-cant-check-a-file).
+A malformed input shall exit with code 2 if
+a rule reads its records. It shall also exit with code 2 when no rule was
+skipped for it, except when [linked-source rules report no targets](rules.md#scope-and-evidence)
+for a JSON or YAML file.
 Violations shall produce source-located findings and exit with code 1.
 Prose rules require explicit field selectors for structured inputs, and are
 skipped without them.
@@ -2051,8 +2216,10 @@ directory. The MCP server and the language server start from their workspace
 root instead. Outside Git, the root is that starting directory. A checked file
 outside the root is a failure for the rule, unless no provider reads it. The file's
 other rules still report. Linked
-files are read only inside the root, after resolving symlinks, at most 32
-distinct files for one checked file, and at most 4 MiB each. Each run, including
+files must stay inside the root after resolving symlinks. Each can contain
+up to 4 MiB. For one checked file, linked rules share 32 distinct peers
+except for the [separate comparison allowance](rules.md#comparison-file-limits)
+of `omnicaliber/name-sets`. Each run, including
 each watch cycle, reads them afresh, and `--fix` reads them again after it writes a file.
 A file that links itself is read from the text being checked, so a fix pass sees its own
 edits. These rules offer no fixes. `--fix` runs the ones that need no service on
@@ -2371,7 +2538,7 @@ on stderr even with `--quiet`, `--verbose` or `--accounting-report`. Quiet mode
 filters findings. A clean run can still cost money. Verbose mode adds cache
 details but never dumps requests. Use the report file for individual attempts,
 including on partial failure. This keeps JSON and SARIF findings on stdout
-intact. With `--plan`, write the JSON ledger to stdout and the
+intact. With `--plan`, write the JSON ledger or its [summary](#choosing-a-preview-for-an-agent) to stdout and the
 [cap comparison](accounting.md#comparing-a-full-plan-with-the-cap) to stderr.
 Watch sessions keep one JSON ledger on stderr at session end.
 
@@ -3056,7 +3223,8 @@ still covers any decisions.
 - `inspect` prints JSON with attributed layers, effective configuration,
   project inputs, file globs and any input discovery error. It checks discovery,
   not the contents of the records.
-- `try` emits the regular JSON check report. Neither inspection nor preview
+- `try` defaults to the regular JSON check report. For `adr@1`, offer a
+  [summary](#choosing-a-preview-for-an-agent). Neither inspection nor preview
   writes project files or loads the checkout's policy. Preview uses temporary
   project inputs, bypasses caches and skips dotenv loading.
 - `init` checks discovery and writes editable `omnicaliber-project.json`
@@ -4300,11 +4468,11 @@ One missing program needs one repair, and each affected set still matters.
   A name such as `stop [1]` must select itself even when copied literally.
   The sandbox-only policy shall reject suites and browser plans. It shall
   allow `plugin test-component` on named fixtures.
-- `plugin preview-view BINDING ROLE [--config FILE]` shall collect only
+- `plugin preview-view BINDING ROLE [--config FILE] [--summary]` shall collect only
   the named [semantic view](rules.md#semantic-views) role. Validate the
   configuration, discover members and run the configured provider with
   its options. Require no enabled consumer and never call comparison.
-  Print JSON with provider ID, version, capability, binding digest, role,
+  By default, print JSON with provider ID, version, capability, binding digest, role,
   completeness, inventory or revision errors and members in path order.
   Each member includes its path, snapshot when available, completeness,
   errors and validated occurrences with values and original UTF-8 byte

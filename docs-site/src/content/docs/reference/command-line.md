@@ -256,6 +256,19 @@ Without these exclusions, the next baseline can include findings from the previo
 omnicaliber check --baseline baseline.json .
 ```
 
+<!-- TODO(release:0.22.0): Verify that baseline notices shipped. -->
+
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks these notices, [build the CLI from `main`](/how-to/build-cli/).
+
+Read each `baseline unused` message before you remove an accepted finding.
+The CLI found no match after a complete check of the rule and its inputs.
+A `baseline unassessed` message shows why the CLI has insufficient evidence.
+For example, a staged check can exclude a file.
+Use `--output-format json` to read the messages in `baseline_usage`.
+These messages do not change the baseline or the exit code.
+
 A finding can appear again if the CLI cannot verify that the rule checked the same inputs.
 For example, 0.11.0 included selected frontmatter fields when it recorded a body finding for `omnicaliber/no-em-dash`.
 Version 0.12.0 evaluates the body separately.
@@ -358,7 +371,17 @@ Each artifact also includes its counts without `--rule-coverage`.
 For `omnicaliber/name-sets`, put `"require_match": true` beside `file` on each side that needs at least one name.
 If that side selects no names, the check exits with code 2.
 By default, zero matches can give exit code 0.
-An unrelated file still shows `empty` because it starts no comparison.
+
+If no path matches, the rule shows `empty` and the check can exit with code 0.
+Pass a file from either side to start the comparison.
+
+<!-- TODO(release:0.22.0): Verify that text coverage groups selectors by comparison. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks this report format, [build the CLI from `main`](/how-to/build-cli/).
+
+With `--rule-coverage`, the text report groups the two selectors under each comparison.
+It counts paths outside all comparison patterns separately.
 
 For a glossary, set `language.require_match` to `true` to require a sentence across files with the same rule options.
 The [sentence counts](#sentence-selection-counts) show how many sentences the filter excluded.
@@ -489,6 +512,45 @@ This case expects a policy comparing the setting names in the README and server.
 
 A missing peer fails the comparison even if it exists on disk.
 Workers that open files directly still see the checkout.
+
+### Test a missing link
+
+<!-- TODO(release:0.22.0): Verify that policy cases isolate local links. -->
+
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks this behavior, [build the CLI from `main`](/how-to/build-cli/).
+
+To test a missing link, enable `omnicaliber/references-exist`.
+Set `"project": "project.json"` in the configuration.
+Save this project file beside the configuration.
+
+```json
+{
+  "projects": [{ "name": "docs", "root": ".", "revision": "local" }]
+}
+```
+
+Add this case to `cases` in your suite.
+
+```json
+{
+  "name": "missing link target",
+  "path": "a.md",
+  "rules": ["omnicaliber/references-exist"],
+  "files": [{ "path": "a.md", "text": "See [documentation](disk.md)" }],
+  "expect": [{ "rule": "omnicaliber/references-exist", "lines": [1] }]
+}
+```
+
+Run `omnicaliber test suite.json`.
+The case passes even if the checkout contains `disk.md`.
+For a valid link, add `{ "path": "disk.md", "text": "# Guide" }` to `files`.
+Set `lines` to `[]`.
+The rule reads headings from the fixtures when the project enables heading checks.
+Use case-level `text` or `fixture` without `files` to check links against the checkout.
+
+### Repeat a model check
 
 For model rules, run `omnicaliber test suite.json --fresh-trials 3 --budget prices.json5` only after approving repeated charges.
 Set `budget_usd` for the whole run.
@@ -644,7 +706,42 @@ For a named target, include both `input` and `target`. Use `inconclusive` for in
 For a [collection error](/how-to/python-rule/#test-an-incomplete-comparison), use `incomplete` and name the set and member.
 See [comparison errors](/how-to/python-rule/#when-every-file-loads) for cases where every file loads.
 
-The command shows the error even when the case passes. A second error fails the case.
+The command shows the error even when the case passes. Any unexpected error fails the case.
+
+### Test both sides of a comparison
+
+<!-- TODO(release:0.22.0): Verify that project cases accept an array of stops. -->
+
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks this syntax, [build the CLI from `main`](/how-to/build-cli/).
+
+Suppose both sides of the first `omnicaliber/name-sets` comparison require a match for `(version)`.
+Use a nonempty array under `stop` to check both errors in one project case.
+
+```json
+{
+  "name": "both selectors miss",
+  "path": "a.md",
+  "rules": ["omnicaliber/name-sets"],
+  "files": [
+    { "path": "a.md", "text": "other-hook" },
+    { "path": "b.md", "text": "other-hook" }
+  ],
+  "stop": [
+    { "rule": "omnicaliber/name-sets", "status": "failed", "reason_contains": "comparisons[0].left" },
+    { "rule": "omnicaliber/name-sets", "status": "failed", "reason_contains": "comparisons[0].right" }
+  ]
+}
+```
+
+Run `omnicaliber test --verbose suite.json` with the case in your suite.
+To inspect an error, temporarily change one fragment to a string that cannot match.
+Read the unexpected error and use the lowercase status in `stop`.
+Choose a fragment that distinguishes the selector. Both errors contain `require_match selected 0 names`.
+
+Each entry must match a separate error in any order. Two left errors leave the right entry unmatched.
+Keep `expect` to check findings in the same case. Plugin suites accept one `stop` object.
 
 ## Read one resource with a worker
 
@@ -664,6 +761,30 @@ To save the files and check them, follow the [ticket example](/how-to/remote-con
 To inspect a collection, add `--enumerate` and supply the collection URL.
 The plugin must list the fetcher in `enumerators`.
 This command prints the inventory and leaves deferred resources for the batch command.
+
+## Read a compact preview
+
+<!-- TODO(release:0.22.0): Verify that preview summaries shipped. -->
+
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks `--summary`, [build the CLI from `main`](/how-to/build-cli/).
+
+Use `--summary` to get one JSON object on standard output.
+Remove it for the full report.
+
+```sh
+omnicaliber plugin preview-view api python --config roles.json --summary
+omnicaliber check --plan --budget budget.json5 --summary .
+omnicaliber pack try adr@1 --records decisions --section "Decision Outcome" --summary
+```
+
+- In `roles.json`, select the binding under `semantic_views` and the role under its `roles`.
+  Compare each value with the quoted source at the given line and byte column.
+- Check the request count, estimated cost and budget.
+  If `partial` is true, the priced requests cover only part of the work.
+- Check each decision path for a matching heading or a missing section.
+  Add `--full-excerpts` to read the full text of each selected section.
 
 ## Inspect a semantic view
 

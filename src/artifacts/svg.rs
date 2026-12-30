@@ -129,8 +129,8 @@ fn extract(
                             | "foreignObject"
                     );
                 if excluded || matches!(name, "text" | "title" | "desc") {
-                    prose.block_break();
-                    descriptions.block_break();
+                    prose.insert_block_break();
+                    descriptions.insert_block_break();
                 }
                 stack.push(Context {
                     excluded,
@@ -148,10 +148,10 @@ fn extract(
                 stack.pop();
                 let parent = stack.last().copied().unwrap_or_default();
                 if context.text != parent.text || context.excluded != parent.excluded {
-                    prose.separator();
+                    prose.insert_separator();
                 }
                 if context.description != parent.description {
-                    descriptions.separator();
+                    descriptions.insert_separator();
                 }
             }
             xmlparser::Token::Text { text } | xmlparser::Token::Cdata { text, .. } => {

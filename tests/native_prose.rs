@@ -56,7 +56,7 @@ async fn captured_operands_keep_distinct_sources_and_survive_file_changes() {
     ];
     fs::write(dir.path().join("statement.txt"), "changed").unwrap();
     fs::remove_file(dir.path().join("reference.txt")).unwrap();
-    check.finding("contradiction", &references);
+    check.report_finding("contradiction", &references);
     let report = check.finish(Ok(()));
     assert_eq!(report.gate(), Gate::Findings);
     assert_eq!(report.completion(), Completion::Complete);
@@ -85,9 +85,9 @@ async fn foreign_invocation_evidence_is_rejected_without_losing_valid_findings()
     let foreign = first.input("statement").unwrap().segments()[0].evidence();
     let mut second = prepare(&host, dir.path(), &Cancellation::default()).await;
     let own = second.input("statement").unwrap().segments()[0].evidence();
-    second.finding("valid", &[own]);
-    second.finding("foreign", &[foreign]);
-    second.finding("ungrounded", &[]);
+    second.report_finding("valid", &[own]);
+    second.report_finding("foreign", &[foreign]);
+    second.report_finding("ungrounded", &[]);
     let report = second.finish(Ok(()));
     assert_eq!(report.gate(), Gate::Error);
     assert_eq!(report.artifacts()[0].findings().len(), 1);
@@ -100,8 +100,8 @@ async fn missing_and_empty_references_preserve_positive_findings_and_block_absen
         let (dir, host) = fixture(reference);
         let mut check = prepare(&host, dir.path(), &Cancellation::default()).await;
         let target = check.input("statement").unwrap().segments()[0].evidence();
-        check.finding("observed statement", std::slice::from_ref(&target));
-        check.absence("reference lacks refund terms", &target);
+        check.report_finding("observed statement", std::slice::from_ref(&target));
+        check.report_absence("reference lacks refund terms", &target);
         let report = check.finish(Ok(()));
         assert_eq!(report.gate(), Gate::Error);
         assert_eq!(report.completion(), Completion::Partial);
@@ -134,7 +134,7 @@ async fn complete_scope_allows_absence_for_a_registered_target() {
     let (dir, host) = fixture(Some("Returns require a receipt."));
     let mut check = prepare(&host, dir.path(), &Cancellation::default()).await;
     let target = check.input("statement").unwrap().segments()[0].evidence();
-    check.absence("reference has no refund duration", &target);
+    check.report_absence("reference has no refund duration", &target);
     let report = check.finish(Ok(()));
     assert_eq!(report.gate(), Gate::Findings);
     assert_eq!(report.artifacts()[0].findings().len(), 1);
@@ -185,8 +185,8 @@ async fn docx_omissions_keep_original_mapping_and_valid_sibling_findings() {
     assert!(!input.complete());
     assert_eq!(input.snapshot(), &Snapshot::new(original));
     let target = input.segments()[0].evidence();
-    check.finding("observed refund term", std::slice::from_ref(&target));
-    check.absence("no other refund terms", &target);
+    check.report_finding("observed refund term", std::slice::from_ref(&target));
+    check.report_absence("no other refund terms", &target);
     let report = check.finish(Ok(()));
     assert_eq!(report.gate(), Gate::Error);
     assert_eq!(report.artifacts()[0].findings().len(), 1);
@@ -385,7 +385,7 @@ async fn repeated_bindings_count_toward_the_input_payload_limit() {
         .unwrap();
     let target = check.input("input0").unwrap().segments()[0].evidence();
     assert!(check.input("input8").is_err());
-    check.finding("retained passage", &[target]);
+    check.report_finding("retained passage", &[target]);
     let report = check.finish(Ok(()));
     assert_eq!(report.gate(), Gate::Error);
     assert_eq!(report.artifacts()[0].findings().len(), 1);
@@ -461,7 +461,7 @@ print(json.dumps({"protocol":2,"request":request["request"],"export":request["ex
             }
         }
         let target = native.input("statement").unwrap().segments()[0].evidence();
-        native.finding("observed statement", &[target]);
+        native.report_finding("observed statement", &[target]);
         let native = native.finish(Ok(()));
         assert_eq!(native.gate(), worker.gate());
         assert_eq!(native.completion(), worker.completion());

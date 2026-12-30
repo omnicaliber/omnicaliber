@@ -3689,9 +3689,9 @@ async fn language_batches_keep_siblings_and_cache_only_complete_answers() {
             calls[0]["state"]["sentences"],
             json!([
                 "Definition.",
-                "First registry.",
-                "Second registry.",
-                "Third registry."
+                {"id":"terminology_1","candidate":"First registry."},
+                {"id":"terminology_2","candidate":"Second registry."},
+                {"id":"terminology_3","candidate":"Third registry."}
             ])
         );
     }
@@ -3699,6 +3699,79 @@ async fn language_batches_keep_siblings_and_cache_only_complete_answers() {
     assert_eq!(costs.cached_decisions, 1);
     assert_eq!(costs.entries.len(), 4);
     assert_eq!(costs.selections[0].question_counts["terminology"], 3);
+}
+
+#[tokio::test]
+async fn language_batch_targets_follow_occurrences_when_reordered() {
+    struct Reversed(&'static str);
+    impl DecisionTransport for Reversed {
+        fn post(&self, request: Value) -> TransportFuture<'_> {
+            let questions = request["questions"].as_object().unwrap();
+            assert_eq!(questions.len(), 3);
+            for (i, sentence) in self.0.split_inclusive('.').enumerate() {
+                if i == 1 {
+                    continue;
+                }
+                assert_eq!(
+                    request["state"]["sentences"][i]["candidate"],
+                    sentence.trim()
+                );
+                let id = format!("terminology_{i}");
+                assert_eq!(request["state"]["sentences"][i]["id"], id);
+                assert!(
+                    questions[&id]["instructions"]
+                        .as_str()
+                        .unwrap()
+                        .contains(&format!("candidate with id {id} "))
+                );
+            }
+            assert_eq!(request["state"]["sentences"][1], "Context.");
+            Box::pin(async {
+                let body = br#"{"answers":{
+                    "terminology_3":{"type":"noul","noul":0.96},
+                    "terminology_2":{"type":"noul","noul":0.1},
+                    "terminology_0":{"type":"noul","noul":0.2}
+                }}"#;
+                Ok(DecisionResponse {
+                    status: 200,
+                    retry_after: None,
+                    body: Box::pin(async move { Some(body.to_vec()) }),
+                })
+            })
+        }
+    }
+
+    let rule = common::rule(
+        "omnicaliber/ubiquitous-language-decision-model",
+        json!({"language":{"glossary":"Qualify agent.","batch_size":4,
+            "candidate_contains":["agent"],"threshold":0.5}}),
+    );
+    for source in [
+        "Ask the agent. Context. Ask the AI agent. Ask the agent.",
+        "Ask the AI agent. Context. Ask the agent. Ask the agent.",
+    ] {
+        let client = OpenRouter::with_transport(
+            OpenRouterConfig::default(),
+            Arc::new(Reversed(source)),
+            "test",
+        )
+        .unwrap();
+        let report = evaluated_report(
+            lint_async(
+                &Document::parse(source),
+                std::slice::from_ref(&rule),
+                Services::new(Some(&client)),
+                &Cancellation::default(),
+            )
+            .await,
+        );
+        assert!(report.execution_errors().is_empty());
+        assert_eq!(report.findings().len(), 1);
+        assert_eq!(
+            report.findings()[0].primary().span,
+            source.rfind("Ask the agent.").unwrap()..source.len()
+        );
+    }
 }
 
 #[tokio::test]

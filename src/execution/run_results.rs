@@ -13,6 +13,9 @@ use serde::Serialize;
 /// One successful selector evaluation, before findings or model admission.
 #[derive(Clone, Debug, Serialize)]
 pub struct TargetSelection {
+    /// Comparison that read this side, including its outcome across both sides.
+    #[serde(skip)]
+    pub comparison: Option<ComparisonSelection>,
     /// Rule that owns the selector.
     pub rule: RuleId,
     /// Option path within the rule.
@@ -33,6 +36,33 @@ pub struct TargetSelection {
     pub configuration: String,
 }
 
+/// Evidence for grouping both selectors even when another comparison fails.
+#[derive(Clone, Copy, Debug)]
+pub struct ComparisonSelection {
+    /// Position in the configured comparisons.
+    pub index: usize,
+    /// Both sides and the comparison finished without errors.
+    pub completed: bool,
+}
+
+/// A failed selector can have a known zero count or no reliable count.
+#[derive(Clone, Debug)]
+pub enum SelectionFailure {
+    /// The selector succeeded but needed at least one match.
+    Empty(TargetSelection),
+    /// A name comparison could not read a side completely.
+    Unavailable {
+        /// Position in the configured comparisons.
+        index: usize,
+        /// Identity of the effective comparison options.
+        configuration: String,
+        /// Option path of the failed side.
+        selector: String,
+        /// Input path or pattern.
+        file: String,
+    },
+}
+
 impl TargetSelection {
     /// Count an eligible sentence once even when several questions share it.
     #[must_use]
@@ -45,6 +75,7 @@ impl TargetSelection {
         Self {
             rule,
             configuration,
+            comparison: None,
             selector: "sentences".into(),
             file: None,
             selected: scope.selected,
@@ -392,6 +423,9 @@ impl Diagnostic {
 /// Failed or cancelled work, separate from policy findings.
 #[derive(Clone, Debug, Serialize)]
 pub struct Failure {
+    /// Selector whose failure may recur on several inputs.
+    #[serde(skip)]
+    pub selection_failure: Option<Box<SelectionFailure>>,
     /// The check returned this error alongside its findings.
     #[serde(skip)]
     #[cfg(not(target_arch = "wasm32"))]
@@ -443,6 +477,7 @@ impl Failure {
     pub fn stage(subject: FailureSubject, message: impl Into<String>) -> Self {
         Self {
             subject,
+            selection_failure: None,
             #[cfg(not(target_arch = "wasm32"))]
             returned: false,
             message: message.into(),
@@ -460,6 +495,7 @@ impl Failure {
         error: &super::ExecutionError,
         fragments: &super::capture::Fragments<'_>,
     ) -> Self {
+        self.selection_failure.clone_from(&error.selection_failure);
         if let Some(stopped) = &error.stopped {
             self.status = stopped.status;
             self.detail.clone_from(&stopped.detail);
@@ -883,9 +919,9 @@ pub struct FileSetMembers {
 pub struct FileSetMember {
     /// Inputs and declarations for this collection.
     pub collection: Option<serde_json::Value>,
-    /// One collection error, before the report joins messages for display.
+    /// Collection errors the harness can match before the report joins them for display.
     #[serde(skip)]
-    pub(crate) single_error: bool,
+    pub(crate) collection_errors: Vec<String>,
     /// The path as the run's artifacts name their files.
     pub path: String,
     /// Exact captured byte identity, absent when the file wasn't read.
@@ -895,6 +931,33 @@ pub struct FileSetMember {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
+/// What the check established about an acceptance without a match.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BaselineUsage {
+    /// Compatible checks covered the occurrence and found no candidate.
+    Unused,
+    /// The check cannot establish absence.
+    Unassessed,
+}
+
+/// A review item outside the current findings and gate.
+#[derive(Clone, Debug, Serialize)]
+pub struct BaselineNotice {
+    /// Recording path.
+    pub path: String,
+    /// Qualified rule identifier.
+    pub rule: String,
+    /// ID in the baseline.
+    pub occurrence: String,
+    /// Recorded finding message.
+    pub message: String,
+    /// Whether the acceptance went unused.
+    pub state: BaselineUsage,
+    /// Evidence or gap behind this assessment.
+    pub reason: &'static str,
+}
+
 /// Versioned whole-run reporter input, assembled before any rendering.
 ///
 /// Finalized policy cannot be overwritten by callers.
@@ -912,6 +975,8 @@ pub struct FileSetMember {
 /// ```
 #[derive(Clone, Debug, Serialize)]
 pub struct RunReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) baseline_usage: Option<Vec<BaselineNotice>>,
     /// Library report schema version, independent of worker protocol versions.
     version: u32,
     /// Per-artifact identity, findings, failures, and coverage.
@@ -933,6 +998,12 @@ pub struct RunReport {
     details: Option<serde_json::Value>,
 }
 impl RunReport {
+    /// Accepted occurrences without a confirmed match in this check.
+    #[must_use]
+    pub fn baseline_usage(&self) -> Option<&[BaselineNotice]> {
+        self.baseline_usage.as_deref()
+    }
+
     /// Order artifact records for deterministic machine output without changing their policy.
     pub fn sort_artifacts_by_path(&mut self) {
         self.artifacts
@@ -1088,7 +1159,12 @@ impl ArtifactReport {
         &self.inputs
     }
     pub(crate) fn covers_absence(&self, rule: &str) -> bool {
-        self.failures.is_empty() && self.partial_values.as_deref() != Some(rule)
+        self.partial_values.as_deref() != Some(rule)
+            && self.failures.iter().all(|failure| {
+                failure
+                    .rule_id()
+                    .is_some_and(|other| other.as_str() != rule && self.selected.contains(other))
+            })
     }
 
     /// Read the successfully completed rule identities.
@@ -1201,6 +1277,7 @@ impl RunReport {
         };
         let gate = run_gate(completion, &artifacts);
         Self {
+            baseline_usage: None,
             version: 4,
             artifacts,
             file_sets,
@@ -1438,6 +1515,9 @@ impl RunReport {
                 totals.insert(key, count.clone());
                 continue;
             };
+            if let (Some(pair), Some(other)) = (&mut total.comparison, count.comparison) {
+                pair.completed &= other.completed;
+            }
             if let (Some(total_excluded), Some(excluded)) = (&mut total.excluded, count.excluded) {
                 *total_excluded += excluded;
                 total.selected += count.selected;
@@ -1475,7 +1555,12 @@ impl RunReport {
                         .iter()
                         .any(|s| s.rule == total.rule && s.configuration == total.configuration)
                     {
-                        artifact.record_failure(Failure::rule(total.rule.clone(), message.clone()));
+                        artifact.record_failure(Failure {
+                            selection_failure: Some(Box::new(SelectionFailure::Empty(
+                                total.clone(),
+                            ))),
+                            ..Failure::rule(total.rule.clone(), message.clone())
+                        });
                         report.completion = Completion::Partial;
                         report.gate = Gate::Error;
                     }

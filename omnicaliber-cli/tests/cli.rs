@@ -2602,6 +2602,22 @@ fn budget_planning_counts_selected_candidates_without_credentials() {
     assert!(report["estimated_usd"].as_f64().unwrap() > 0.0);
     assert!(report["reported_usd"].is_null());
     assert!(report["budget_skipped"].is_null());
+    let compact = run(
+        &[
+            "--config",
+            "examples/ubiquitous-language.json",
+            "--budget",
+            "examples/budget.json5",
+            "--plan",
+            "--summary",
+            "-",
+        ],
+        b"First sentence. Second sentence.",
+    );
+    assert_eq!(compact.status.code(), Some(0));
+    let summary: serde_json::Value = serde_json::from_slice(&compact.stdout).unwrap();
+    assert_eq!(summary["summary"], report["summary"]);
+    assert!(summary.get("entries").is_none());
     assert_eq!(report["summary"]["estimated_requests"], 2);
     assert_eq!(report["summary"]["over_budget"], false);
     assert!(report["summary"]["headroom_usd"].as_f64().unwrap() > 0.0);
@@ -2657,6 +2673,7 @@ fn git_plan_reports_hypothetical_savings_for_unchanged_files() {
     let plan = |reference: &str, jobs: &str| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
             .arg("check")
+            .args((jobs == "3").then_some("--summary"))
             .current_dir(&root)
             .args([
                 "--plan",
@@ -9023,6 +9040,75 @@ fn reference_preview_discovers_config_and_prefers_explicit_project() {
 }
 
 #[test]
+fn project_policy_isolates_local_links() {
+    use serde_json::json;
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = "omnicaliber/references-exist";
+    let config = json!({"project":"project.json","rules":{(id):{}}});
+    fs::write(root.join("omnicaliber.json"), config.to_string()).unwrap();
+    let project = json!({"projects":[{
+        "name":"docs","root":".","revision":"local","heading_anchors":"gfm","gitignore":true
+    }]});
+    fs::write(root.join("project.json"), project.to_string()).unwrap();
+    let run = |case: serde_json::Value, status| {
+        let suite = json!({"config":"omnicaliber.json","cases":[case]});
+        fs::write(root.join("suite.json"), suite.to_string()).unwrap();
+        command_output(root, &["test", "suite.json"], status)
+    };
+    let link = "See [documentation](disk.md)";
+    let mut case = json!({
+        "name":"missing link target","path":"a.md","rules":[id],
+        "files":[{"path":"a.md","text":link}],
+        "expect":[{"rule":id,"lines":[1]}]
+    });
+    let target = root.join("disk.md");
+    run(case.clone(), 0);
+    fs::write(&target, "# Checkout").unwrap();
+    run(case.clone(), 0);
+
+    let mut single = case.clone();
+    single.as_object_mut().unwrap().remove("files");
+    single["text"] = json!(link);
+    single["expect"][0]["lines"] = json!([]);
+    run(single, 0);
+    fs::write(root.join("a.md"), link).unwrap();
+    command_output(root, &["check", "a.md"], 0);
+    fs::remove_file(&target).unwrap();
+    command_output(root, &["check", "a.md"], 1);
+
+    case["files"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"path":"disk.md","fixture":"peer.md"}));
+    case["expect"][0]["lines"] = json!([]);
+    fs::write(root.join("peer.md"), "# Fixture").unwrap();
+    run(case.clone(), 0);
+    fs::write(&target, "# Checkout").unwrap();
+    case["files"][0]["text"] = json!("[yes](disk.md#fixture)\n\n[no](disk.md#checkout)");
+    case["expect"][0]["lines"] = json!([3]);
+    run(case.clone(), 0);
+    fs::write(root.join(".gitignore"), "disk.md").unwrap();
+    #[cfg(unix)]
+    {
+        fs::remove_file(root.join("a.md")).unwrap();
+        std::os::unix::fs::symlink("disk.md", root.join("a.md")).unwrap();
+    }
+    run(case.clone(), 0);
+    fs::write(root.join("peer.md"), "# Checkout").unwrap();
+    case["expect"][0]["lines"] = json!([1]);
+    run(case.clone(), 0);
+    fs::write(root.join("peer.md"), [0xff]).unwrap();
+    let error = String::from_utf8(run(case, 2).stderr).unwrap();
+    assert!(
+        error.contains("disk.md") && error.contains("peer.md"),
+        "{error}"
+    );
+}
+
+#[test]
 fn project_policy_isolates_name_sets() {
     use serde_json::json;
     let dir = tempfile::tempdir().unwrap();
@@ -9498,6 +9584,36 @@ fn project_policy_requires_bounded_consent() {
     );
 }
 
+#[test]
+fn glossary_minimum_reports_one_failure_across_files() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = "omnicaliber/ubiquitous-language-decision-model";
+    let policy = json!({"decisions":{"endpoint":"http://127.0.0.1:1/decisions","model":"typesafe/jev-latest"},
+        "rules":{(id):{"options":{"language":{"glossary":"Use Orbit.","threshold":0.9,"candidate_contains":["Orbit"],"require_match":true}}}}});
+    std::fs::write(root.join("omnicaliber.json"), policy.to_string()).unwrap();
+    for path in ["a.md", "b.md"] {
+        std::fs::write(root.join(path), "Nothing here.").unwrap();
+    }
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+    cmd.current_dir(root)
+        .args(["check", "--no-env-file", "--rule-coverage", "a.md", "b.md"])
+        .env("OPENROUTER_API_KEY", "mock");
+    let empty = run_with_input(&mut cmd, b"");
+    assert_eq!(empty.status.code(), Some(2), "{empty:?}");
+    let log = String::from_utf8_lossy(&empty.stderr);
+    assert_eq!(
+        log.matches("require_match selected 0 sentences").count(),
+        1,
+        "{log}"
+    );
+    assert!(
+        log.contains("Across the run") && log.contains("0 selected, 2 excluded"),
+        "{log}"
+    );
+}
+
 #[tokio::test]
 async fn sentence_selection_counts_precede_cache_and_budget_admission() {
     use serde_json::json;
@@ -9556,11 +9672,10 @@ async fn sentence_selection_counts_precede_cache_and_budget_admission() {
         String::from_utf8_lossy(&out.stderr).contains("0 selected, 1 excluded"),
         "{out:?}"
     );
-    let out = run(&["--plan", "--budget", "budget.json", "a.md"], 2).await;
-    let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(plan["target_selections"][0]["selected"], 0);
-    assert_eq!(plan["summary"]["partial"], true);
-    assert!(plan["estimated_usd"].is_null());
+    let plan_args = ["--plan", "--budget", "budget.json", "a.md"];
+    let out = run(&plan_args, 2).await;
+    let compact = run(&[&plan_args[..], &["--summary"]].concat(), 2).await;
+    assert_partial_plan(&out.stdout, &compact.stdout);
     let out = run(
         &[&json_args[..], &["b.md", "--budget", "budget.json"]].concat(),
         2,
@@ -9646,6 +9761,18 @@ fn required_detector_cannot_borrow_a_match_from_an_override_or_sibling() {
     let out = run_with_input(&mut cmd, b"");
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     let text = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        text.lines()
+            .filter(|line| line.contains(" selected, "))
+            .count(),
+        6,
+        "{text}"
+    );
+    assert_eq!(
+        text.matches(r#"stop.status = "failed""#).count(),
+        4,
+        "{text}"
+    );
     for count in counts {
         let key = &count["configuration"].as_str().unwrap()[..12];
         assert!(
@@ -9692,4 +9819,14 @@ fn failed_sentence_minimum_preserves_unrelated_baseline_matches() {
         report["artifacts"][0]["comparison"]["matches"][0]["accepted"], true,
         "{report}"
     );
+}
+
+fn assert_partial_plan(full: &[u8], compact: &[u8]) {
+    let plan: serde_json::Value = serde_json::from_slice(full).unwrap();
+    let summary: serde_json::Value = serde_json::from_slice(compact).unwrap();
+    assert_eq!(plan["target_selections"][0]["selected"], 0);
+    assert_eq!(summary["summary"], plan["summary"]);
+    assert!(summary["summary"]["estimated_usd"].is_null());
+    assert_eq!(plan["summary"]["partial"], true);
+    assert!(plan["estimated_usd"].is_null());
 }

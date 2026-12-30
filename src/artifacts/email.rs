@@ -223,13 +223,13 @@ fn field(source: &str, raw: &[u8], text: String) -> Field {
 }
 
 fn push_field(builder: &mut ProseBuilder<'_>, field: &Field) -> Result<(), String> {
-    builder.block_break();
+    builder.insert_block_break();
     if !field.text.is_empty() {
         builder
             .push(&field.text, field.span.clone())
             .map_err(|error| error.to_string())?;
     }
-    builder.block_break();
+    builder.insert_block_break();
     Ok(())
 }
 
@@ -349,14 +349,14 @@ fn inspect_html(
     let html = html::Document::parse(&body.text).map_err(|error| error.to_string())?;
     let prose = html.prose();
     part.has_content = !prose.text().trim().is_empty();
-    builder.block_break();
+    builder.insert_block_break();
     let block_starts: std::collections::HashSet<_> =
         prose.blocks().map(|block| block.start).collect();
     // Retain HTML entity/inline evidence for literal MIME bodies; transformed
     // MIME bodies deliberately map to their complete encoded body envelope.
     for (start, character) in prose.text().char_indices() {
         if block_starts.contains(&start) {
-            builder.block_break();
+            builder.insert_block_break();
         }
         let range = start..start + character.len_utf8();
         if let Ok(occurrence) = prose.occurrence(range.clone()) {
@@ -369,10 +369,10 @@ fn inspect_html(
                 .push(&prose.text()[range], body.location(span))
                 .map_err(|error| error.to_string())?;
         } else {
-            builder.separator();
+            builder.insert_separator();
         }
     }
-    builder.block_break();
+    builder.insert_block_break();
     for element in html.structure().elements() {
         if element.is_html("body") {
             part.html_text = Some(nested_field(body, element.text()));

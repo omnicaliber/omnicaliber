@@ -503,6 +503,7 @@ impl Options {
             .iter()
             .find(|g| g.iter().any(|p| p == file.path))
         else {
+            files.report_empty_targets("no pin group for this path");
             return report;
         };
         let mut releases: BTreeMap<String, Vec<String>> = BTreeMap::new();

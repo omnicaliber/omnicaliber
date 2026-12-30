@@ -1,5 +1,5 @@
 //! Compare names in independently selected sections and object declarations.
-use std::{collections::HashSet, ops::Range, sync::Arc};
+use std::{borrow::Cow, collections::HashSet, ops::Range, sync::Arc};
 
 use omnicaliber_core::{
     artifacts::{
@@ -8,12 +8,13 @@ use omnicaliber_core::{
         structured::{Document as Data, StructuredData},
     },
     execution::{
-        Finding, RelatedLocation,
+        ExecutionError, Finding, RelatedLocation,
         linked_source::{
-            Linked, LinkedFile, LinkedFiles, LiteralKind, SourceFile, has_source_facts,
-            matches_member,
+            Linked, LinkedFile, LinkedFiles, LiteralKind, MAX_COMPARISON_FILES, MAX_LINKED_FILES,
+            SourceFile, comparison_overflow, has_source_facts, matches_member,
         },
         rule_executor::PreparedLinkedSource,
+        run_results::{ComparisonSelection, SelectionFailure, TargetSelection},
     },
     finding_management::suppressions::Suppressions,
     formats::Format,
@@ -29,6 +30,10 @@ const ID: &str = "omnicaliber/name-sets";
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Options {
+    /// Maximum members per group and distinct peers per checked file.
+    #[serde(default = "default_max_files")]
+    #[schemars(range(min = 1, max = 64))]
+    max_files: usize,
     comparisons: Vec<Comparison>,
 }
 
@@ -38,6 +43,25 @@ struct Comparison {
     left: Side,
     right: Side,
     relation: Relation,
+    /// Set to false to ignore ASCII case in every component on both sides.
+    #[serde(default = "default_case_sensitive")]
+    case_sensitive: bool,
+}
+
+fn default_max_files() -> usize {
+    MAX_LINKED_FILES
+}
+
+fn default_case_sensitive() -> bool {
+    true
+}
+
+fn comparison_key(name: &[String], case_sensitive: bool) -> Cow<'_, [String]> {
+    if case_sensitive {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(name.iter().map(|part| part.to_ascii_lowercase()).collect())
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
@@ -113,6 +137,7 @@ enum Selector {
 }
 
 struct Scope {
+    case_sensitive: bool,
     file: String,
     allowed: HashSet<Vec<String>>,
     select: Extractor,
@@ -143,7 +168,7 @@ impl Side {
             && matches!(Format::from_path(&self.file), None | Some(Format::Text))
     }
 
-    fn compile(self) -> Result<Scope, String> {
+    fn compile(self, case_sensitive: bool) -> Result<Scope, String> {
         let path = &self.file;
         let leaf = path.rsplit('/').next().unwrap_or_default();
         if path.contains(['?', '[', ']'])
@@ -208,12 +233,16 @@ impl Side {
             }
         };
         Ok(Scope {
+            case_sensitive,
             file: self.file,
             require_match: self.require_match,
             allowed: self
                 .allow_extra
                 .into_iter()
-                .map(|exception| exception.into_name(select.width()))
+                .map(|exception| {
+                    let name = exception.into_name(select.width())?;
+                    Ok::<_, String>(comparison_key(&name, case_sensitive).into_owned())
+                })
                 .collect::<Result<_, _>>()?,
             select,
             label,
@@ -225,15 +254,18 @@ impl Side {
 ///
 /// # Errors
 /// Rejects malformed comparisons and invalid checkout paths.
-pub fn comparison_paths(options: &serde_json::Value) -> Result<Vec<[String; 2]>, String> {
+pub fn comparison_paths(options: &serde_json::Value) -> Result<(usize, Vec<[String; 2]>), String> {
     let mut options: Options =
         serde_json::from_value(options.clone()).map_err(|e| e.to_string())?;
     Definition::validate(&mut options)?;
-    Ok(options
-        .comparisons
-        .into_iter()
-        .map(|pair| [pair.left.file, pair.right.file])
-        .collect())
+    Ok((
+        options.max_files,
+        options
+            .comparisons
+            .into_iter()
+            .map(|pair| [pair.left.file, pair.right.file])
+            .collect(),
+    ))
 }
 
 pub(crate) struct Definition;
@@ -253,8 +285,8 @@ impl RuleDefinition for Definition {
                 rationale: "A registry and its documentation can drift even when they list names in different orders.",
                 fix: "Update either list or allow a deliberate extra on the side where it occurs.",
                 limitations: &[
-                    "Check any member to compare both sets. A path such as `specs/*.md` combines all matching files in that directory. Findings cite the file where the name occurs. The linked file limits of `omnicaliber/sync` apply.",
-                    "Use `equal`, `subset` or `superset` from left to right. Names match exactly. On each side, `allow_extra` accepts strings, arrays of captures or objects with `name` and `reason`.",
+                    "Check any member to compare both sets. A path such as `specs/*.md` combines all matching files in that directory. Findings cite the file where the name occurs. Set `options.max_files` from 1 to 64 (default 32) to bound each group and the distinct peers across comparisons for one checked file.",
+                    "Use `equal`, `subset` or `superset` from left to right. Names match exactly by default. Set `case_sensitive` to false on a comparison to ignore ASCII case in every component, including exceptions. On each side, `allow_extra` accepts strings, arrays of captures or objects with `name` and `reason`.",
                     "An exact path with a pattern and no section can read plain UTF-8 text, including .env.example or an extensionless inventory. This does not expand discovery.",
                     "Compare all regex captures in order per match, optionally under a unique Markdown heading. Use `items_at` or `keys_at` with a JSON Pointer in YAML or JSON. Use `keys` for a named JavaScript, TypeScript or TSX object or Python dictionary. Later writes through a simple alias can make the registry ambiguous. Unresolved keys prevent claims of absence on that side.",
                 ],
@@ -283,14 +315,23 @@ impl RuleDefinition for Definition {
             .collect()
     }
 
+    fn comparison_limit(options: &Options) -> Option<usize> {
+        Some(options.max_files)
+    }
+
     fn validate(options: &mut Options) -> Result<(), String> {
+        if !(1..=MAX_COMPARISON_FILES).contains(&options.max_files) {
+            return Err(format!(
+                "max_files must be between 1 and {MAX_COMPARISON_FILES}"
+            ));
+        }
         if options.comparisons.is_empty() {
             return Err("expected at least one comparison".into());
         }
         for pair in &options.comparisons {
-            if pair.left.clone().compile()?.select.width()
-                != pair.right.clone().compile()?.select.width()
-            {
+            let left = pair.left.clone().compile(pair.case_sensitive)?;
+            let right = pair.right.clone().compile(pair.case_sensitive)?;
+            if left.select.width() != right.select.width() {
                 return Err("both sides must select the same number of components".into());
             }
         }
@@ -300,10 +341,11 @@ impl RuleDefinition for Definition {
         let mut pairs = Vec::new();
         for (index, pair) in options.comparisons.into_iter().enumerate() {
             pairs.push(PreparedPair {
+                limit: options.max_files,
                 index,
                 options: serde_json::to_value(&pair).map_err(|error| error.to_string())?,
-                left: pair.left.compile()?,
-                right: pair.right.compile()?,
+                left: pair.left.compile(pair.case_sensitive)?,
+                right: pair.right.compile(pair.case_sensitive)?,
                 relation: pair.relation,
             });
         }
@@ -316,7 +358,15 @@ impl RuleDefinition for Definition {
                         || matches_member(&pair.right.file, file.path)
                     {
                         matched = true;
+                        let start = report.target_selections.len();
+                        let errors = report.errors.len();
                         compare(file, files, pair, suppressions, &mut report);
+                        for selection in &mut report.target_selections[start..] {
+                            selection.comparison = Some(ComparisonSelection {
+                                index: pair.index,
+                                completed: report.errors.len() == errors,
+                            });
+                        }
                     }
                 }
                 if !matched {
@@ -367,14 +417,14 @@ fn section_body(
 }
 
 impl Scope {
-    fn read(path: &str, files: &dyn LinkedFiles) -> Result<Arc<LinkedFile>, String> {
+    fn read(path: &str, files: &dyn LinkedFiles, limit: usize) -> Result<Arc<LinkedFile>, String> {
         match files.read(path) {
             Linked::Found(link) => Ok(link),
             Linked::Missing => Err("file does not exist".to_owned()),
             Linked::OutsideRoot => Err("file resolves outside the checkout".to_owned()),
             Linked::Unsupported(ext) => Err(format!("unsupported extension {ext}")),
             Linked::Unreadable(reason) => Err(reason),
-            Linked::LimitReached => Err("linked file limit reached".to_owned()),
+            Linked::LimitReached => Err(comparison_overflow(path, limit, "distinct peers")),
         }
     }
 
@@ -484,23 +534,26 @@ impl Scope {
         side: &str,
         report: &mut CheckResult,
     ) -> Inventory {
+        let first_error = report.errors.len();
         let mut inventory = Inventory::default();
         let paths = if self.file.contains('*') {
-            match files.members(&self.file) {
-                Ok(mut paths) if !paths.is_empty() => {
-                    if matches_member(&self.file, file.path)
-                        && !paths.iter().any(|path| path == file.path)
-                    {
-                        paths.push(file.path.to_owned());
-                    }
-                    paths
+            match files.members(&self.file, pair.limit).and_then(|mut paths| {
+                if matches_member(&self.file, file.path)
+                    && !paths.iter().any(|path| path == file.path)
+                {
+                    paths.push(file.path.to_owned());
                 }
+                if paths.len() > pair.limit {
+                    return Err(comparison_overflow(&self.file, pair.limit, "files"));
+                }
+                Ok(paths)
+            }) {
+                Ok(paths) if !paths.is_empty() => paths,
                 result => {
                     let error = result.err().unwrap_or_else(|| "no matching files".into());
                     report
                         .errors
                         .push(format!("{}: {error}", self.label).into());
-                    inventory.incomplete = true;
                     if matches_member(&self.file, file.path) {
                         vec![file.path.to_owned()]
                     } else {
@@ -515,13 +568,12 @@ impl Scope {
             let link = if path == file.path {
                 None
             } else {
-                match Self::read(&path, files) {
+                match Self::read(&path, files, pair.limit) {
                     Ok(link) => Some(link),
                     Err(error) => {
                         report
                             .errors
                             .push(format!("{} ({path}): {error}", self.label).into());
-                        inventory.incomplete = true;
                         continue;
                     }
                 }
@@ -538,46 +590,68 @@ impl Scope {
                     ..Evidence::default()
                 });
             for problem in &evidence.problems {
-                inventory.incomplete = true;
                 report
                     .errors
                     .push(format!("{} ({path}): {problem}", self.label).into());
             }
-            inventory
-                .known
-                .extend(evidence.names.iter().map(|(name, _)| name.clone()));
+            inventory.known.extend(
+                evidence
+                    .names
+                    .iter()
+                    .map(|(name, _)| comparison_key(name, self.case_sensitive).into_owned()),
+            );
             inventory.members.push(Member { link, evidence });
         }
-        if !inventory.incomplete {
-            let selected = inventory.known.len();
-            let selector = format!("comparisons[{}].{side}", pair.index);
-            if self.require_match && selected == 0 {
-                report.errors.push(
-                    format!(
-                        "{selector} ({}): require_match selected 0 names",
-                        self.label
-                    )
-                    .into(),
-                );
-            }
-            report.target_selections.push(
-                omnicaliber_core::execution::run_results::TargetSelection {
-                    rule: omnicaliber_core::rule_id::RuleId::from_static(ID),
-                    selector,
-                    file: Some(self.file.clone()),
-                    selected,
-                    excluded: None,
-                    suppressed: 0,
-                    require_match: self.require_match,
-                    configuration: omnicaliber_core::artifacts::evidence::Snapshot::new(
-                        pair.options.to_string().as_bytes(),
-                    )
-                    .digest()
-                    .to_owned(),
-                },
-            );
-        }
+        inventory.incomplete = report.errors.len() > first_error;
+        self.record_selection(pair, side, &inventory, first_error, report);
         inventory
+    }
+
+    fn record_selection(
+        &self,
+        pair: &PreparedPair,
+        side: &str,
+        inventory: &Inventory,
+        first_error: usize,
+        report: &mut CheckResult,
+    ) {
+        let selector = format!("comparisons[{}].{side}", pair.index);
+        let configuration = omnicaliber_core::artifacts::evidence::Snapshot::new(
+            pair.options.to_string().as_bytes(),
+        )
+        .digest()
+        .to_owned();
+        if let Some(error) = report.errors.get_mut(first_error) {
+            error.selection_failure = Some(Box::new(SelectionFailure::Unavailable {
+                index: pair.index,
+                configuration,
+                selector,
+                file: self.file.clone(),
+            }));
+        } else {
+            let selected = inventory.known.len();
+            let selection = TargetSelection {
+                comparison: None,
+                rule: omnicaliber_core::rule_id::RuleId::from_static(ID),
+                selector,
+                file: Some(self.file.clone()),
+                selected,
+                excluded: None,
+                suppressed: 0,
+                require_match: self.require_match,
+                configuration,
+            };
+            if self.require_match && selected == 0 {
+                report.errors.push(ExecutionError {
+                    selection_failure: Some(Box::new(SelectionFailure::Empty(selection.clone()))),
+                    ..ExecutionError::from(format!(
+                        "{} ({}): require_match selected 0 names",
+                        selection.selector, self.label
+                    ))
+                });
+            }
+            report.target_selections.push(selection);
+        }
     }
 }
 
@@ -604,11 +678,22 @@ impl Member {
 }
 
 struct PreparedPair {
+    limit: usize,
     index: usize,
     left: Scope,
     right: Scope,
     relation: Relation,
     options: serde_json::Value,
+}
+
+fn required_files(left: &Inventory, right: &Inventory) -> usize {
+    let peers = left
+        .members
+        .iter()
+        .chain(&right.members)
+        .filter_map(|member| member.link.as_ref().map(|link| link.path.as_str()))
+        .collect::<HashSet<_>>();
+    peers.len().max(left.members.len()).max(right.members.len())
 }
 
 fn compare(
@@ -620,11 +705,15 @@ fn compare(
 ) {
     let left = pair.left.collect(file, files, pair, "left", report);
     let right = pair.right.collect(file, files, pair, "right", report);
+    let required = required_files(&left, &right);
     let checked = |path: &str| {
         files.checks_separately(path, ID, &|settings| {
-            settings["comparisons"]
-                .as_array()
-                .is_some_and(|pairs| pairs.contains(&pair.options))
+            settings["max_files"]
+                .as_u64()
+                .is_some_and(|limit| limit >= required as u64)
+                && settings["comparisons"]
+                    .as_array()
+                    .is_some_and(|pairs| pairs.contains(&pair.options))
         })
     };
     // The first checked member owns occurrences in files outside the run.
@@ -720,7 +809,8 @@ fn differences(
     mut emit: impl FnMut(Finding),
 ) {
     for (name, span) in &observed.names {
-        if opposite.known.contains(name) || local.allowed.contains(name) {
+        let key = comparison_key(name, local.case_sensitive);
+        if opposite.known.contains(key.as_ref()) || local.allowed.contains(key.as_ref()) {
             continue;
         }
         let display = match name.as_slice() {

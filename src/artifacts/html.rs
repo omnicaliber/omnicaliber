@@ -314,9 +314,9 @@ fn extract(
                 let block = block(&element.tag_name);
                 if excluded(element) {
                     if block {
-                        prose.block_break();
+                        prose.insert_block_break();
                     } else {
-                        prose.separator();
+                        prose.insert_separator();
                     }
                     continue;
                 }
@@ -324,15 +324,15 @@ fn extract(
                 // without ending a sentence.
                 let boundary = !inline(&element.tag_name);
                 if block {
-                    prose.block_break();
+                    prose.insert_block_break();
                 } else if boundary {
-                    prose.separator();
+                    prose.insert_separator();
                 }
                 extract(&element.children, characters, prose, comments)?;
                 if block {
-                    prose.block_break();
+                    prose.insert_block_break();
                 } else if boundary {
-                    prose.separator();
+                    prose.insert_separator();
                 }
             }
             Child::Text(text) => push_text(text, characters, prose)?,
@@ -427,16 +427,16 @@ fn extract_code(
             Child::Element(element) => {
                 let here = code_tag(&element.tag_name);
                 if hidden(element) || (excluded_tag(&element.tag_name) && !here) {
-                    code.separator();
+                    code.insert_separator();
                     continue;
                 }
                 let joined = inline(&element.tag_name);
                 if !joined {
-                    code.separator();
+                    code.insert_separator();
                 }
                 extract_code(&element.children, characters, inside || here, code);
                 if !joined {
-                    code.separator();
+                    code.insert_separator();
                 }
             }
             Child::Text(text) if inside => {
