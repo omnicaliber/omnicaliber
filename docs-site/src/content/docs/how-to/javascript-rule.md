@@ -214,11 +214,6 @@ one document for the next document.
 
 ### Skip comments in source code
 
-<!-- TODO(release:0.23.0): Verify that source comment ranges shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-Use a matching CLI and worker from the same release or [build from `main`](/how-to/build-cli/).
-
 To skip comments, set `"requires": ["source", "comment_spans"]` in the rule manifest.
 Read `document.commentSpans` for the comment ranges in `document.source`.
 Each range includes the comment delimiters. Count positions in UTF-16 code units and exclude the end position.
@@ -390,7 +385,7 @@ See the [three-role example](https://github.com/omnicaliber/omnicaliber/blob/mai
 
 ### Compare values in declarations
 
-Use CLI 0.22.0 and the matching worker package.
+Use CLI 0.23.0 and the matching worker package.
 Set `"requires": ["declarations"]` on each file set that needs declarations.
 Read `member.declarations` during `collect`.
 Use `member.declarationFact(part.evidence, value)` to attach the location of a literal to a fact.

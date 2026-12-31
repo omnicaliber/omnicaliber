@@ -372,11 +372,6 @@ Pass a file from either side to start the comparison.
 With `--rule-coverage`, the text report groups the two selectors under each comparison.
 It counts paths outside all comparison patterns separately.
 
-<!-- TODO(release:0.23.0): Verify that directory checks for exact text pairs and comparison coverage shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks these checks, [build the CLI from `main`](/how-to/build-cli/).
-
 Suppose a comparison names `.nvmrc` and `.tool-versions`.
 A directory scan checks the pair when it finds both files, even without recognized extensions.
 Exclusions still apply.
@@ -785,8 +780,8 @@ Partial results retain valid occurrences. Configuration errors go to standard er
 
 ## Find a case and inspect declarations
 
-For CLI 0.22.0, use the matching Python worker and the
-[tagged file-set example](https://github.com/omnicaliber/omnicaliber/tree/v0.22.0/examples/file-sets).
+For CLI 0.23.0, use the matching Python worker and the
+[tagged file-set example](https://github.com/omnicaliber/omnicaliber/tree/v0.23.0/examples/file-sets).
 Run these commands in `examples/file-sets`.
 
 ```sh

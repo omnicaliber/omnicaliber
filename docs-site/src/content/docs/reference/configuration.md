@@ -144,11 +144,6 @@ omnicaliber check --cache-only --budget budget.json5 --accounting-report lookup.
 
 Stop on exit 2.
 
-<!-- TODO(release:0.23.0): Verify that cache-only failure reasons shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks lookup reasons, [build the CLI from `main`](/how-to/build-cli/).
-
 Read `reason` on stdout even if the CLI could not create the accounting report.
 For example, `{"cache_only":"failed","reason":"pull_failed"}` means the CLI could not open the adapter session.
 Run the access check with the same grant before you conclude that the server denied access.
@@ -156,11 +151,6 @@ On a successful lookup, `reason` is `null`.
 
 The report lists misses and estimated costs by file under `outstanding`.
 A cost of `null` means the price is unknown.
-
-<!-- TODO(release:0.23.0): Verify that shared request estimates shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks `requests`, [build the CLI from `main`](/how-to/build-cli/).
 
 Two identical uncached decisions in one file give `misses: 2` and `requests: 1`.
 If several files share a request, only the first file in label order includes the request and its cost.
@@ -174,11 +164,6 @@ Use a positive `per_request` estimate for each model so the budget blocks reques
 OMNICALIBER_CACHE_PUBLISH=1 omnicaliber check --require-remote --budget zero.json5 --accounting-report publish.json README.md
 ```
 
-<!-- TODO(release:0.23.0): Verify that reader status shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks `reader.status`, [build the CLI from `main`](/how-to/build-cli/).
-
 Use a fresh report path and stop on exit 2.
 Check `reader.status` in `publish.json` even when the budget blocked requests.
 A value of `failed` means a lookup or reader shutdown failed.
@@ -190,11 +175,6 @@ Verify that `publication.status` in `publish.json` is `published` before you all
 For an approved check with model requests, use `--require-remote` to reject local overrides.
 
 #### Publish results from a partial check
-
-<!-- TODO(release:0.23.0): Verify that partial publication shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks this behavior, [build the CLI from `main`](/how-to/build-cli/).
 
 With `OMNICALIBER_CACHE_PUBLISH=1`, an ordinary check can publish valid results and exit 2.
 For example, one rule can finish before another exceeds the budget.
@@ -222,11 +202,6 @@ your version of the CLI does not have. The CLI gives an error for other fields
 that it does not know.
 
 ## Check workflow runtime versions
-
-<!-- TODO(release:0.23.0): Verify that the workflow pin rule shipped. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks `omnicaliber/workflow-pins`, [build the CLI from `main`](/how-to/build-cli/).
 
 To check runtime versions, configure [workflow pins](/reference/rules/#omnicaliberworkflow-pins).
 Run `omnicaliber check .github/workflows` after you change a runtime version.
