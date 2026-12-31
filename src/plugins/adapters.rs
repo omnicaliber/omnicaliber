@@ -241,18 +241,21 @@ impl Host {
         &self,
         rules: &[(&str, &Value)],
         (path, source): (&Path, &str),
-        (prose, front_matter, data): (
+        (prose, front_matter, data, comments): (
             Option<&ProseView>,
             Option<&protocol::FrontMatter>,
             Option<&protocol::ParsedData>,
+            Option<&protocol::DocumentComments>,
         ),
         cancellation: &Cancellation,
         ground: impl Fn(&str, Finding) -> Result<T, String>,
     ) -> Vec<Result<WorkerResult<T>, String>> {
-        let results = match self.document_request(rules, path, source, prose, front_matter, data) {
-            Ok((worker, request)) => self.call_checks(worker, request, cancellation).await,
-            Err(error) => vec![Err(error); rules.len()],
-        };
+        let results =
+            match self.document_request(rules, (path, source), prose, front_matter, data, comments)
+            {
+                Ok((worker, request)) => self.call_checks(worker, request, cancellation).await,
+                Err(error) => vec![Err(error); rules.len()],
+            };
         rules
             .iter()
             .zip(results)
@@ -299,11 +302,11 @@ impl Host {
     fn document_request(
         &self,
         rules: &[(&str, &Value)],
-        path: &Path,
-        source: &str,
+        (path, source): (&Path, &str),
         prose: Option<&ProseView>,
         front_matter: Option<&protocol::FrontMatter>,
         data: Option<&protocol::ParsedData>,
+        comments: Option<&protocol::DocumentComments>,
     ) -> Result<(&Worker, protocol::CheckRequest), String> {
         let (first, _) = rules.first().ok_or("no rules to check")?;
         let worker = self.plugins.rule_worker(first)?;
@@ -314,6 +317,7 @@ impl Host {
         Ok((
             worker,
             protocol::CheckRequest {
+                comment_spans: comments.cloned(),
                 cache_enabled: None,
                 cache_reply: None,
                 operation: protocol::CheckRequestOperation::Check,

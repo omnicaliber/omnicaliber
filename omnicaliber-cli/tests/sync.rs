@@ -2146,6 +2146,174 @@ fn names_in(path: &str) -> serde_json::Value {
 }
 
 #[test]
+fn name_sets_discover_exact_pairs_and_account_for_partial_runs() {
+    use serde_json::json;
+    let id = "omnicaliber/name-sets";
+    let f = Fixture::new("dotfile-pair", "");
+    f.git(&["init", "-q"]);
+    f.write(".nvmrc", "24\n");
+    f.write(".tool-versions", "nodejs 25\n");
+    fs::write(f.0.join(".private"), [0xff]).unwrap();
+    let pair = json!({
+        "left":{"file":".nvmrc","select":{"pattern":"([0-9]+)"},"require_match":true},
+        "relation":"equal",
+        "right":{"file":".tool-versions","select":{"pattern":"nodejs ([0-9]+)"},"require_match":true}
+    });
+    let mut config = json!({"rules":{(id):{"options":{"comparisons":[pair]}}}});
+    let write_config = |config: &serde_json::Value| {
+        f.write("omnicaliber.json", &config.to_string());
+    };
+    let mismatch = || {
+        let out = f.check(&[], &["."]);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{log}");
+        for message in [
+            r#""24" is missing from .tool-versions"#,
+            r#""25" is missing from .nvmrc"#,
+        ] {
+            assert_eq!(log.matches(message).count(), 1, "{log}");
+        }
+    };
+    write_config(&config);
+    f.git(&["add", ".nvmrc", ".tool-versions", "omnicaliber.json"]);
+    mismatch();
+    f.write("nested/placeholder", "");
+    let parent = f.check(&[], &["nested/.."]);
+    assert_eq!(parent.status.code(), Some(1), "{}", text(&parent));
+    f.write("a.md", "alpha");
+    f.write("b.md", "alpha");
+    config["rules"][id]["options"]["comparisons"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"left":names_in("a.md"),"relation":"equal","right":names_in("b.md")}));
+    write_config(&config);
+    mismatch();
+    let args = ["--rule-coverage", "--error-on", "missing-comparison-file"];
+    let full = f.json_with(&args, &["."]);
+    assert!(
+        full["rule_coverage"][id]
+            .get("unstarted_comparisons")
+            .is_none(),
+        "{full}"
+    );
+    let staged = f.check(&["--pre-commit"], &["a.md"]);
+    assert!(staged.status.success(), "{}", text(&staged));
+    f.write(".gitignore", ".nvmrc\n");
+    let out = f.check(&args, &["."]);
+    let log = text(&out);
+    assert!(out.status.success(), "{log}");
+    assert!(
+        log.contains("Comparison 0 (unstarted,")
+            && log.contains(".nvmrc")
+            && log.contains(".tool-versions"),
+        "{log}"
+    );
+    assert!(
+        log.contains("Comparison 1 (completed,")
+            && log.contains("Paths outside all comparison patterns: 1"),
+        "{log}"
+    );
+    f.write(".gitignore", "");
+    config["exclude"] = json!([".tool-versions"]);
+    write_config(&config);
+    let report = f.json_with(&args, &["."]);
+    let row = &report["rule_coverage"][id];
+    let missed = &row["unstarted_comparisons"];
+    assert_eq!(missed.as_array().unwrap().len(), 1, "{report}");
+    assert_eq!(missed[0]["index"], 0);
+    assert_eq!(missed[0]["left"], ".nvmrc");
+    assert_eq!(missed[0]["right"], ".tool-versions");
+    assert_eq!(row["empty"], 1);
+    assert_eq!(row["target_selections"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn name_sets_do_not_open_excluded_peers_through_shared_dotfiles() {
+    use serde_json::json;
+    let id = "omnicaliber/name-sets";
+    let f = Fixture::new("shared-dotfile", "");
+    let pair = |a, b| json!({"left":names_in(a),"relation":"equal","right":names_in(b)});
+    let mut config = json!({
+        "exclude":[".private","private.txt"],
+        "rules":{(id):{"options":{"comparisons":[pair(".a",".b"),pair(".a",".private")]}}}
+    });
+    f.write("omnicaliber.json", &config.to_string());
+    f.write(".a", "alpha");
+    f.write(".b", "beta");
+    fs::write(f.0.join(".private"), [0xff]).unwrap();
+    let out = f.check(&["--rule-coverage"], &["."]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("Comparison 0 (completed,") && log.contains("Comparison 1 (unstarted,"),
+        "{log}"
+    );
+    config["rules"][id]["options"]["comparisons"]
+        .as_array_mut()
+        .unwrap()
+        .push(pair(".b", "private.txt"));
+    fs::write(f.0.join("private.txt"), [0xff]).unwrap();
+    f.write("omnicaliber.json", &config.to_string());
+    let out = f.check(&[], &["."]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert!(
+        text(&out).contains("cannot start name-sets comparison"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn name_sets_use_the_same_directory_pairs_in_focused_override_audits() {
+    use serde_json::json;
+    let f = Fixture::new("dotfile-override", "");
+    f.write("omnicaliber.json", &json!({
+        "overrides":[{"files":[".a"],"rules":{"omnicaliber/name-sets":{"options":{"comparisons":[
+            {"left":names_in(".a"),"relation":"equal","right":names_in(".b")}
+        ]}}}}]
+    }).to_string());
+    f.write(".a", "alpha");
+    f.write(".b", "beta");
+    f.write("README.md", "alpha");
+    let args = ["--error-on=unmatched-override"];
+    let full = f.check(&args, &["."]);
+    assert_eq!(full.status.code(), Some(1), "{}", text(&full));
+    let focused = f.check(&args, &["README.md"]);
+    assert!(focused.status.success(), "{}", text(&focused));
+}
+
+#[test]
+fn name_sets_distinguish_overrides_with_the_same_comparison_index() {
+    use serde_json::json;
+    let id = "omnicaliber/name-sets";
+    let f = Fixture::new("coverage-override", "");
+    let rules = |a, b| {
+        json!({(id):{"options":{"comparisons":[
+            {"left":names_in(a),"relation":"equal","right":names_in(b)}
+        ]}}})
+    };
+    f.write(
+        "omnicaliber.json",
+        &json!({
+            "rules":rules(".first", ".second"),
+            "overrides":[{"files":["a.md"],"rules":rules("a.md", "b.md")}]
+        })
+        .to_string(),
+    );
+    for path in ["a.md", "b.md", "other.md"] {
+        f.write(path, "nothing");
+    }
+    let report = f.json_with(&["--rule-coverage"], &["a.md", "other.md"]);
+    let row = &report["rule_coverage"][id];
+    let missed = &row["unstarted_comparisons"][0];
+    let started = &row["target_selections"][0];
+    assert_eq!(missed["index"], 0, "{report}");
+    assert_eq!(missed["left"], ".first");
+    assert_ne!(missed["configuration"], started["configuration"]);
+    assert_eq!(started["selected"], 0, "{report}");
+}
+
+#[test]
 fn name_sets_coverage_counts_only_files_that_trigger_comparisons() {
     let f = names_fixture("coverage", names_in("a.md"), names_in("b.md"), "equal");
     f.git(&["init", "-q"]);

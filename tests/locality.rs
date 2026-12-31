@@ -73,6 +73,7 @@ fn rules_that_depend_on_other_files_declare_project() {
             "omnicaliber/unused-suppression",
             "omnicaliber/valid-adr-replacement",
             "omnicaliber/version-pins",
+            "omnicaliber/workflow-pins",
         ]
     );
 }

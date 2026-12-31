@@ -2115,7 +2115,7 @@
     "limitations": [
       "Check any member to compare both sets. A path such as `specs/*.md` combines all matching files in that directory. Findings cite the file where the name occurs. Set `options.max_files` from 1 to 64 (default 32) to bound each group and the distinct peers across comparisons for one checked file.",
       "Use `equal`, `subset` or `superset` from left to right. Names match exactly by default. Set `case_sensitive` to false on a comparison to ignore ASCII case in every component, including exceptions. On each side, `allow_extra` accepts strings, arrays of captures or objects with `name` and `reason`.",
-      "An exact path with a pattern and no section can read plain UTF-8 text, including .env.example or an extensionless inventory. This does not expand discovery.",
+      "An exact path with a pattern and no section can read plain UTF-8 text, including .env.example or an extensionless inventory. Name either file explicitly to start the comparison when discovery skips it.",
       "Compare all regex captures in order per match, optionally under a unique Markdown heading. Use `items_at` or `keys_at` with a JSON Pointer in YAML or JSON. Use `keys` for a named JavaScript, TypeScript or TSX object or Python dictionary. Later writes through a simple alias can make the registry ambiguous. Unresolved keys prevent claims of absence on that side."
     ],
     "locality": "project",
@@ -3871,6 +3871,83 @@
     "severity": "error",
     "suite": "engineering",
     "summary": "OmniCaliber release pins in one group disagree.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "linked-source",
+    "asynchronous": false,
+    "attribution": "OmniCaliber",
+    "availability": {
+      "available": true
+    },
+    "fix": "Set each selected input to the project version. To check Bun against .tool-versions, use\n{\"rules\":{\"omnicaliber/workflow-pins\":{\"enabled\":true,\"options\":{\"pins\":[{\"action\":\"oven-sh/setup-bun\",\"input\":\"bun-version\",\"file\":\".tool-versions\",\"tool\":\"bun\"}]}}}}\nRun `omnicaliber check .github/workflows` to check the workflows against the pin.",
+    "fix_safety": null,
+    "id": "omnicaliber/workflow-pins",
+    "limitations": [
+      "Checks explicit inputs in YAML steps and jobs.*.steps. A step without the input makes no declaration.",
+      "Omit tool for a file containing just one X.Y.Z release. Expressions and version ranges leave the check incomplete."
+    ],
+    "locality": "project",
+    "maintainer": "OmniCaliber",
+    "maturity": "preview",
+    "on_by_default": false,
+    "options_schema": {
+      "$defs": {
+        "Pin": {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "description": "Action repository without the revision, such as oven-sh/setup-bun.",
+              "type": "string"
+            },
+            "file": {
+              "description": "Exact checkout path to a text file containing one X.Y.Z version.",
+              "type": "string"
+            },
+            "input": {
+              "description": "Input name under the step's with mapping.",
+              "type": "string"
+            },
+            "tool": {
+              "description": "Select a tool from a .tool-versions file instead of reading the entire value.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "action",
+            "input",
+            "file"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "pins": {
+          "description": "Each action and input pair has one authoritative project pin.",
+          "items": {
+            "$ref": "#/$defs/Pin"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "pins"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "One job can run an older runtime even when every other job agrees.",
+    "semantics": "1",
+    "services": [],
+    "severity": "error",
+    "suite": "engineering",
+    "summary": "A workflow action input differs from the project runtime pin.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   }

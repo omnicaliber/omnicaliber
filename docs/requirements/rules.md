@@ -531,6 +531,61 @@ Implementation: [registry](../../src/registry.rs),
 [unslop suite](../../rules-unslop/src/lib.rs).
 Tests: [registry contracts](../../tests/registry.rs).
 
+### Workflow runtime pins
+
+Enable [`omnicaliber/workflow-pins`](../../rules-engineering/src/workflow_pins.rs)
+in the engineering suite to compare each explicit action input with a
+project version. The [Bun example](../../examples/name-sets/README.md#check-each-workflow-runtime)
+shows how to allow one job to use an older runtime.
+
+Follow [Renovate's uses-with selection](https://docs.renovatebot.com/modules/manager/github-actions/)
+by pairing the action with its input. In each input the host reads as YAML, including with `--format yaml`, visit
+`jobs.*.steps` and top-level `steps`. Match `uses: owner/action@ref` against
+the configured action without its revision. Compare action and input names
+without regard to ASCII case. Select only the named key under that step's
+`with`. A comment, another action or a missing input creates no obligation.
+A minimum count per file would reject unrelated workflows and still miss
+a second declaration when the first one matches.
+
+Each entry in `options.pins` names a unique action and input pair and an
+exact checkout-relative text file. Use the linked reader's limit of 32
+entries. Check the workflow to start the comparison. Checking only the
+version file does not discover workflows. Read the trimmed file as one
+version, or set `tool` to select one case-sensitive tool row. Split rows
+on whitespace after removing comments that start with `#`. Require one
+matching row with one version. Missing, unreadable or ambiguous evidence
+leaves the comparison incomplete.
+
+Require an exact numeric `X.Y.Z` on both sides, without leading zeros
+in a component. Decode YAML quotes before comparing. Follow the focus on
+structured differences in [SelfStarter](https://www.usenix.org/conference/nsdi20/presentation/kakarla),
+but use the configured version instead of inferring outliers. Every job
+could be wrong. Set equality would also accept two conflicting versions
+if both sides contained both values.
+
+Like [actionlint](https://github.com/rhysd/actionlint/blob/main/docs/checks.md),
+distinguish expressions from literal inputs. Even a well-typed expression
+cannot establish the runtime version without its evaluation context.
+Report a failed check at each undecodable input, including expressions,
+ranges and non-string values. Keep findings for other inputs. A regex
+capture alone would discard the evidence needed to report this failure.
+
+Report one error per mismatch at the YAML value and cite the project
+version. Grouping by release as in the installer rule would tie unrelated
+exceptions together. [Snyk IaC](https://docs.snyk.io/developer-tools/snyk-cli/scan-and-maintain-projects-using-the-cli/snyk-cli-for-iac/iac-ignores-using-the-.snyk-policy-file)
+can narrow an ignore to a resource. Keep that precision with
+[ESLint-style line directives and unused checks](https://eslint.org/docs/latest/use/configure/rules)
+so the exception travels with the step. A line directive covers every mismatch
+for that rule on the target line. Put declarations on separate lines to
+exempt them independently.
+Suppress only findings. A corrected value leaves its directive unused.
+
+These comparisons describe design precedents. The network configurations
+in the SelfStarter study and the resources in Snyk's documentation give
+no measure of recall for workflow pins. The
+[CLI tests](../../omnicaliber-cli/tests/version_pins.rs) exercise the
+workflow cases directly.
+
 ### OmniCaliber release pins
 
 The [version pin rule](../../rules-engineering/src/version_pins.rs) is an
@@ -2045,6 +2100,11 @@ Both suites accept a single `stop` object. A project case can also use a
 nonempty array of these objects under `stop`. Each entry asserts one
 interruption. The same rule can appear more than once.
 
+If a plugin case supplies an array, the loader shall report the error at
+`cases[i].stop`, even for one entry. It shall explain that a plugin case
+accepts one object and only project tests accept an array. Keep the case
+name, rule and [suite load error details](#rule-testing-harness-for-plugin-authors).
+
 Pair each expectation with a distinct interruption in any order. Require
 a pairing that covers both lists. For example, when both name selectors
 miss, use `comparisons[0].left` and `comparisons[0].right` as separate
@@ -2134,6 +2194,16 @@ in the stopped case requires zero surviving findings. The underlying
 The following comparisons concern the assertions above. They describe
 published behavior. We did not run the other tools against these fixtures.
 
+- [Ajv](https://ajv.js.org/api.html#error-objects) points to the invalid
+  value in the input. [AWS Step Functions](https://docs.aws.amazon.com/step-functions/latest/apireference/API_ValidateStateMachineDefinitionDiagnostic.html)
+  can include a state name and field in a diagnostic. We use the field
+  path to locate the edit and the case name to identify the test.
+  Pointing to `stop[0]` would blame a valid object for the enclosing array.
+- [Becker and colleagues](https://doi.org/10.1145/3344429.3372508)
+  review guidance on suggesting corrections only when the fix is clear.
+  We name the suite that accepts arrays. Telling authors to remove the
+  brackets works for one object but leaves two objects without a valid
+  container. The review does not measure how this hint affects suite authors.
 - [Kyverno policy reports](https://main.kyverno.io/docs/guides/reports/)
   separate pass, skip, fail, warn and error. We keep intentional exclusion
   distinct from success. A generic skip would let a wrong format pass the
@@ -3597,6 +3667,19 @@ shall send one response for each rule, in order, as it finishes.
 | `front_matter` | The decoded frontmatter and its locations, for rules that require `front_matter`.                                       |
 | `snapshot`     | The digest and length of the source bytes.                                                                              |
 
+- A document rule may add `comment_spans` to `requires` alongside `source`.
+  The host shall reuse [comment extraction](#code-comment-extraction) and send
+  `comment_spans` with `supported`, `spans`, and `errors`. Without a comment
+  extractor the host shall set `supported` to false and send empty arrays.
+  A supported file with no comments shall have `supported` set to true.
+- Each entry shall carry the whole comment's half-open UTF-8 byte `span`,
+  including delimiters, in source order. Adjacent standalone line comments
+  can share one span. The host shall copy the extractor's `documentation`,
+  optional `context` range and `context_complete` flag. Context may cover a
+  nearby statement or enclosing function. It doesn't establish ownership.
+- A partial parse shall preserve usable ranges and errors. The host shall
+  report the errors alongside findings even when the worker omits them.
+  Invalid adapter output shall fail the check.
 - The host shall not resolve symbolic links in `path`, because the name that the
   user gave is what a naming rule checks. A path that isn't valid UTF-8 shall fail
   the rule.
@@ -5948,9 +6031,27 @@ selection. See the [environment sample](../../examples/name-sets/README.md#compa
 
 Keep the usual source reader for recognized source paths. Require a
 supported format for wildcards, headings, declarations and structured
-selectors. Naming a sample grants no access to its siblings. Directory
-and glob discovery still omit unrecognized paths, including local `.env`
-files. Checking a discovered TypeScript member can still read the sample.
+selectors. Naming a sample grants no access to its siblings. Checking a discovered
+TypeScript member can read the sample without adding it to discovery.
+
+When neither side has a known format, a directory check can miss the
+whole comparison. For example, `.nvmrc` can pin Node 24 while
+`.tool-versions` pins Node 25. Start the comparison when the same directory
+walk finds both exact text paths after ignores, exclusions and baseline
+filters. Only a member where the comparison applies can start it.
+If a shared path would also start another such pair outside the walk,
+check the other member instead. Report a discovery error when neither
+member can safely start the comparison.
+Keep globs, staged lists and explicit format overrides outside this
+exception. A format override could send a private file to other rules.
+
+[ESLint](https://eslint.org/docs/latest/use/configure/configuration-files)
+lets configuration select extensionless files by pattern. Follow its
+explicit selection, but require exact names here because a pattern can
+also match credentials. Like [IntelliJ IDEA inspection scopes](https://www.jetbrains.com/help/idea/configuring-scopes-and-file-colors.html),
+respect the user's choice of files. Scanning the checkout for missing
+members would turn a staged check into a project check. Neither guide
+specifies when two files should trigger one comparison.
 
 For an explicitly checked file, a named [CLI format](cli.md#unknown-extensions)
 or a [custom format](#custom-formats) takes precedence over the fallback.

@@ -176,6 +176,279 @@ fi
 }
 
 #[cfg(unix)]
+fn install_cache_adapter(root: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = root.join("adapter");
+    std::fs::write(
+        &path,
+        r#"#!/usr/bin/env python3
+import json, shutil, sqlite3, sys
+from pathlib import Path
+
+operation, name, directory = sys.argv[1:]
+cache = Path(directory) / "cache"
+remote = Path("remote.json")
+rows = json.loads(remote.read_text()) if remote.exists() else {}
+views = Path("remote-views")
+if operation == "pull":
+    cache.mkdir()
+    if Path("invalid").exists():
+        rows = {k: v for k, v in rows.items() if v["answers"]["field-name"] == 0.49}
+        for row in rows.values():
+            row["answers"]["field-name"] = 1.5
+    if views.exists():
+        shutil.copytree(views, cache / "views")
+    print("ready", flush=True)
+    for line in sys.stdin:
+        print(json.dumps([[k, rows.get(k)] for k in json.loads(line)]), flush=True)
+    sys.exit(int(Path("fail-shutdown").exists()))
+elif operation == "publish":
+    with sqlite3.connect(cache / "decisions.sqlite3") as db:
+        staged = dict(db.execute("SELECT key,value FROM decisions_v1"))
+    inserted = len(staged.keys() - rows.keys())
+    rows.update({key: json.loads(value) for key, value in staged.items()})
+    remote.write_text(json.dumps(rows))
+    shutil.copytree(cache / "views", views, dirs_exist_ok=True)
+    print(json.dumps(dict(inserted=inserted, existing=len(staged)-inserted)))
+else:
+    sys.exit(1)
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+async fn check_member_names(
+    mut command: tokio::process::Command,
+    listener: &tokio::net::TcpListener,
+    expected: &[&str],
+) -> Output {
+    use serde_json::json;
+    use tokio::{
+        io::AsyncWriteExt,
+        time::{Duration, timeout},
+    };
+
+    let mut calls = Vec::new();
+    let serve = async {
+        loop {
+            let (mut stream, request) = read_decision_request(listener).await;
+            let field = request["state"]["name"].as_str().unwrap();
+            calls.push(field.to_owned());
+            let (status, score) = match field {
+                "first" => ("200 OK", 0.95),
+                "second" => ("200 OK", 0.49),
+                "third" => ("400 Bad Request", 0.0),
+                _ => panic!("unexpected field {field}"),
+            };
+            let body = json!({"answers":{"field-name":{"type":"noul","noul":score}}}).to_string();
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        }
+    };
+    let output = timeout(Duration::from_secs(20), async {
+        tokio::select! { result = command.output() => result, () = serve => unreachable!() }
+    })
+    .await
+    .unwrap();
+    let output = output.unwrap();
+    calls.sort();
+    assert_eq!(calls, expected);
+    output
+}
+
+#[cfg(unix)]
+fn assert_partial_members(output: &Output, invalid: bool) {
+    use serde_json::Value;
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let run: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(run["completion"], "partial", "{run}");
+    let item = &run["artifacts"][0];
+    assert_eq!(item["findings"][0]["confidence"], 0.95, "{item}");
+    let failures = item["failures"].as_array().unwrap();
+    if invalid {
+        assert!(
+            item["failures"]
+                .to_string()
+                .contains("invalid decision cache entry"),
+            "{item}"
+        );
+    } else {
+        assert!(
+            failures
+                .iter()
+                .any(|f| f["status"] == "inconclusive" && f["detail"] == "score 0.490"),
+            "{item}"
+        );
+    }
+    assert!(
+        failures
+            .iter()
+            .any(|f| f["status"] == "failed" && f["message"].as_str().unwrap().contains("400")),
+        "{item}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn partial_checks_reuse_decisions_and_views() {
+    use serde_json::{Value, json};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let adapter = install_cache_adapter(root);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/decisions", listener.local_addr().unwrap());
+    let policy = json!({"cache":{"remote":"ci"},
+        "decisions":{"endpoint":endpoint,"model":"typesafe/jev-latest","max_retries":0},
+        "rules":{"omnicaliber/member-names":{}, "omnicaliber/no-em-dash":{}}});
+    let budget = json!({"source":"mock","budget_usd":5,"models":{"typesafe/jev-latest":{
+        "per_request":1,"input_per_million":0,"output_per_million":0,"bytes_per_token":4,"output_tokens":0}}});
+    std::fs::write(root.join("omnicaliber.json"), policy.to_string()).unwrap();
+    std::fs::write(root.join("budget.json"), budget.to_string()).unwrap();
+    std::fs::write(root.join("note.md"), "Some text.").unwrap();
+    std::fs::write(
+        root.join("item.rs"),
+        "pub struct Item { pub first: u8, pub second: u8, pub third: u8 }",
+    )
+    .unwrap();
+
+    for (mode, hits) in [
+        ("local", 0),
+        ("local", 2),
+        ("shutdown", 0),
+        ("remote", 0),
+        ("remote", 2),
+        ("invalid", 0),
+    ] {
+        let local = mode == "local";
+        if mode == "shutdown" {
+            std::fs::write(root.join("fail-shutdown"), "").unwrap();
+        }
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command
+            .current_dir(root)
+            .env_remove("OMNICALIBER_CACHE_DIR")
+            .env_remove("OMNICALIBER_CACHE_NAMESPACE")
+            .env("OMNICALIBER_CACHE_ADAPTER", &adapter)
+            .env("OMNICALIBER_CACHE_PUBLISH", "1")
+            .env("OPENROUTER_API_KEY", "mock")
+            .args([
+                "check",
+                "--no-env-file",
+                "--budget",
+                "budget.json",
+                "--accounting-report",
+                "report.json",
+                "--output-format",
+                "json",
+                "item.rs",
+                "note.md",
+            ])
+            .kill_on_drop(true);
+        if local {
+            command.args(["--cache-dir", "local"]);
+        } else {
+            command.arg("--require-remote");
+        }
+        let expected: &[&str] = if mode == "invalid" {
+            std::fs::write(root.join("invalid"), "").unwrap();
+            &["first", "third"]
+        } else {
+            &["first", "second", "third"][hits..]
+        };
+        let output = check_member_names(command, &listener, expected).await;
+        let report: Value =
+            serde_json::from_slice(&std::fs::read(root.join("report.json")).unwrap()).unwrap();
+        assert_partial_members(&output, mode == "invalid");
+        if mode == "invalid" {
+            assert_eq!(report["publication"]["status"], "skipped");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("remote cache lookup failed"));
+            continue;
+        }
+        assert_eq!(report["entries"].as_array().unwrap().len(), 3 - hits);
+        assert_eq!(report["cache_savings"]["hits"], hits);
+        assert_eq!(report["cache_savings"]["misses"], 3 - hits);
+        assert_eq!(report["view_cache"]["hits"].as_u64().unwrap() > 0, hits > 0);
+        if mode == "shutdown" {
+            assert_eq!(report["publication"]["status"], "skipped");
+            assert!(!root.join("remote.json").exists());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("remote cache lookup failed"));
+            std::fs::remove_file(root.join("fail-shutdown")).unwrap();
+        } else if !local {
+            assert_eq!(
+                report["publication"],
+                json!({"status":"published","inserted":2-hits,"existing":0})
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+fn check_access_and_lookup(root: &std::path::Path, run: impl Fn(&[&str], &str, &str) -> Output) {
+    let reader = run(&["--cache-access", "reader"], "0", "");
+    assert!(reader.status.success(), "{:?}", reader.stderr);
+    for (code, reason) in [("10", "denied"), ("11", "connectivity"), ("0", "unknown")] {
+        let failed = run(&["--cache-access", "publisher"], code, "");
+        assert_eq!(failed.status.code(), Some(2));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&failed.stdout).unwrap()["reason"],
+            reason
+        );
+    }
+    let budget = workspace_root().join("examples/budget.json5");
+    let lookup = [
+        "--cache-only",
+        "--budget",
+        budget.to_str().unwrap(),
+        "--accounting-report",
+        "lookup.json",
+        "note.md",
+    ];
+    let failed = run(&lookup, "pull", "");
+    assert_eq!(failed.status.code(), Some(2));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&failed.stdout).unwrap(),
+        serde_json::json!({"cache_only":"failed","reason":"pull_failed"})
+    );
+    assert!(!root.join("lookup.json").exists());
+    let mut bypass = lookup.to_vec();
+    bypass.push("--no-cache");
+    let mut bad_report = lookup;
+    bad_report[4] = ".";
+    let mut collision = lookup;
+    collision[4] = "note.md";
+    for (options, code, reason) in [
+        (bypass.as_slice(), "0", "remote_bypassed"),
+        (&bad_report, "0", "report_failed"),
+        (&collision, "0", "report_failed"),
+        (&lookup, "policy", "check_failed"),
+        (&lookup, "shutdown", "lookup_failed"),
+    ] {
+        let rejected = run(options, code, "");
+        assert_eq!(rejected.status.code(), Some(2), "{reason}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&rejected.stdout).unwrap(),
+            serde_json::json!({"cache_only":"failed","reason":reason})
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(root.join("note.md")).unwrap(),
+        "private text"
+    );
+    let complete = run(&lookup, "0", "");
+    assert!(complete.status.success(), "{:?}", complete.stderr);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&complete.stdout).unwrap(),
+        serde_json::json!({"cache_only":"complete","reason":null})
+    );
+}
+
+#[cfg(unix)]
 #[test]
 fn remote_cache_automation_uses_only_protocol_data() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -195,7 +468,10 @@ echo 'secret, error!' >&2
 case "$1" in
 probe-reader) echo allowed ;;
 probe-publisher) exit "$CODE" ;;
-pull) mkdir "$3/cache"; echo ready; cat >/dev/null ;;
+pull)
+    [ "$CODE" != pull ] || exit 1
+    mkdir "$3/cache"; echo ready; cat >/dev/null
+    [ "$CODE" != shutdown ] || exit 1 ;;
 publish) printf '%s' "$REPLY"; exit "$CODE" ;;
 esac
 "#,
@@ -203,8 +479,15 @@ esac
     .unwrap();
     std::fs::set_permissions(&adapter, std::fs::Permissions::from_mode(0o700)).unwrap();
     let run = |args: &[&str], code: &str, reply: &str| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        if code == "policy" {
+            command.env(
+                "OMNICALIBER_PLUGIN_POLICY",
+                root.join("secret-missing.json"),
+            );
+        }
         let output = run_with_input(
-            tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            command
                 .current_dir(root)
                 .env_remove("OMNICALIBER_CACHE_DIR")
                 .env_remove("OMNICALIBER_CACHE_NAMESPACE")
@@ -219,16 +502,7 @@ esac
         assert!(!String::from_utf8_lossy(&output.stderr).contains("secret"));
         output
     };
-    let reader = run(&["--cache-access", "reader"], "0", "");
-    assert!(reader.status.success(), "{:?}", reader.stderr);
-    for (code, reason) in [("10", "denied"), ("11", "connectivity"), ("0", "unknown")] {
-        let failed = run(&["--cache-access", "publisher"], code, "");
-        assert_eq!(failed.status.code(), Some(2));
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&failed.stdout).unwrap()["reason"],
-            reason
-        );
-    }
+    check_access_and_lookup(root, run);
     let budget = workspace_root().join("examples/budget.json5");
     for (code, reply, status) in [
         ("0", r#"{"inserted":0,"existing":0}"#, "published"),
@@ -257,6 +531,7 @@ esac
         );
         let json: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join("report.json")).unwrap()).unwrap();
+        assert_eq!(json["reader"]["status"], "complete");
         assert_eq!(json["publication"]["status"], status);
         assert_eq!(json["entries"], serde_json::json!([]));
         if status == "published" {
@@ -1144,6 +1419,36 @@ fn baseline_generation_respects_suppressions_and_aggregate_evidence() {
     std::fs::write(directory.join("input.md"), "old—prose").unwrap();
     assert_eq!(invoke("--baseline").status.code(), Some(0));
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn plugin_suite_rejects_stop_arrays_at_the_field() {
+    use serde_json::json;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let rule = "team/check";
+    let stop = |reason| json!({"rule": rule, "status": "failed", "reason_contains": reason});
+    for stops in [json!([stop("left")]), json!([stop("left"), stop("right")])] {
+        let suite = json!({"config": "policy.json", "cases": [{
+            "rule": rule, "name": "bad headers", "format": "json", "text": "{}", "stop": stops
+        }]});
+        std::fs::write(root.join("cases.json"), suite.to_string()).unwrap();
+        let output = command_output(root, &["plugin", "test-suite", "cases.json"], 2);
+        let error = String::from_utf8(output.stderr).unwrap();
+        for detail in [
+            "cases.json",
+            "bad headers",
+            rule,
+            "cases[0].stop:",
+            "one stop object for a plugin case",
+            "project tests accept a stop array",
+            "line 1 column",
+        ] {
+            assert!(error.contains(detail), "{error}");
+        }
+        assert!(!error.contains("expected a string"), "{error}");
+    }
 }
 
 #[test]
@@ -5131,6 +5436,15 @@ fn preferred_terms_fixes_markdown_and_html_and_rechecks() {
 async fn decision_request(
     listener: &tokio::net::TcpListener,
 ) -> tokio::io::BufReader<tokio::net::TcpStream> {
+    read_decision_request(listener).await.0
+}
+
+async fn read_decision_request(
+    listener: &tokio::net::TcpListener,
+) -> (
+    tokio::io::BufReader<tokio::net::TcpStream>,
+    serde_json::Value,
+) {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
     let (socket, _) = listener.accept().await.unwrap();
     let mut stream = BufReader::new(socket);
@@ -5147,11 +5461,9 @@ async fn decision_request(
     }
     let mut body = vec![0; size.unwrap()];
     stream.read_exact(&mut body).await.unwrap();
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&body).unwrap()["model"],
-        "typesafe/jev-latest"
-    );
-    stream
+    let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(request["model"], "typesafe/jev-latest");
+    (stream, request)
 }
 
 #[tokio::test]

@@ -93,7 +93,7 @@ impl Stored {
 }
 
 /// An exact answer from a trusted host. Only probabilities can enter snapshots.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct RemoteDecision {
     created: i64,
     expires: i64,
@@ -102,7 +102,7 @@ pub struct RemoteDecision {
     payload: RemotePayload,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum RemotePayload {
     Probabilities {
@@ -123,7 +123,7 @@ enum RemotePayload {
 
 type LookupFuture =
     std::pin::Pin<Box<dyn Future<Output = Result<Option<RemoteDecision>, String>> + Send>>;
-type Lookup = Arc<dyn Fn(String) -> LookupFuture + Send + Sync>;
+type Fetch = Arc<dyn Fn(String) -> LookupFuture + Send + Sync>;
 
 impl RemoteDecision {
     fn checked(self, namespace: &str, sharing: Sharing) -> Result<Stored, String> {
@@ -226,7 +226,7 @@ pub struct DecisionCache {
     ttl: i64,
     pub(crate) trace: Option<Arc<crate::decision_trace::Trace>>,
     metrics: Arc<std::sync::Mutex<Metrics>>,
-    remote: Option<Lookup>,
+    remote: Option<adapter::Lookup>,
     memory: Cache<String, Stored>,
     clock: Arc<dyn Fn() -> Result<i64, String> + Send + Sync>,
 }
@@ -309,13 +309,15 @@ impl DecisionCache {
     /// Ask the host for eligible decisions missing from the run's scratch store.
     /// Only a confirmed miss or an expired answer permits a provider request.
     #[must_use]
-    pub fn with_remote_lookup<F, Fut>(mut self, lookup: F) -> Self
-    where
-        F: Fn(String) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Result<Option<RemoteDecision>, String>> + Send + 'static,
-    {
-        self.remote = Some(Arc::new(move |key| Box::pin(lookup(key))));
+    pub fn with_remote_lookup(mut self, lookup: adapter::Lookup) -> Self {
+        self.remote = Some(lookup);
         self
+    }
+
+    pub(crate) fn reject_hit(&self) {
+        if let Some(remote) = &self.remote {
+            remote.reject();
+        }
     }
 
     async fn read_for_lookup(
@@ -331,13 +333,15 @@ impl DecisionCache {
         {
             return Ok((Some(stored), "disk_hit"));
         }
-        let row = remote(key)
+        let row = (remote.fetch)(key)
             .await?
             .map(|row| row.checked(&self.namespace, sharing))
-            .transpose()?;
+            .transpose()
+            .inspect_err(|_| remote.reject())?;
         if let Some(stored) = &row
             && stored.created > (self.clock)()?
         {
+            remote.reject();
             return Err("remote decision has a future timestamp".into());
         }
         Ok((row, "remote_hit"))
@@ -495,6 +499,7 @@ impl DecisionCache {
         match result {
             Cached::Decisions(answer) => Ok((answer, hit)),
             Cached::Detection { .. } | Cached::Localization { .. } => {
+                self.reject_hit();
                 Err("invalid decision cache result type".into())
             }
         }
@@ -733,7 +738,7 @@ mod tests {
             Arc::new(|| Ok(100)),
         )
         .await?
-        .with_remote_lookup(move |key| {
+        .with_remote_lookup(adapter::Lookup::new(move |key| {
             counter.fetch_add(1, Ordering::SeqCst);
             async move {
                 let mut row = RemoteDecision {
@@ -750,6 +755,13 @@ mod tests {
                     },
                 };
                 match key.as_str() {
+                    "wrong-type" => {
+                        row.payload = RemotePayload::Localization {
+                            remote_namespace: digest(b"scope"),
+                            model: "test".into(),
+                            localization: serde_json::json!({}),
+                        };
+                    }
                     "unknown" => return Err("unavailable".into()),
                     "future" => row.created = 101,
                     "expired" => row.expires = 100,
@@ -759,7 +771,7 @@ mod tests {
                 }
                 Ok(Some(row))
             }
-        });
+        }));
         let calls = AtomicU32::new(0);
         let context = RequestContext::new("test", "test");
         let run = |key: &str, sharing| {
@@ -779,6 +791,10 @@ mod tests {
         }
         assert_eq!(lookups.load(Ordering::SeqCst), 1);
         assert!(cache.read("hit".into()).await?.is_none());
+        let remote = cache.remote.as_ref().ok_or("missing lookup")?;
+        assert!(!remote.rejected.load(Ordering::Relaxed));
+        assert!(run("wrong-type", Sharing::RemoteOnly).await.is_err());
+        assert!(remote.rejected.load(Ordering::Relaxed));
         for key in ["unknown", "invalid", "future"] {
             assert!(run(key, Sharing::SnapshotAndRemote).await.is_err());
         }
@@ -800,7 +816,7 @@ mod tests {
                 .is_none()
         );
         assert_eq!(calls.load(Ordering::SeqCst), 4);
-        assert_eq!(lookups.load(Ordering::SeqCst), 7);
+        assert_eq!(lookups.load(Ordering::SeqCst), 8);
         Ok(())
     }
 

@@ -72,8 +72,37 @@ pub fn append(
             let _ = suppressions.suppressed(document, rule, *offset);
         }
     }
+    emit(
+        findings,
+        document,
+        suppressions,
+        &active,
+        bare_unjudged,
+        true,
+    );
+}
+
+/// A stage that sees only some uses can judge named directives for its
+/// completed rules. It cannot safely delete the comment.
+pub(crate) fn append_scoped(
+    findings: &mut Vec<Finding>,
+    document: &(impl TextSource + ?Sized),
+    suppressions: &Suppressions,
+    active: &HashSet<&str>,
+) {
+    emit(findings, document, suppressions, active, true, false);
+}
+
+fn emit(
+    findings: &mut Vec<Finding>,
+    document: &(impl TextSource + ?Sized),
+    suppressions: &Suppressions,
+    active: &HashSet<&str>,
+    bare_unjudged: bool,
+    allow_fix: bool,
+) {
     let source = document.source();
-    for unused in suppressions.unused(&active) {
+    for unused in suppressions.unused(active) {
         if bare_unjudged && unused.dead_rules.is_empty() {
             continue;
         }
@@ -83,8 +112,7 @@ pub fn append(
         if suppressions.suppressed_explicitly(document, ID, unused.span.start) {
             continue;
         }
-        let fix = unused
-            .whole
+        let fix = (allow_fix && unused.whole)
             .then(|| deletion_fix(source, unused.span.clone()))
             .flatten();
         let mut message = message(&unused.dead_rules, unused.whole);

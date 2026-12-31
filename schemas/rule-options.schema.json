@@ -2033,6 +2033,56 @@
       },
       "title": "Options",
       "type": "object"
+    },
+    "omnicaliber/workflow-pins": {
+      "$defs": {
+        "Pin": {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "description": "Action repository without the revision, such as oven-sh/setup-bun.",
+              "type": "string"
+            },
+            "file": {
+              "description": "Exact checkout path to a text file containing one X.Y.Z version.",
+              "type": "string"
+            },
+            "input": {
+              "description": "Input name under the step's with mapping.",
+              "type": "string"
+            },
+            "tool": {
+              "description": "Select a tool from a .tool-versions file instead of reading the entire value.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "action",
+            "input",
+            "file"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "pins": {
+          "description": "Each action and input pair has one authoritative project pin.",
+          "items": {
+            "$ref": "#/properties/omnicaliber~1workflow-pins/$defs/Pin"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "pins"
+      ],
+      "title": "Options",
+      "type": "object"
     }
   },
   "title": "First-party rule options",

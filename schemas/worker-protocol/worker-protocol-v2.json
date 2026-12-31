@@ -507,6 +507,10 @@
           "type": "string",
           "description": "The file's exact text, present when the rules require `source`."
         },
+        "comment_spans": {
+          "$ref": "#/$defs/DocumentComments",
+          "description": "Whole comments in source order, requested alongside source."
+        },
         "front_matter": {
           "$ref": "#/$defs/FrontMatter",
           "description": "Present when the rules require `front_matter`."
@@ -535,6 +539,61 @@
         }
       ],
       "description": "Run rules on one document. The worker writes one response for each entry of\n`checks`, in order, as soon as that rule finishes. The host can then keep the\nfinished rules' findings when a later rule crashes or runs out of time."
+    },
+    "DocumentComments": {
+      "type": "object",
+      "properties": {
+        "supported": {
+          "type": "boolean"
+        },
+        "spans": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommentSpan"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "supported",
+        "spans",
+        "errors"
+      ]
+    },
+    "CommentSpan": {
+      "type": "object",
+      "properties": {
+        "span": {
+          "$ref": "#/$defs/Span"
+        },
+        "context": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Span"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "context_complete": {
+          "type": "boolean"
+        },
+        "documentation": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "span",
+        "context",
+        "context_complete",
+        "documentation"
+      ]
     },
     "CollectRequest": {
       "type": "object",

@@ -25,6 +25,9 @@ class CalibrationTests(unittest.TestCase):
             data["development"] = {"test": [["Café.", False], ["Rule.", True]]}
             helper["prepare"](data, folder, 4, 0.8)
             root = folder / "development"
+            self.assertEqual(
+                read(root / "4/plan.json")["identity"], read(root / "4/identity.json")
+            )
             self.assertEqual(read(root / "1/suite.json"), read(root / "4/suite.json"))
             self.assertEqual(read(root / "labels.json")[1], ["test", 7, 12, True])
             for size in (1, 4):
@@ -238,7 +241,7 @@ class CalibrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             helper["write"](root / "labels.json", labels)
-            plan = helper["comment_plan"](root / "labels.json")
+            plan = helper["comment_plan"](root / "labels.json", "development", 1)
             folders = {}
             for side, actual in [("baseline", "incomplete"), ("candidate", "failed")]:
                 folder = root / side
@@ -345,6 +348,156 @@ class CalibrationTests(unittest.TestCase):
             self.assertEqual(report["pairs"][0]["candidate"]["reason"], "missing trial")
 
 
+class PreparationTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.output = self.root / "runs"
+        self.labels = self.root / "labels.json"
+        self.policy = self.root / "policy.json"
+        self.rule = "consistent-with-code"
+        helper["write"](self.policy, {"rules": {"comment-policy/" + self.rule: {}}})
+        self.rows = [
+            {"file": "a.rs", self.rule: "incomplete"},
+            {"file": "b.rs", self.rule: "clean"},
+        ]
+        helper["write"](self.labels, self.rows)
+        self.mapping = {}
+        for name in ("a.rs", "b.rs"):
+            (self.root / name).write_text("// " + name)
+            self.mapping[name] = {
+                "case": "size",
+                "revision": name,
+                "targets": ["claim"],
+                "split": "development",
+            }
+
+    def prepare(self):
+        helper["prepare_comments"](
+            self.labels, self.policy, self.output, None, self.mapping, "test"
+        )
+
+    def test_comment_revisions_and_missing_answer(self):
+        self.prepare()
+        plan = read(self.output / "development/plan.json")
+        self.assertEqual(plan["targets"][0]["questions"], ["sufficient", "violation"])
+        self.assertEqual(plan["policy"]["configuration"], read(self.policy))
+        folders = {}
+        for side, outcomes in (
+            ("baseline", ["incomplete", "finding"]),
+            ("candidate", ["failed", "clean"]),
+        ):
+            folder = self.output / side
+            folders[side] = folder
+            folder.mkdir()
+            helper["write"](
+                folder / "comment-calibration-accounting.json", {"entries": []}
+            )
+            helper["write"](
+                folder / "comment-calibration-comparison.json",
+                [
+                    {"file": row["file"], "rule": self.rule, "actual": actual}
+                    for row, actual in zip(self.rows, outcomes, strict=False)
+                ],
+            )
+        plan["comment_round"] = 2
+        report = helper["compare"](plan, 1, folders, True)
+        self.assertEqual(report["counts"]["gain"], 1)
+        self.assertEqual(report["counts"]["regression"], 1)
+        self.assertEqual(report["pairs"][0]["candidate"]["reason"], "failed")
+        self.assertEqual(report["runs"]["baseline"]["precision"], 0)
+        self.assertIsNone(report["runs"]["candidate"]["precision"])
+        self.assertIn("precision unknown", helper["readable"](report))
+        self.assertEqual(report["pairs"][1]["target"], "claim")
+        with self.assertRaisesRegex(ValueError, "Categorical"):
+            helper["tune"](plan, self.root, 1, {}, False)
+
+    def test_missing_label_for_enabled_rule(self):
+        policy = read(self.policy)
+        policy["rules"]["comment-policy/what-not-why"] = {}
+        helper["write"](self.policy, policy)
+        with self.assertRaisesRegex(ValueError, "labels"):
+            self.prepare()
+        self.assertFalse(self.output.exists())
+
+    def test_reject_before_writing(self):
+        for change in ({"split": "heldout"}, {"revision": "a.rs"}, {"targets": []}):
+            with (
+                patch.dict(self.mapping["b.rs"], change),
+                self.assertRaises(ValueError),
+            ):
+                self.prepare()
+        helper["write"](self.labels, self.rows * 2)
+        with self.assertRaisesRegex(ValueError, "unique"):
+            self.prepare()
+        helper["write"](self.labels, self.rows)
+        (self.root / "a.rs").unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.prepare()
+        self.assertFalse(self.output.exists())
+        self.labels.write_text('{"a":1,"a":2}')
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            helper["read_input"](self.labels)
+
+    def test_glossary_mapping_and_replay(self):
+        data = {
+            "glossary": "Use rule.",
+            "model": "test",
+            "prompt": "v1",
+            "development": {"a": [["Café.", False]]},
+            "heldout": {"b": [["Test.", True]]},
+            "mapping": {
+                "a": {"case": "intro", "revision": "edited", "targets": ["term"]},
+                "b": {"case": "guide", "revision": "new", "targets": ["term"]},
+            },
+        }
+        with (
+            patch.dict(data["mapping"]["b"], case="intro"),
+            self.assertRaises(ValueError),
+        ):
+            helper["prepare"](data, self.output, 2, 0.8)
+        helper["prepare"](data, self.output, 2, 0.8)
+        root = self.output / "development"
+        folders = {"baseline": root / "1", "candidate": root / "2"}
+        for folder in folders.values():
+            helper["write"](
+                folder / "trials.json",
+                [
+                    {
+                        "case": "a",
+                        "rule": helper["RULE"],
+                        "round": 1,
+                        "outcome": "clean",
+                        "decisions": [
+                            {
+                                "artifact": "sample.txt",
+                                "target": {"start": 0, "end": 6},
+                                "answers": [["terminology", 0.1]],
+                            }
+                        ],
+                    }
+                ],
+            )
+        report = helper["compare"](read(root / "plan.json"), 1, folders)
+        pair = report["pairs"][0]
+        self.assertEqual(
+            (pair["case"], pair["revision"], pair["target"]),
+            ("intro", "edited", "term"),
+        )
+        self.assertEqual(pair["candidate"]["actual"], "clean")
+        plan = read(root / "2/plan.json")
+        self.assertEqual(plan["identity"], read(root / "2/identity.json"))
+        self.assertEqual(plan["identity"]["grouping"], 2)
+        settings = {
+            "cutoffs": [0.8],
+            "limits": {"min_recall": 0, "max_false_alarms": 0, "max_unresolved": 0},
+        }
+        replay = helper["tune"](plan, root / "2", 1, settings, False)
+        self.assertFalse(replay["run"]["errors"])
+        self.assertEqual(replay["configured"]["targets"][0]["actual"], "clean")
+
+
 class OfflineTuning(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -409,6 +562,8 @@ class OfflineTuning(unittest.TestCase):
         self.assertEqual(report["choice"], 0.6)
         self.assertEqual(report["configured"]["targets"][0]["stage"], "threshold")
         self.assertEqual(report["results"][1]["failed"], ["max_false_alarms"])
+        self.assertIsNone(report["configured"]["precision"])
+        self.assertEqual(report["results"][1]["precision"], 0.5)
         self.assertEqual(report["run"]["accounting"]["reported_usd"], 0.03)
         self.assertIsNone(report["fallback_usd"])
         self.plan["split"] = "heldout"
@@ -601,6 +756,23 @@ class SensitivityTests(unittest.TestCase):
             self.plan, self.study, self.preview, self.rows
         )
 
+    def test_mapped_revisions_use_their_own_trial_text(self):
+        targets = self.plan["targets"][:2]
+        sources = {}
+        for item, trial, text in zip(targets, ("a", "b"), ("AA.", "BB."), strict=True):
+            item.update(
+                case="a", trial=trial, revision=trial, target="claim", start=0, end=3
+            )
+            sources[trial] = {"path": item["artifact"], "text": text}
+        preview = sensitivity["schedule"](
+            {**self.plan, "targets": targets}, {**self.study, "edits": []}, sources
+        )
+        for request in preview["requests"].values():
+            payload = request["payload"]
+            expected = ("AA.", "BB.")[request["batch"][0]]
+            self.assertEqual(payload["context"], expected)
+            self.assertEqual(payload["tasks"][0]["candidate"], expected)
+
     def test_rotations_edits_filter_and_window(self):
         self.prepare_requests()
         self.assertEqual(self.preview["max_micros"], len(self.rows) * 40)
@@ -730,3 +902,134 @@ class SensitivityTests(unittest.TestCase):
         self.study["model"] = "changed"
         new = sensitivity["schedule"](self.plan, self.study, self.sources)
         self.assertTrue(new["requests"].keys().isdisjoint(self.preview["requests"]))
+
+
+class PromptReplayTests(unittest.TestCase):
+    """Replay the writing question example with synthetic categorical reports."""
+
+    def setUp(self):
+        self.development = {
+            "rationale.rs": "clean",
+            "external-claim.rs": "clean",
+            "restatement.rs": "finding",
+        }
+        self.original = {
+            "rationale.rs": "incomplete",
+            "external-claim.rs": "incomplete",
+            "restatement.rs": "finding",
+        }
+
+    def compare_round(self, labels, baseline, candidate, split="development", number=1):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "labels.json"
+            rule = "what-not-why"
+            helper["write"](path, [{"file": k, rule: v} for k, v in labels.items()])
+            folders = {}
+            for side, answers in (("baseline", baseline), ("candidate", candidate)):
+                folder = folders[side] = root / side
+                folder.mkdir()
+                helper["write"](
+                    folder / "comment-calibration-comparison.json",
+                    [
+                        {"file": k, "rule": rule, "actual": v}
+                        for k, v in answers.items()
+                    ],
+                )
+                helper["write"](
+                    folder / "comment-calibration-accounting.json",
+                    {"entries": [], "cached_decisions": 0},
+                )
+            argv = [
+                "compare.py",
+                "diff",
+                str(path),
+                str(folders["baseline"]),
+                str(folders["candidate"]),
+                "--comments",
+                split,
+                "--round",
+                str(number),
+            ]
+            out = io.StringIO()
+            with patch("sys.argv", argv), patch("sys.stdout", out):
+                if labels.keys() - baseline.keys() or labels.keys() - candidate.keys():
+                    with self.assertRaises(SystemExit) as error:
+                        helper["main"]()
+                    self.assertEqual(error.exception.code, 2)
+                else:
+                    helper["main"]()
+            report = json.loads(out.getvalue())
+            self.assertEqual(report["split"], split)
+            self.assertEqual(report["rounds"], 1)
+            self.assertEqual({p["round"] for p in report["pairs"]}, {number})
+            self.assertIn(
+                f"Split {split}, rounds [{number}]", helper["readable"](report)
+            )
+            for run in report["runs"].values():
+                self.assertFalse(run["errors"])
+            return report["pairs"]
+
+    def qualifies(self, rounds, repairs):
+        return len(rounds) == 2 and all(
+            {p["round"] for p in pairs} == {number}
+            and all(
+                pair["baseline"]["reason"] is None
+                and pair["candidate"]["reason"] is None
+                and pair["candidate"]["actual"] == pair["expected"]
+                for pair in pairs
+            )
+            and (
+                not repairs
+                or {p["case"] for p in pairs if "gain" in p["flags"]} == repairs
+            )
+            for number, pairs in enumerate(rounds, 1)
+        )
+
+    def test_reserved_regressions_despite_equal_totals(self):
+        rounds = [
+            self.compare_round(
+                self.development, self.original, self.development, number=n
+            )
+            for n in (1, 2)
+        ]
+        self.assertTrue(self.qualifies(rounds, {"rationale.rs", "external-claim.rs"}))
+        reserved = {"queue.rs": "clean", "tag.rs": "finding"}
+        swapped = {"queue.rs": "finding", "tag.rs": "clean"}
+        verification = [
+            self.compare_round(reserved, reserved, swapped, "heldout", n)
+            for n in (1, 2)
+        ]
+        self.assertFalse(self.qualifies(verification, set()))
+        for explanation, narration in verification:
+            self.assertIn("candidate_false_alarm", explanation["flags"])
+            self.assertIn("regression", explanation["flags"])
+            self.assertIn("regression", narration["flags"])
+
+    def test_tie_variation_and_missing_control(self):
+        labels = self.development
+        repairs = {"rationale.rs", "external-claim.rs"}
+        gain = self.compare_round(labels, self.original, labels)
+        tie = self.compare_round(labels, labels, labels, number=2)
+        self.assertFalse(self.qualifies([gain, gain], repairs))
+        self.assertFalse(
+            self.qualifies([self.compare_round(labels, labels, labels), tie], repairs)
+        )
+        self.assertFalse(self.qualifies([gain, tie], repairs))
+        partial = labels.copy()
+        del partial["restatement.rs"]
+        missing = self.compare_round(labels, self.original, partial, number=2)
+        self.assertIn("candidate_unresolved", missing[-1]["flags"])
+        self.assertFalse(self.qualifies([gain, missing], repairs))
+
+    def test_missing_baseline_is_not_a_correction(self):
+        control = {"restatement.rs": "finding"}
+        pairs = self.compare_round(self.development, control, self.development)
+        self.assertEqual(pairs[0]["baseline"]["reason"], "missing trial")
+        self.assertFalse(any("gain" in p["flags"] for p in pairs))
+        repairs = {"rationale.rs", "external-claim.rs"}
+        second = self.compare_round(
+            self.development, control, self.development, number=2
+        )
+        self.assertFalse(self.qualifies([pairs, second], repairs))
+        self.assertFalse(self.qualifies([pairs, second], set()))

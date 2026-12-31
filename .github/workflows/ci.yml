@@ -131,6 +131,7 @@ jobs:
       - run: npm --prefix javascript run test:bun
       - run: npx --prefix javascript playwright install --with-deps chromium
       - run: cargo build --locked -p omnicaliber-cli --bin omnicaliber
+      - run: target/debug/omnicaliber check --no-env-file --rule omnicaliber/workflow-pins .github/workflows
       - run: npm --prefix javascript run test:website
         env:
           OMNICALIBER_BIN: ${{ github.workspace }}/target/debug/omnicaliber

@@ -550,7 +550,7 @@ Limitations:
 
 - Check any member to compare both sets. A path such as \`specs/\*.md\` combines all matching files in that directory. Findings cite the file where the name occurs. Set \`options.max_files\` from 1 to 64 (default 32) to bound each group and the distinct peers across comparisons for one checked file.
 - Use \`equal\`, \`subset\` or \`superset\` from left to right. Names match exactly by default. Set \`case_sensitive\` to false on a comparison to ignore ASCII case in every component, including exceptions. On each side, \`allow_extra\` accepts strings, arrays of captures or objects with \`name\` and \`reason\`.
-- An exact path with a pattern and no section can read plain UTF-8 text, including .env.example or an extensionless inventory. This does not expand discovery.
+- An exact path with a pattern and no section can read plain UTF-8 text, including .env.example or an extensionless inventory. Name either file explicitly to start the comparison when discovery skips it.
 - Compare all regex captures in order per match, optionally under a unique Markdown heading. Use \`items_at\` or \`keys_at\` with a JSON Pointer in YAML or JSON. Use \`keys\` for a named JavaScript, TypeScript or TSX object or Python dictionary. Later writes through a simple alias can make the registry ambiguous. Unresolved keys prevent claims of absence on that side.
 
 Suite: `engineering`. Maturity: `preview`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
@@ -1026,6 +1026,29 @@ Limitations:
 - By default, only the root \`.pre-commit-config.yaml\` participates. List each required file in \`groups\`. The rule checks all dependency groups in project TOML. A malformed requirement leaves the check incomplete even when the pins agree.
 - The check reads exact declarations and resolved worker versions in configured uv.lock and .py.lock files. It cannot establish installed versions or runtime compatibility.
 - For commit pins, supply verified full hashes in \`revisions\`. Unknown revisions and ranges leave the check incomplete.
+
+Suite: `engineering`. Maturity: `preview`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
+Default severity: `error`. Required analysis: `linked-source`. Locality: `project`.
+
+## `omnicaliber/workflow-pins`
+
+A workflow action input differs from the project runtime pin.
+
+One job can run an older runtime even when every other job agrees.
+
+Set each selected input to the project version. To check Bun against .tool-versions, use
+
+```json
+{"rules":{"omnicaliber/workflow-pins":{"enabled":true,"options":{"pins":[{"action":"oven-sh/setup-bun","input":"bun-version","file":".tool-versions","tool":"bun"}]}}}}
+```
+
+Run \`omnicaliber check .github/workflows\` to check the workflows against the pin.
+
+Limitations:
+
+- Checks explicit inputs in YAML steps and jobs.\*.steps. A step without the input makes no declaration.
+- Omit tool for a file containing just one X.Y.Z release. Expressions and version ranges leave the check incomplete.
 
 Suite: `engineering`. Maturity: `preview`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 

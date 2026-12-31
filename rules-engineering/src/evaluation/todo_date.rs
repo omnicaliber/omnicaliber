@@ -74,6 +74,7 @@ mod tests {
         let source = "# TODO(2026-12-09): past\n# TODO(2026-12-10): today\n# TODO(2026-12-11): future\n# FIXME(2027-02-30): impossible\n# TODO(alice): not a date\n# TODO(alice, acme/api#1, 2026-01-01): tag items\n# omnicaliber-disable-next-line omnicaliber/todo-date\n# TODO(2020-01-01): suppressed\nx = '# TODO(2020-01-01)'\n";
         let facts = source_facts("a.py", source).unwrap().unwrap();
         let file = SourceFile {
+            format: omnicaliber_core::formats::Format::from_path("a.py").unwrap(),
             path: "a.py",
             source,
             facts: &facts,

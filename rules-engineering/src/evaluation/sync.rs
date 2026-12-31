@@ -1517,6 +1517,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
         let file = SourceFile {
+            format: omnicaliber_core::formats::Format::from_path(path).unwrap(),
             path,
             source,
             facts: &facts,

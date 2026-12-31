@@ -1753,7 +1753,7 @@ async fn named_review_process() {
     )
     .await
     .unwrap()
-    .with_remote_lookup(move |key| lookup.clone().get(key))
+    .with_remote_lookup(lookup)
     .with_trace(&trace, [3; 32])
     .unwrap();
     let account = account(1.0, false);

@@ -54,6 +54,38 @@ def unframe(data):
 
 
 class DocumentTests(unittest.TestCase):
+    def test_comment_spans(self):
+        source = "😀 /** x */ y"
+        inputs = {
+            "supported": True,
+            "errors": ["parse error"],
+            "spans": [
+                {
+                    "span": {"start": 5, "end": 13},
+                    "documentation": True,
+                    "context": {"start": 14, "end": 15},
+                    "context_complete": False,
+                }
+            ],
+        }
+        document = Document(request(1, ["rule"], source=source, comment_spans=inputs))
+        spans = document.comment_spans
+        if spans is None:
+            self.fail("expected supported comment extraction")
+        (comment,) = spans
+        self.assertEqual(source[comment.start : comment.end], "/** x */")
+        self.assertTrue(comment.documentation)
+        self.assertEqual(comment.context, (11, 12))
+        self.assertFalse(comment.context_complete)
+        self.assertEqual(document.comment_errors, ("parse error",))
+        for supported, expected in [(False, None), (True, ())]:
+            empty = {"supported": supported, "errors": [], "spans": []}
+            self.assertEqual(
+                Document({"source": "", "comment_spans": empty}).comment_spans, expected
+            )
+        with self.assertRaisesRegex(ValueError, "comment_spans"):
+            _ = Document({"source": ""}).comment_spans
+
     def test_ast_span_slices_original_source(self):
         for newline in ("\n", "\r", "\r\n"):
             for prefix, argument in (("x = ", "42"), ("café = '😀'; ", "'é😀'")):

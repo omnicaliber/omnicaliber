@@ -104,7 +104,7 @@ async fn run() -> Result<u8, Box<dyn std::error::Error>> {
                     &remote,
                 )
                 .await?
-                .with_remote_lookup(move |key| lookup.clone().get(key));
+                .with_remote_lookup(lookup);
                 session = Some((active, directory));
                 cache
             }

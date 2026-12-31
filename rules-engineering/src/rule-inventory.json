@@ -48,5 +48,10 @@
     "definition": "Definition",
     "module": "version_pins",
     "source": "rules-engineering/src/version_pins.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "workflow_pins",
+    "source": "rules-engineering/src/workflow_pins.rs"
   }
 ]

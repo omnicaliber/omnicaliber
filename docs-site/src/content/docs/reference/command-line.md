@@ -372,6 +372,20 @@ Pass a file from either side to start the comparison.
 With `--rule-coverage`, the text report groups the two selectors under each comparison.
 It counts paths outside all comparison patterns separately.
 
+<!-- TODO(release:0.23.0): Verify that directory checks for exact text pairs and comparison coverage shipped. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks these checks, [build the CLI from `main`](/how-to/build-cli/).
+
+Suppose a comparison names `.nvmrc` and `.tool-versions`.
+A directory scan checks the pair when it finds both files, even without recognized extensions.
+Exclusions still apply.
+
+One comparison can run while another never starts.
+Look for `unstarted` in the text report or `unstarted_comparisons` in the JSON coverage entry.
+An unstarted comparison alone does not change the exit code.
+Check a file from the omitted pair to run that comparison.
+
 For a glossary, set `language.require_match` to `true` to require a sentence across files with the same rule options.
 The [sentence counts](#sentence-selection-counts) show how many sentences the filter excluded.
 
@@ -551,7 +565,7 @@ Set `OPENROUTER_API_KEY` in your shell.
 
 ```sh
 omnicaliber test examples/docs/trials/suite.json --budget examples/budget.json5 \
-  --fresh-trials 3 --trial-json > trials.json
+  --fresh-trials 3 --trial-json --ledger-json > trials.json
 python3 examples/docs/trials/sweep.py trials.json \
   omnicaliber/ubiquitous-language-decision-model terminology --configured 0.8 0.5 0.95
 ```
@@ -571,7 +585,8 @@ The CLI shows each round and compares the sum with one spending limit.
 Budgeted tests now print a short cost summary on standard error.
 Use `--ledger-json` for the full ledger on standard output.
 With both JSON options, read the scores from the `trials` field.
-Use `--trial-json` alone for the Python example.
+The Python script reads this field and ignores the cost data.
+It also accepts the array from `--trial-json` alone.
 
 For each round, `--trial-json` writes one row per expectation with `lines` or `findings`.
 If the only expectation is `out_of_scope`, the test can pass with exit code 0 and an empty array (`[]`).

@@ -620,3 +620,192 @@ fn unrelated_yaml_has_empty_pin_coverage() {
     assert_eq!(row["empty"], 1);
     assert_eq!(row["completed"], 0);
 }
+
+fn workflows(dir: &TempDir, paths: &[&str], code: i32) -> Value {
+    let config = common::only(json!({"rules":{
+        "omnicaliber/workflow-pins":{"enabled":true,"options":{"pins":[{
+            "action":"oven-sh/setup-bun","input":"bun-version","file":".tool-versions","tool":"bun"
+        }]}},
+        "omnicaliber/unused-suppression":{"enabled":true}
+    }}));
+    run_config(dir, paths, &config, &[], code)
+}
+
+fn steps(values: &[&str]) -> String {
+    use std::fmt::Write;
+    let mut yaml = String::from("steps:\n");
+    for value in values {
+        writeln!(
+            yaml,
+            "  - uses: oven-sh/setup-bun@v2\n    with:\n      bun-version: {value}"
+        )
+        .unwrap();
+    }
+    yaml
+}
+
+#[test]
+fn each_workflow_pin_has_its_own_location() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join(".tool-versions"),
+        "nodejs 22\nbun 1.3.14 # CI\n",
+    )
+    .unwrap();
+    for (values, wrong) in [
+        (["1.3.14", "\"1.1.38\""], "\"1.1.38\""),
+        (["'1.1.38'", "1.3.14"], "'1.1.38'"),
+    ] {
+        let source = steps(&values);
+        fs::write(dir.path().join("ci.yml"), &source).unwrap();
+        let report = workflows(&dir, &["ci.yml"], 1);
+        let findings = report["artifacts"][0]["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), 1, "{report}");
+        assert_eq!(
+            findings[0]["fragments"][0]["span"]["start"],
+            source.find(wrong).unwrap(),
+            "{report}"
+        );
+        assert!(
+            findings[0]["related"]
+                .to_string()
+                .contains(".tool-versions")
+        );
+    }
+    let paths = ["ci.yml", "build.yaml"];
+    for path in paths {
+        fs::write(dir.path().join(path), steps(&["1.1.38", "1.1.38"])).unwrap();
+    }
+    let report = workflows(&dir, &paths, 1);
+    let artifacts = report["artifacts"].as_array().unwrap();
+    assert_eq!(artifacts.len(), 2);
+    for artifact in artifacts {
+        let findings = artifact["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), 2, "{report}");
+        assert_ne!(findings[0]["fragments"], findings[1]["fragments"]);
+    }
+    fs::write(
+        dir.path().join("ci.yml"),
+        steps(&["1.3.14", "'1.3.14'", "\"1.3.14\""]),
+    )
+    .unwrap();
+    workflows(&dir, &["ci.yml"], 0);
+}
+
+#[test]
+fn exceptions_do_not_hide_an_unresolved_input_or_another_mismatch() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(".tool-versions"), "bun 1.3.14").unwrap();
+    let yaml = r"jobs:
+  test:
+    steps:
+      - uses: oven-sh/setup-bun@v2
+        with:
+          # omnicaliber-disable-next-line omnicaliber/workflow-pins: Test the previous runtime
+          bun-version: 1.1.38
+      - uses: oven-sh/setup-bun@v2
+        with: {bun-version: 1.3.14}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ matrix.bun }}
+      - uses: oven-sh/setup-bun@v2
+        with: {bun-version: '1.2.0'}
+";
+    let path = dir.path().join("ci.yml");
+    fs::write(&path, yaml).unwrap();
+    let report = workflows(&dir, &["ci.yml"], 2);
+    let artifact = &report["artifacts"][0];
+    assert_eq!(artifact["failures"][0]["location"]["line"], 12, "{report}");
+    assert_eq!(
+        artifact["findings"].as_array().unwrap().len(),
+        1,
+        "{report}"
+    );
+    assert!(
+        artifact["findings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("1.2.0")
+    );
+    let one = yaml.replace("1.2.0", "1.3.14");
+    fs::write(&path, &one).unwrap();
+    workflows(&dir, &["ci.yml"], 2);
+    let resolved = one.replace("${{ matrix.bun }}", "1.3.14");
+    fs::write(&path, &resolved).unwrap();
+    workflows(&dir, &["ci.yml"], 0);
+    fs::write(&path, resolved.replace("1.1.38", "1.3.14")).unwrap();
+    let report = workflows(&dir, &["ci.yml"], 1);
+    assert_eq!(
+        report["artifacts"][0]["findings"][0]["rule_id"],
+        "omnicaliber/unused-suppression"
+    );
+}
+
+#[test]
+fn unrelated_steps_need_no_pin_and_ambiguous_project_versions_fail() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ci.yml");
+    fs::write(&path, "env: {bun-version: old}\nsteps:\n  # bun-version: old\n  - uses: other/action@v1\n    with: {bun-version: old}\n  - uses: oven-sh/setup-bun@v2\n").unwrap();
+    workflows(&dir, &["ci.yml"], 0);
+    fs::write(&path, steps(&["1.3.14", "1.1.38"])).unwrap();
+    workflows(&dir, &["ci.yml"], 2);
+    for text in [
+        "bun 1.3.14\nbun 1.1.38",
+        "bun 1.3.14 1.1.38",
+        "bun latest",
+        "nodejs 22",
+    ] {
+        fs::write(dir.path().join(".tool-versions"), text).unwrap();
+        workflows(&dir, &["ci.yml"], 2);
+    }
+}
+
+#[test]
+fn yaml_only_judges_named_exceptions_for_completed_source_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = common::only(json!({"rules":{
+        "omnicaliber/workflow-pins":{"enabled":true,"options":{"pins":[{
+            "action":"oven-sh/setup-bun","input":"bun-version","file":".bun-version"
+        }]}},
+        "omnicaliber/unused-suppression":{"enabled":true}
+    }}));
+    fs::write(dir.path().join(".bun-version"), "1.3.14\n").unwrap();
+    let path = dir.path().join("ci.yml");
+    for (rule, value, code) in [
+        ("", "1.3.14", 0),
+        (" omnicaliber/sync", "1.3.14", 0),
+        (" omnicaliber/workflow-pins", "latest", 2),
+        (" omnicaliber/workflow-pins", "1.3.14", 1),
+    ] {
+        let source = format!(
+            "steps:\n  - uses: oven-sh/setup-bun@v2\n    with:\n      # omnicaliber-disable-next-line{rule}: Test previous release\n      bun-version: {value}\n"
+        );
+        fs::write(&path, source).unwrap();
+        let report = run_config(&dir, &["ci.yml"], &config, &[], code);
+        let findings = report["artifacts"][0]["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), usize::from(code == 1), "{report}");
+    }
+}
+
+#[test]
+fn yaml_override_keeps_distinct_spans_and_line_scoped_exceptions() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(".bun-version"), "1.3.14").unwrap();
+    let config = common::only(json!({"rules":{
+        "omnicaliber/workflow-pins":{"enabled":true,"options":{"pins":[{
+            "action":"oven-sh/setup-bun","input":"bun-version","file":".bun-version"
+        }]}},
+        "omnicaliber/unused-suppression":{"enabled":true}
+    }}));
+    let step = "{uses: oven-sh/setup-bun@v2, with: {bun-version: 1.1.38}}";
+    let source = format!("steps: [{step}, {step}]\n");
+    let path = dir.path().join("ci.txt");
+    let check_yaml = |code| run_config(&dir, &["ci.txt"], &config, &["--format", "yaml"], code);
+    fs::write(&path, &source).unwrap();
+    let report = check_yaml(1);
+    let findings = report["artifacts"][0]["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2, "{report}");
+    assert_ne!(findings[0]["fragments"], findings[1]["fragments"]);
+    fs::write(&path, format!("# omnicaliber-disable-next-line omnicaliber/workflow-pins: Both jobs target the older runtime\n{source}")).unwrap();
+    check_yaml(0);
+}

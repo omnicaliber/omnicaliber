@@ -194,6 +194,7 @@ mod tests {
         );
         check(
             CheckRequest {
+                comment_spans: None,
                 cache_enabled: None,
                 cache_reply: None,
                 checks: vec![RuleCheck {

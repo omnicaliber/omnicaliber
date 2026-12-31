@@ -16,6 +16,17 @@ Safety = Literal["safe", "unsafe", "display"]
 
 
 @dataclass(frozen=True)
+class CommentSpan:
+    """Whole comment and optional syntax context in source character indexes."""
+
+    start: int
+    end: int
+    documentation: bool
+    context: tuple[int, int] | None
+    context_complete: bool
+
+
+@dataclass(frozen=True)
 class Edit:
     """Replace the characters from `start` to `end`. Equal indexes insert."""
 
@@ -179,6 +190,34 @@ class Document(_TargetCount, _Dependencies):
         """The file's exact text. The rule must require `source`."""
         self._require("source")
         return self._request["source"]
+
+    @cached_property
+    def comment_spans(self) -> tuple[CommentSpan, ...] | None:
+        """Ordered ranges including delimiters, or None for unsupported formats."""
+        self._require("comment_spans")
+        comments = self._request["comment_spans"]
+        if not comments["supported"]:
+            return None
+        index = self._located_source.character_index
+
+        def bounds(span: Mapping) -> tuple[int, int]:
+            return index(span["start"]), index(span["end"])
+
+        return tuple(
+            CommentSpan(
+                *bounds(item["span"]),
+                documentation=item["documentation"],
+                context=bounds(context) if (context := item.get("context")) else None,
+                context_complete=item["context_complete"],
+            )
+            for item in comments["spans"]
+        )
+
+    @property
+    def comment_errors(self) -> tuple[str, ...]:
+        """Extraction errors that the host also reports."""
+        self._require("comment_spans")
+        return tuple(self._request["comment_spans"]["errors"])
 
     @property
     def front_matter(self) -> dict | None:
@@ -358,7 +397,8 @@ def _fix(fix: Fix | None, text: LocatedText) -> dict | None:
 class DocumentRule:
     """A predicate over one document.
 
-    It's for rules that require any of `prose`, `source`, `front_matter`, and `data`.
+    It's for rules that require `prose`, `source` (optionally with `comment_spans`),
+    `front_matter`, or `data`.
     """
 
     check: Callable[[Document, dict], Iterable[DocumentFinding] | None]

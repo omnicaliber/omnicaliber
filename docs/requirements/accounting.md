@@ -198,18 +198,69 @@ misses, and `failed` on evaluation or reader failure. Preserve completed
 lookups on failure. Check `cache_savings.hits` separately when proving
 readback. A check can finish without needing any decisions.
 
-The `outstanding` object maps artifact labels to logical misses and
-the sum of first-attempt estimates. For example,
-`{"note.md":{"misses":2,"estimated_usd":null}}` means at least one
-price was unavailable. Omit files with no misses. The estimate uses
-the same request body and assumptions as admission. It excludes retries
+In `outstanding`, `misses` counts every confirmed miss for an artifact.
+Count each distinct decision key once in `requests` across
+all batches and files. Assign the request and its first-attempt estimate
+to the lexicographically first artifact label with a miss for that key.
+This keeps totals stable when workers finish in a different order. Omit
+files with no misses.
+
+For example, suppose `a.md` needs the same $0.01 decision twice and
+`b.md` needs it once. The report retains all three selections.
+
+```json
+{
+  "outstanding": {
+    "a.md": { "misses": 2, "requests": 1, "estimated_usd": 0.01 },
+    "b.md": { "misses": 1, "requests": 0, "estimated_usd": 0 }
+  }
+}
+```
+
+Mokhov, Mitchell and Peyton Jones
+define minimal builds in part by executing each task at most once per
+build (§2). Apply that principle to estimates because a normal run
+shares identical work. Pricing each selection would overstate the budget.
+The paper does not address attribution across files or provider retries.
+
+Set `estimated_usd` to `null` if any assigned price is unknown. Use
+the same request body and assumptions as admission. Exclude retries
 and downstream work that depends on an unavailable answer. Keep
 `entries` empty and charges at zero even for a zero-priced provider.
 Findings retain their usual exit status. Check exit 2 before using any
 report and use a fresh path since setup errors can precede accounting.
 
+## Remote reader and publication results
+
+For ordinary and cache-only remote checks, write `reader.status` to the
+accounting report. Set it to `complete` when the reader answers all
+submitted lookups and shuts down cleanly. Set it to `failed` on exchange
+or shutdown failure, even if the budget also blocked work. Exit 2 on
+reader failure and skip publication. Keep confirmed hits, misses, budget
+skips and request entries. Exclude adapter output because it can contain
+secrets.
+
+An ordinary check can print findings before the reader exits. Use the
+exit code for the whole check and a fresh report for reader status.
+Two misses and one budget skip can accompany either reader outcome.
+A missing status leaves the outcome unknown. Never authorize spending
+from an exit 2 or a missing report. Use a successful `--cache-only`
+check with `outstanding` and review its estimates before approving paid
+work. A clean reader alone says nothing about evaluation or write access.
+
+Follow [gRPC](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md)
+in reporting final status separately from streamed replies.
+[Amazon S3](https://docs.aws.amazon.com/AmazonS3/latest/API/API_EndEvent.html)
+also requires a completion event. An extra message here could precede a
+failed exit, so the host checks EOF and process status instead.
+[Saltzer, Reed and Clark](https://web.mit.edu/Saltzer/www/publications/endtoend/endtoend.pdf)
+place the final file transfer check at the application endpoints.
+Apply that reasoning to the host deciding whether the read succeeded.
+None of these sources defines when a cache miss justifies spending.
+
 On remote checks with accounting, `publication.status` is `skipped`
-when disabled or evaluation or reader shutdown failed. On `published`,
+when publication is disabled, the check aborts or the reader fails.
+A partial check can publish eligible entries and still exit 2. On `published`,
 include `inserted` and `existing`. Two zeros acknowledge an empty batch.
 Report `missing_receipt` for empty output, `invalid_receipt` for malformed
 counts or oversized output and `failed` for a failed publication process.

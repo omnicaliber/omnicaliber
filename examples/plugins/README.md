@@ -121,6 +121,99 @@ are faster with JSON.
 A baseline recognizes a whole-file finding by its message. Leave out details that
 change with each edit, such as a line count.
 
+### Skip comments when scanning source
+
+A rule can flag `Vendor` in a string or JSX text and allow it in a comment on
+the same line. Set `"requires": ["source", "comment_spans"]` in the manifest.
+For `const label = "Vendor"; // Vendor`, this Python rule reports the first match.
+
+```python
+import re
+
+
+def vendor(document, options):
+    comments = iter(document.comment_spans or ())
+    comment = next(comments, None)
+    for match in re.finditer(r"\bVendor\b", document.source):
+        while comment and comment.end <= match.start():
+            comment = next(comments, None)
+        if comment and comment.start <= match.start() < comment.end:
+            continue
+        yield document.source_finding(*match.span(), "Remove the vendor name")
+```
+
+The host parses comments. Each range includes the delimiters. Use
+`document.source[comment.start:comment.end]` to read it. TypeScript rules use
+`document.commentSpans` and `document.source.slice(comment.start, comment.end)`.
+A documentation comment has `documentation` set to true. If present, `context`
+gives the start and end of nearby code. Check `context_complete` (`contextComplete`
+in TypeScript) before relying on the full text.
+
+For JSON and YAML the default host returns `None` (`undefined` in TypeScript).
+The example scans all text in those files, including YAML comments. To check
+only decoded values, use a separate `data` rule. A successful parse without
+comments returns an empty sequence. On a partial parse the host reports
+`document.comment_errors` (`document.commentErrors`) and keeps findings from
+the ranges the parser recovered.
+
+### Read the code near a comment
+
+These examples use the same `["source", "comment_spans"]` requirements.
+The context range points into the file, so a rule can read the code without
+asking the worker to parse it again.
+
+#### A documentation comment above a TypeScript method
+
+```ts
+class Menu {
+  /** Label for the save button. */
+  label() { return "Save"; }
+}
+```
+
+In a TypeScript worker, use the two ranges to read the comment and method.
+
+```ts
+for (const comment of document.commentSpans ?? []) {
+  if (!comment.documentation || !comment.context || !comment.contextComplete) {
+    continue;
+  }
+  const text = document.source.slice(comment.start, comment.end);
+  const code = document.source.slice(...comment.context);
+  console.error({ text, code });
+}
+```
+
+Here `text` is `/** Label for the save button. */` and `code` is
+`label() { return "Save"; }`. The method name appears in the source.
+The parser doesn't supply a qualified symbol such as `Menu.label`.
+
+#### An inline comment in a Python function
+
+```python
+def label():
+    return "Save"  # Button text
+```
+
+This Python worker reads the enclosing function. The function includes the
+comment, so a check that searches the context can encounter the comment again.
+
+```python
+for comment in document.comment_spans or ():
+    text = document.source[comment.start : comment.end]
+    if comment.context is None or not comment.context_complete:
+        continue
+    start, end = comment.context
+    code = document.source[start:end]
+    print(text, code)
+```
+
+Here `text` is `# Button text` and `code` starts at `def label():`.
+The documentation flag is false. A file containing only `// File note` in
+TypeScript has no context. A long function can have a truncated context.
+Both loops skip those cases. A rule that checks only the comment can still
+use its full range.
+
 ### Check YAML and JSON keys and values
 
 [Python](owner.py) and [TypeScript](../../javascript/examples/owner.ts) check
@@ -314,7 +407,9 @@ nonempty `command` array. It exports any combination of `rules`, `adapters`, and
 and plugin IDs use ASCII letters, digits, dots, underscores, or hyphens. A
 qualified identity is `plugin-id/export-name`.
 
-Rules declare `requires` as a list of `prose`, `source`, `front_matter`, and `data`, and `options_schema`. Adapters declare
+Document rules declare `options_schema` and list their inputs in `requires`.
+Choose from `prose`, `source`, `front_matter`, and `data`. With `source` you can
+also request [`comment_spans`](#skip-comments-when-scanning-source). Adapters declare
 `provides: ["prose"]` and `options_schema`. Reporter entries are option schemas.
 Schemas use the host's JSON Schema validator; external references are not
 fetched. Unknown manifest fields and invalid schemas fail during loading.
@@ -430,11 +525,11 @@ A `check` request lists the rules to run in `checks: [{export, options}]`, and t
 worker writes one response for each, in order. Other requests have one `export` and
 its `options`.
 
-| Operation | Request data                                                                                        | Result                                                       |
-| --------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `check`   | `root`, `path?`, `snapshot`, `prose?: {text, words}`, `source?`, `front_matter?`, `data?`, `checks` | `findings: [{location, message, code?, fix?}]`               |
-| `adapt`   | original UTF-8 `source`, `snapshot`                                                                 | echoed `snapshot`, `fragments: [{text, span: {start, end}}]` |
-| `report`  | completed `report`                                                                                  | `text` string                                                |
+| Operation | Request data                                                                                                          | Result                                                       |
+| --------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `check`   | `root`, `path?`, `snapshot`, `prose?: {text, words}`, `source?`, `comment_spans?`, `front_matter?`, `data?`, `checks` | `findings: [{location, message, code?, fix?}]`               |
+| `adapt`   | original UTF-8 `source`, `snapshot`                                                                                   | echoed `snapshot`, `fragments: [{text, span: {start, end}}]` |
+| `report`  | completed `report`                                                                                                    | `text` string                                                |
 
 A `location` is `{"kind": "prose", "span": {start, end}}`, the same with `"source"`,
 or `{"kind": "file"}`. Spans are nonempty, half-open UTF-8 byte ranges. Python

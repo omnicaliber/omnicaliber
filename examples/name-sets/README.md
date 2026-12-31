@@ -159,6 +159,96 @@ The first check passes. The second reports the missing `PORT` and obsolete
 with one key per line, replace the left side with
 `{"file":"INVENTORY","select":{"pattern":"(?m)^([A-Z][A-Z0-9_]*)$"}}`.
 
+## Compare Node versions
+
+With a CLI built from `main`, save this rule in `omnicaliber.json` in a
+new checkout. The directory walk needs both files. To check just one
+staged member against its peer, run `omnicaliber check .nvmrc`.
+
+```json
+{
+  "rules": {
+    "omnicaliber/name-sets": {
+      "options": {
+        "comparisons": [
+          {
+            "left": {
+              "file": ".nvmrc",
+              "select": { "pattern": "([0-9]+)" },
+              "require_match": true
+            },
+            "relation": "equal",
+            "right": {
+              "file": ".tool-versions",
+              "select": { "pattern": "nodejs ([0-9]+)" },
+              "require_match": true
+            }
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
+```sh
+printf '%s\n' 24 > .nvmrc
+printf '%s\n' 'nodejs 25' > .tool-versions
+omnicaliber check --rule-coverage .
+```
+
+The check reports both differences. Set both files to the same major
+version and run the check again to see a completed comparison.
+
+## Check each workflow runtime
+
+A pattern that captures digits can miss a quoted version. To check each
+Bun setup step, put `bun 1.3.14` in `.tool-versions` and save this policy
+in `omnicaliber.json`.
+
+```json
+{
+  "rules": {
+    "omnicaliber/workflow-pins": {
+      "enabled": true,
+      "options": {
+        "pins": [
+          {
+            "action": "oven-sh/setup-bun",
+            "input": "bun-version",
+            "file": ".tool-versions",
+            "tool": "bun"
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
+For a file that contains only `1.3.14`, set `file` to its path and omit
+`tool`. Save this example as `ci.yml` and run `omnicaliber check ci.yml`.
+
+```yaml
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: oven-sh/setup-bun@v2
+        with:
+          # omnicaliber-disable-next-line omnicaliber/workflow-pins: Exercise the older runtime
+          bun-version: "1.1.38"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.2.0'
+```
+
+Keep the pins on separate lines. A next-line directive covers every pin
+for that rule on the following line. The second step still reports a
+mismatch. Change both inputs to
+`1.3.14` and remove the unused directive. A matrix expression leaves
+the check incomplete even if you suppress every mismatch.
+
 ## Check the project lock
 
 For a project that pins `omnicaliber-worker` in `pyproject.toml`, put

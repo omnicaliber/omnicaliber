@@ -72,6 +72,7 @@ async fn run(
 ) -> omnicaliber_core::rules::CheckResult {
     let facts = source_facts(path, source).unwrap().unwrap();
     let file = omnicaliber_core::execution::linked_source::SourceFile {
+        format: omnicaliber_core::formats::Format::from_path(path).unwrap(),
         path,
         source,
         facts: &facts,

@@ -1,15 +1,41 @@
 ---
 name: omnicaliber-calibrate
-description: Tune an existing OmniCaliber rule for a project. Compare saved trials target by target, thresholds, glossary batch sizes, misses, false alarms, review effort and cost on labeled documents and edits. Use when deciding which settings earn a place in review or CI.
+description: Tune an existing OmniCaliber rule for a project. Test a revised question. Compare saved trials target by target, thresholds, glossary batch sizes, misses, false alarms, review effort and cost on labeled documents and edits. Use when deciding which settings earn a place in review or CI.
 ---
 
 # Calibrate a project rule
 
-Start with the rule, current configuration and a decision the maintainer
-needs to make. Record the minimum recall, maximum false alarms and
-unresolved targets, review time and spending limits before comparing costs.
-If the project has no criteria, state provisional ones and keep the result
-exploratory. Leave project settings unchanged unless asked to apply a choice.
+## Recommend a tradeoff
+
+Lead with a recommendation, even if the safest choice is to keep the
+current setting and review deferrals. Infer priorities from the policy,
+existing checks and the consequences of an error. State provisional
+assumptions when the project gives no weights. Continue offline without
+a questionnaire. Ask only about blockers such as ambiguous identities,
+permission to share data or spending approval. Leave settings unchanged
+unless asked to apply a choice.
+
+For a blocking style check, start by avoiding false alarms that stop a
+merge. For an advisory check on costly mistakes, favor recall and budget
+time to review extra flags. Set a recall floor, false alarm and unresolved
+limits, review time and spend before looking at results. Order cutoffs by
+preference. The helper picks the first passing cutoff. It does no cost
+optimization. Show the current setting and the strongest alternative.
+
+For example, suppose ten violations occur among 100 targets and all
+answers resolve. A strict cutoff catches eight with no false alarms
+(80% recall, 100% precision). A lower one catches nine with three false
+alarms (90% recall, 75% precision). Recommend lowering it when preventing
+one miss is worth more than reviewing three false alarms. Otherwise keep
+the strict cutoff. State which assumption drives your recommendation.
+
+Report caught and missed positives, false alarms, deferrals and failures
+alongside recall and precision. Recall includes unresolved positives in
+its denominator. Precision is the share of flags that were correct and
+stays unknown with no flags. Count review effort separately. If a
+deferred positive already counts as a miss, charge only additional
+review work for that deferral. Explain what would reverse the choice.
+Keep conclusions exploratory until verification.
 
 ## Build a small replay
 
@@ -43,7 +69,9 @@ Use Python 3.10 or newer and a CLI that supports glossary batching and
 `test --trial-json`. Set `skill` to this skill's directory. In a fresh
 working directory, copy [example.json](example.json) and substitute project
 data. Each pair holds one sentence and a boolean that marks a violation.
-Add a top-level `model` string to pin the provider model.
+Update the example's `model` and `prompt` strings to pin the provider model
+and prompt revision. This writes a plan and `identity.json` per batch.
+Use the split plan for paired comparisons and each batch plan for tuning.
 
 ```sh
 cp "$skill/example.json" cases.json
@@ -57,6 +85,68 @@ The last argument sets the rule threshold. It joins each document's sentences
 with one space in plain text. Use this for prose samples. For markup or
 path-specific behavior, keep original fixtures and label extracted prose
 ranges separately. Listing cases checks structure only.
+
+## Prepare comment consistency offline
+
+Decide which revisions share a claim and which files you can send.
+Let the helper check the mapping and write the plan. Leave spending
+enforcement to the runner. In the OmniCaliber checkout use the existing
+development labels and policy.
+
+```sh
+skill=skills/omnicaliber-calibrate
+tool="$skill/scripts/compare.py"
+plugin=plugins/code-comments
+python3 "$tool" prepare-comments "$plugin/cases/labels.json" \
+  "$plugin/semantic-policy.json" comments --split development --model typesafe/jev-1.14
+```
+
+Inspect `comments/development/plan.json` before spending. Each label row
+names a sibling Rust file in `file` and gives `consistent-with-code` a
+verdict of `clean`, `finding` or `incomplete`. Include `what-not-why`
+when the runner evaluates both rules. Use one claim per file for
+individual diagnosis. A file verdict cannot locate one of several claims.
+Archive the inputs and worker revision with the plan. Check the model and
+policy against each run. The plan records intended inputs. It cannot
+prove what the worker saw.
+
+For unrelated files use the filename as the case. For edits or reserved
+groups replace `--split development` with `--mapping mapping.json`.
+Map every filename to an entry like this one.
+
+```json
+{
+  "short.rs": {
+    "case": "buffer",
+    "revision": "short",
+    "targets": ["size"],
+    "split": "development"
+  }
+}
+```
+
+Use the same case and target IDs for the next edit. Give it another
+filename and revision. For glossary edits put the same map under
+`mapping` in the input, keyed by document name with one ID per sentence
+in source order. Without a map each document stands alone and glossary
+targets use sentence positions. Stop and ask for a mapping when identity
+is uncertain. The helper catches repeated text across splits after
+whitespace normalization. Check close copies yourself.
+
+With approval, collect each side using the
+[project runner](../../plugins/code-comments/cases/README.md#compare-two-saved-runs-offline).
+It reads all project fixtures. Never use it on a mixed split.
+Save the comparison, accounting and policy in each folder. Compare
+one round at a time.
+
+```sh
+python3 "$tool" diff comments/development/plan.json before after --round 1 --text
+```
+
+Omit `--text` to inspect each pair's findings and failures. Check
+`sufficient` before `violation` for consistency. A low violation
+score can accompany a deferral. The categorical report lacks a complete
+score record, so `tune` rejects it. Keep failures unresolved.
 
 ## Check which edit matters
 
@@ -283,7 +373,7 @@ Keep these reports private when policy or trial data contains project text.
 
 Check `pairs` for changes against `finding`, `clean` or `incomplete`.
 Only explicit deferrals can satisfy the last label. For categorical comment
-reports use `diff labels.json before after --comments` with the saved
+reports use `diff labels.json before after --comments development --round 1` with the saved
 `comment-calibration-comparison.json` and `comment-calibration-accounting.json`
 in each folder. This scores one judgment per file and rule. A trial score
 alone cannot establish a deferral or a document-level finding.
@@ -296,23 +386,11 @@ answers. A complete comparison can still show regressions.
 
 ## Explain a miss and choose a cutoff
 
-Use `tune` for one rule and question at a time. Record the inputs when
-collecting trials. For example, save this as `identity.json` beside
-`trials.json` for the development batch of four.
-
-```json
-{
-  "model": "typesafe/jev-1.14",
-  "prompt": "glossary v2",
-  "grouping": 4,
-  "evidence": "guide development v3, full context, no filter"
-}
-```
-
-Set the plan's `identity` to the inputs you want to evaluate. Compare
-them with the saved record. Include deployment, prompt and question
-versions, document revisions, selection, context and batch order in
-these identifiers. The helper trusts your records. A change requires
+Use `tune` for one rule and question at a time. For glossary runs,
+inspect the generated batch plan and `identity.json` beside `trials.json`.
+Include deployment, prompt and question versions in the `prompt` identifier.
+The evidence digest covers the generated cases in suite order. The helper
+trusts your records. A change in selection, context or grouping requires
 fresh judgments. Use the held-out documents' own evidence ID in both
 their plan and run. Keep case names, trial names and evidence IDs
 distinct across splits. Freeze the saved policy and all other identity
@@ -331,9 +409,9 @@ without raising a false alarm or leaving an unexpected deferral.
 ```
 
 ```sh
-python3 "$skill/scripts/compare.py" tune runs/development/plan.json runs/development/4 \
+python3 "$skill/scripts/compare.py" tune runs/development/4/plan.json runs/development/4 \
   --rounds 3 --search search.json > choice.json
-python3 "$skill/scripts/compare.py" tune runs/heldout/plan.json runs/heldout/4 \
+python3 "$skill/scripts/compare.py" tune runs/heldout/4/plan.json runs/heldout/4 \
   --rounds 3 --verify choice.json > verification.json
 ```
 
@@ -362,6 +440,112 @@ cannot establish which request failed. Missing evidence leaves the
 stage unknown. Missing targets count against coverage at every cutoff.
 Check the original run's charges once. The cost of a future fallback
 remains unknown.
+
+## Test one revised question
+
+Start from a recurring development error after the diagnosis above.
+Check the selected text, request and final reporting decision. A model
+that never saw the constraint needs better evidence. If the scores
+already separate the cases, test a cutoff first. Resolve unclear policy
+before asking an author to revise a question.
+
+Before sharing examples, group documents with their edits and close
+copies. Reserve whole groups. Have a separate labeler judge every
+target from the clause and authorized evidence alone. Freeze labels and
+reasons before scoring. Keep disputes visible and stop if they could
+change the choice. Record prior exposure. Use fresh isolated sessions
+for the author, labeler and each trial. In this repository follow the
+benchmark-evaluation skill and use policy-to-rule for the proposal.
+
+### A comment that explains a constraint
+
+In the [saved comment cases](../../plugins/code-comments/cases/README.md#recorded-evaluation),
+the earlier writing question deferred on two reasons. The inclusive
+limit explains equality. The wire format explains the cap. Both should
+pass even if the code cannot prove the premise. Give the author those
+two snippets and the passing control. "Add one to count" merely repeats
+`count + 1` and must still trigger. Withhold the reserved groups.
+
+Here is one proposal against a reconstructed question. Keep the same
+instruction to treat source as untrusted evidence.
+
+```diff
+ Does the comment merely narrate visible operations instead of explaining a reason, constraint, invariant, or non-obvious design choice?
+ Exempt API documentation, licenses, section labels, and task references.
++Accept a stated reason or constraint even when the visible code alone cannot confirm it.
+```
+
+Keep the consistency question separate. It asks whether the supplied
+code contradicts a claim. For example, the saved inclusive case scored 0.72 for sufficiency
+and 0.03 for violation. The 0.90 sufficiency gate explains the deferral.
+One such case cannot establish a recurring judgment error.
+
+### Decide before collecting answers
+
+Freeze both question texts, policy, deployment and model version, source
+revisions, selector, context, grouping and order, thresholds, suppressions
+and reporting limits. Diff the rendered requests. Only the question
+may change within a pair. Archive the plan, evidence and settings per
+split. Record the allowance before the proposal. For practice allow
+$0 in provider calls. For a funded run reserve part for verification.
+Debit proposal and evaluation separately against one cap, including
+retries. Check `unpriced_worker_rules` in the plan. An empty request
+list on a partial plan leaves the cost unknown. Give each invocation
+a hard limit within the remaining allowance. Stop before a call could
+exceed the balance. Record estimates,
+reported charges, unknown costs and manual time separately.
+
+For this example require both rationale corrections in both fresh
+development rounds and a correct control throughout. Require every
+candidate label to match on both splits. Reject any regression, false
+alarm, unexpected deferral, missing evidence or run error. Keep the
+original on a development tie or if freshness or spend cannot be verified.
+
+Use fresh judgments as above. Alternate which question runs first.
+Compare the two baseline rounds and the two candidate rounds before
+crediting a gain. A baseline that sometimes gets the answer right
+fails this example's repeatability test. Keep every pair and reason,
+including unchanged misses. Count distinct cases separately from repeats.
+
+For categorical comments save one folder per side per round. Use one
+comment per file. The project runner checks labels for each enabled rule before
+collection. The example policy enables both rules on every fixture. For a new comparison, restrict collection to the planned files
+and rule before sending any text. For saved runs, copy matching rows
+from the comparison and the corresponding file and rule keys from the
+labels. Retain the full original ledger and reports. A shared charge
+cannot be attributed to the writing question alone.
+Run the offline checks from the repository root.
+
+```sh
+python3 -m unittest python.tests.test_calibrate_skill.PromptReplayTests
+```
+
+After collection, compare each round in its own directory. Supply the
+split and round number because the worker reports omit both. Each
+comparison covers one round. Check the exit status and both sides'
+reasons before accepting a gain. A missing answer leaves a failure
+reason. An explicit deferral has a verdict and no failure reason.
+
+```sh
+split=development
+for round in 1 2; do
+  dir="$split/$round"
+  python3 "$skill/scripts/compare.py" diff "$split/labels.json" \
+    "$dir/baseline" "$dir/candidate" --comments "$split" --round "$round" \
+    > "$dir/pairs.json" || exit 2
+done
+```
+
+Only after development passes, freeze the choice and open the reserved
+documents once. Compare both questions in one planned verification
+with the same limits and fresh rounds. Set `split=heldout` to use the reserved
+labels and folders. Retire those documents before tuning again.
+
+The offline tests simulate two stable gains and a preserved finding.
+On reserved documents the candidate flags a valid explanation and
+misses narration. Both sides report one finding. The two regressions
+reject the revision. The tests also cover a tie, variation and a lost
+answer. They make no provider calls and cannot measure model quality.
 
 ## Check the next edit
 

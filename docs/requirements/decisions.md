@@ -712,11 +712,28 @@ Invalid replies and unsupported lookups cannot authorize paid work.
 
 Keep remote hits out of the publication set. Only a confirmed miss or
 expiry permits new work for an eligible key. Preserve failures alongside
-other results and skip publication when evaluation fails.
+other results. A failed provider request or an inconclusive judgment
+leaves other eligible entries available for [publication](cli.md#named-remote-caches).
+Skip publication if the check aborts, a remote entry fails validation
+or the reader fails, including at shutdown.
 
 [DataLoader](https://github.com/graphql/dataloader/blob/v2.2.3/src/index.js)
-groups pending requests and shares work for identical keys. Follow that
-pattern within one check and bound the wait for later keys.
+shares pending work for identical keys. Follow that pattern within each
+adapter batch. Send distinct keys in first occurrence order before any
+split. Check framing, response shape and key order in every part before
+releasing any reply. A protocol error fails the whole batch. Each caller
+then validates its answer against its request and retains its own evidence
+and finding location. An invalid answer fails that lookup. It cannot turn
+into a miss or cancel a confirmed miss for another key. A later batch can check the same key again because a
+publisher may have filled a miss. [Estimate shared work once](accounting.md#cache-only-results)
+across batches.
+
+[Amazon DynamoDB BatchGetItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchGetItem.html)
+also rejects duplicate keys. Its responses can omit absent items and
+arrive out of order. Require explicit ordered replies here because an
+incomplete response could otherwise authorize a paid call. Neither API
+establishes the cause of a failed lookup without the rejected batch.
+
 [Git checkout](https://github.com/git/git/blob/v2.49.0/unpack-trees.c)
 can prefetch from an index of known object IDs. We defer that approach
 because extraction and context changes can alter the keys during a run.

@@ -3,7 +3,7 @@
 import unittest
 
 from comment_rules import check
-from evaluate import compare
+from evaluate import compare, labeled_rules
 from omnicaliber_worker import Decisions, Invocation
 
 
@@ -30,6 +30,15 @@ def check_comments(comments, rule, decide):
 
 
 class SemanticRuleTests(unittest.TestCase):
+    def test_calibrate_only_enabled_rules(self) -> None:
+        rule = "consistent-with-code"
+        config = {"rules": {f"comment-policy/{rule}": {}}}
+        labels = [{"file": "claim.rs", rule: "incomplete"}]
+        self.assertEqual(labeled_rules(config, labels), [rule])
+        config["rules"]["comment-policy/what-not-why"] = {}
+        with self.assertRaisesRegex(ValueError, "Label every enabled"):
+            labeled_rules(config, labels)
+
     def test_calibration_requires_evidence_for_clean_and_inconclusive(self) -> None:
         rule = "consistent-with-code"
         key = f"comment-policy/{rule}"

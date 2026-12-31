@@ -19,10 +19,18 @@ HIT = {
 
 
 class TrialSweep(unittest.TestCase):
-    def sweep(self, *rows: dict, cutoff: str = "0.8", error: bool = False) -> dict:
+    def sweep(
+        self,
+        *rows: dict,
+        cutoff: str = "0.8",
+        error: bool = False,
+        combined: bool = False,
+    ) -> dict:
         with tempfile.TemporaryDirectory() as tmp:
             report = Path(tmp) / "report.json"
-            report.write_text(json.dumps(rows))
+            report.write_text(
+                json.dumps({"trials": rows, "entries": []} if combined else rows)
+            )
             result = subprocess.run(
                 [
                     sys.executable,
@@ -41,6 +49,9 @@ class TrialSweep(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 2 if error else 0, result.stderr)
         return {} if error else json.loads(result.stdout)
+
+    def test_combined_ledger(self) -> None:
+        self.assertEqual(self.sweep(HIT, combined=True), self.sweep(HIT))
 
     def test_excluded_positive(self) -> None:
         report = self.sweep(

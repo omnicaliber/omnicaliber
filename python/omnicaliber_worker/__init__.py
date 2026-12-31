@@ -16,7 +16,15 @@ from typing import Literal, TypedDict, cast
 
 from ._channel import standard_streams
 from ._limits import MAX_RECORDS
-from .document import Document, DocumentFinding, DocumentRule, Edit, Fix, _TargetCount
+from .document import (
+    CommentSpan,
+    Document,
+    DocumentFinding,
+    DocumentRule,
+    Edit,
+    Fix,
+    _TargetCount,
+)
 from .file_sets import (
     CollectedFact,
     CollectedFile,
@@ -39,6 +47,7 @@ __all__ = [
     "CollectedSets",
     "Comment",
     "CommentContext",
+    "CommentSpan",
     "CommentsView",
     "Decisions",
     "Declaration",

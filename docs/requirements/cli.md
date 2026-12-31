@@ -167,11 +167,13 @@ finalization on media or establishes that adapter output stays stable.
     because they hold the run's own results. Their paths are compared after
     resolving symlinks. [Baseline files](#baseline-files-in-discovery) compares
     this with other tools.
-  - Discovery shall keep only files whose extension the engine can lint: every
+  - Discovery normally keeps only files whose extension the engine can lint: every
     built-in [input format](#input-formats) except `.txt`, including source code
     and TOML, and the configured [`formats`](rules.md#custom-formats). `--format`
     shall set how the selected files are read and shall not select others, for the
     reason in [A named format and discovery](#a-named-format-and-discovery).
+    A directory check also admits [pairs of exact text inputs](rules.md#exact-text-inputs)
+    when neither path has a known format and no format override applies.
     `suggest` shall keep only Markdown and MDX.
   - A discovered file shall get the same rules and findings as when it is named.
     [File selection in comparable linters](#file-selection-in-comparable-linters)
@@ -1007,6 +1009,22 @@ comparison shall leave completed comparisons visible. Summarize paths
 outside all comparison patterns with one count. When every path falls
 outside the patterns, explain how to trigger a comparison. Give each
 sentence selector its own line too.
+
+For each effective name comparison in the plan, match its index and
+configuration digest against both selection counts and extraction
+failures. List each pair without either kind of evidence as `unstarted`
+with both paths or patterns. JSON and saved coverage put these entries
+in `unstarted_comparisons` with `index`, `configuration`, `left` and `right`.
+Omit the field when empty. These entries leave path counts and exit
+status unchanged. A staged check may intentionally cover only one pair.
+
+[JaCoCo](https://www.jacoco.org/jacoco/trunk/doc/counters.html) reports
+missed branches even on a line that ran. Likewise, show which comparisons
+a checked rule missed. A percentage would hide the two paths a user needs
+to rerun the check. [Inozemtseva and Holmes](https://www.cs.ubc.ca/~rtholmes/papers/icse_2014_inozemtseva.pdf)
+found that test coverage alone predicted fault detection poorly. Their
+study supports using gaps to guide investigation. It did not measure
+lint coverage or establish a threshold for failing partial checks.
 
 Show a failed match requirement once per rule, configuration and selector
 in text. Cite the side's path or pattern even when a peer triggered the
@@ -2125,7 +2143,7 @@ because many hold data, such as `requirements.txt`. Name them to check them.
 
 An [exact text input](rules.md#exact-text-inputs) lets a configured
 linked rule read a named file when no format applies. This exception
-does not select other document rules or expand discovery. Otherwise a
+does not select other document rules. Otherwise a
 named file whose extension is missing or unknown shall fail. Reading it as
 Markdown can skip text, such as an indented line, and still report a clean file.
 
@@ -2616,7 +2634,8 @@ that reviews can store there.
    stops the check with exit 2 before provider work.
 2. Keep the adapter open throughout the check. For each batch of
    [eligible decisions](decisions.md#selective-remote-decisions), send
-   one LF-terminated JSON array of exact keys. Each key is a 43-character
+   one LF-terminated JSON array of distinct keys in first occurrence
+   order. Each key is a 43-character
    digest. Collect up to 256 requests for up to two milliseconds after
    taking the first queued key. Allow one batch in flight and queue up to
    256 more requests. Wait for one LF-terminated JSON array of
@@ -2625,22 +2644,32 @@ that reviews can store there.
    mismatched keys, invalid JSON and replies above 32 MiB including LF.
    For a reply that would exceed the limit, the adapter may return
    `split` followed by LF. Halve that group and retry both parts within
-   the original deadline. Reject a split of a single key. Validate all
-   parts before releasing a miss to the provider.
+   the original deadline. Reject a split of a single key. Check framing, response shape and key
+   order in all parts before releasing a miss to the provider.
    Fail the affected lookup before provider work on a protocol error.
    Close stdin after evaluation and require EOF and successful adapter
    exit before publication.
 3. Only `OMNICALIBER_CACHE_PUBLISH=1` enables publication. Accept `0` or
-   absence for read-only operation. Reject other values. After exit 0 or 1,
-   invoke `publish NAME DIR` with the same directory if enabled. A failed
-   publication returns 2 and preserves the check output. Allow 120 seconds
+   absence for read-only operation. Reject other values. When enabled,
+   invoke `publish NAME DIR` with the same directory after the check returns
+   an exit code, including 2 for a partial check. Skip publication if the
+   check aborts or the reader fails. A failed publication returns 2 and
+   preserves the check output. Allow 120 seconds
    each for startup, each exchange, shutdown and publication. Discard
    staging after the run. Never copy entries to
    or from a persistent local cache during remote operation.
 
+Decide reuse separately for each model response and extracted view.
+Keep complete, validated responses with their raw scores, even when a
+rule finds a score inconclusive. On a hit, the rule applies its thresholds
+again. Exclude failed, missing, malformed and skipped responses. Share
+views only when the adapter allows them and the view qualifies for reuse.
+Local caches save eligible entries as they finish. Remote publication
+leaves the check status, findings, failures and usage accounting intact.
+
 To measure a remote check, set `OMNICALIBER_CACHE_TRACE_DIR` to a fresh
 private directory per check. After startup the CLI creates `batches.jsonl`.
-Each row gives the key count, first request's queue wait, collection and
+Each row gives the distinct key count, first request's queue wait, collection and
 exchange durations in microseconds, outcome, and validated hit and miss
 counts (null on failure). The inclusive range from `first_group` through
 `last_group` numbers outgoing lookup lines from one, including split parts.
@@ -2680,6 +2709,15 @@ that a later pull or write will succeed.
 `--cache-only` implies this requirement and requires `--budget` and
 `--accounting-report`. It prints the `cache_only` status as a JSON object on stdout in place of findings, never publishes
 and records [outstanding work](accounting.md#cache-only-results).
+Include `reason: null` for `complete` and `outstanding`. For `failed`, exit
+2 and give a fixed reason on stdout even if no report was created.
+Use `remote_required` and `remote_bypassed` for remote policy failures,
+`startup` for staging failure, `pull_failed` for failure to open the
+adapter session, and `lookup_failed` for a failed reader exchange or
+shutdown. Use `report_failed` for report destination errors and
+`check_failed` for other failures. Report the first recorded reason.
+A failed pull alone cannot establish that a grant was denied. Never
+include adapter output or raw error messages in the reason.
 Use trusted rules and extractors. The provider block covers host model
 requests. External programs retain their own network access.
 
@@ -2687,7 +2725,7 @@ After publication require one JSON object on stdout, for example
 `{"inserted":1,"existing":2}`. Require exactly these two unsigned
 64-bit integer counts with a representable sum. Missing or malformed
 receipts fail the check even on exit 0. Preserve the
-[publication result](accounting.md#cache-only-results) on failure.
+[reader and publication results](accounting.md#remote-reader-and-publication-results) on failure.
 
 ### Why separate permission, work and publication?
 
@@ -4426,6 +4464,59 @@ and range within a case. Completion order can vary. A rule label alone
 cannot identify which targets or questions should produce a finding.
 Missing decisions provide no evidence that a target passed.
 
+#### Prepare a calibration run
+
+The skill recommends a setting from project policy and the cost of misses,
+false alarms and review. When priorities are unknown, state provisional
+assumptions and explain what would change the recommendation. Freeze
+limits, case groups and labels before collection. Obtain permission for
+sharing and spending.
+The tool checks identities and splits, writes plans offline, pairs saved
+answers and applies the chosen limits. The runner enforces the budget
+for each invocation. Preparation and cutoff search make no provider calls.
+
+Use one trial name per revision. A mapping assigns each trial a case,
+revision and ordered target IDs. Reject duplicate keys, repeated case
+revisions, missing labels or files, conflicting assignments and cases or
+copies that cross splits. Compare text after collapsing whitespace.
+Authors must still group paraphrases and related edits. Never infer their
+identity from proximity.
+
+Glossary plans identify sentence ranges in UTF-8 bytes. A pinned model
+and prompt revision let the helper record the grouping and evidence for
+each batch size. Comment plans record the policy, model, source and label
+digests and one categorical judgment per file and rule. Consistency asks
+whether the code supplies enough evidence before interpreting violation
+probability. Keep deferrals separate from failed observations. Categorical
+reports support comparison and inspection of failure reasons. Reject cutoff
+search because those reports omit the scores needed to replay both decisions.
+
+#### Which experiment conventions apply here?
+
+These choices follow the tools' published documentation.
+
+- Follow [LangSmith dataset versions](https://docs.langchain.com/langsmith/manage-datasets)
+  by pinning inputs. Use local snapshots and digests so review can run
+  offline and a later edit cannot silently redefine the intended cases.
+- Use [Braintrust's custom comparison keys](https://docs.braintrust.dev/evaluate/compare-experiments).
+  Reject its default of matching whole inputs. An edit can move the same
+  claim, and two different claims can share text.
+- Follow [Inspect's saved log scoring](https://inspect.aisi.org.uk/reference/inspect_score.html)
+  for threshold changes. Exclude model grading from offline replay because
+  it introduces new judgments and charges.
+- Take explicit candidate lists from [GridSearchCV](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.GridSearchCV.html).
+  Keep preference order and test the first qualifying cutoff once on reserved
+  cases. Skip automatic refitting because choosing a threshold requires no new model.
+- Separate proposing a trial from recording its outcome as in
+  [Optuna's ask and tell interface](https://optuna.readthedocs.io/en/stable/reference/generated/optuna.study.Study.html).
+  Skip adaptive sampling for a short list of cutoffs. Every candidate can
+  reuse the same answers.
+- Avoid automatic [Promptfoo variable combinations](https://www.promptfoo.dev/docs/configuration/guide/).
+  Crossing prompts, models and batch sizes multiplies paid requests.
+  Compare planned settings on the same cases and reserve funds for verification.
+
+#### Compare saved judgments
+
 The [calibration helper](../../skills/omnicaliber-calibrate/SKILL.md#compare-saved-decisions)
 compares saved runs offline. Its plan fixes the split, policy, label source
 and expected judgments. Pair each case, revision, stable target, rule,
@@ -4434,9 +4525,17 @@ run. Normalize indexed glossary questions by range. Keep unmatched evidence
 and valid siblings. Count missing and ambiguous answers against coverage.
 Only an explicit inconclusive judgment can match an expected deferral.
 
+For categorical comment reports, require the split and round number.
+Each report pair covers one round. Preserve its number on each target
+and show it with the split in the text summary. A missing or failed
+baseline judgment cannot earn a gain. A correct baseline followed by
+a lost answer still counts as a regression.
+
 Report changes in correctness, false alarms and unresolved judgments.
 Count distinct issues across revisions and rounds separately. Recall uses
-every planned positive and stays unknown when there are none. Count each
+every planned positive and stays unknown when there are none. Paired
+comparisons and cutoff searches report precision as correct findings
+divided by all findings. No findings leave precision unknown. Count each
 ledger attempt once across shared answers, including retries. Keep estimates
 separate and leave total charges unknown when any charge is missing.
 
@@ -4452,6 +4551,12 @@ batch size and report changed membership and omitted evidence.
 Reject stale request IDs, reused samples and cache hits as independent
 observations. Preserve valid siblings, excluded positives and unknown
 charges. Flag uncertainty when repeats disagree or evidence is missing.
+
+For a single sentence per case, the project runner shall save a plan
+and identity before collection. Pin the executable that builds the prompt,
+the model and the evidence. Keep the CLI trials and ledger together so
+offline comparisons can check request IDs and account for reuse.
+The sweep accepts this combined report or a trial array.
 
 Before comparing cutoffs, the offline sweep shall reproduce judged
 outcomes at the configured cutoff. The calibration helper's

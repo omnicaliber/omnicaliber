@@ -250,22 +250,42 @@ impl Side {
     }
 }
 
-/// Checkout paths in configuration order for the name-sets audit.
+/// One configured comparison, before any members have been checked.
+pub struct ComparisonPlan {
+    /// Left and right checkout paths or patterns, in that order.
+    pub paths: [String; 2],
+    /// Digest of the normalized comparison used in selection evidence.
+    pub configuration: String,
+    /// Whether both sides declare exact text inputs.
+    pub exact_text: bool,
+}
+
+fn comparison_digest(options: &serde_json::Value) -> String {
+    omnicaliber_core::artifacts::evidence::Snapshot::new(options.to_string().as_bytes())
+        .digest()
+        .to_owned()
+}
+
+/// Checkout paths in configuration order for discovery, coverage and audits.
 ///
 /// # Errors
 /// Rejects malformed comparisons and invalid checkout paths.
-pub fn comparison_paths(options: &serde_json::Value) -> Result<(usize, Vec<[String; 2]>), String> {
+pub fn comparison_paths(
+    options: &serde_json::Value,
+) -> Result<(usize, Vec<ComparisonPlan>), String> {
     let mut options: Options =
         serde_json::from_value(options.clone()).map_err(|e| e.to_string())?;
     Definition::validate(&mut options)?;
-    Ok((
-        options.max_files,
-        options
-            .comparisons
-            .into_iter()
-            .map(|pair| [pair.left.file, pair.right.file])
-            .collect(),
-    ))
+    let mut pairs = Vec::new();
+    for pair in options.comparisons {
+        let normalized = serde_json::to_value(&pair).map_err(|error| error.to_string())?;
+        pairs.push(ComparisonPlan {
+            configuration: comparison_digest(&normalized),
+            exact_text: pair.left.plain_text() && pair.right.plain_text(),
+            paths: [pair.left.file, pair.right.file],
+        });
+    }
+    Ok((options.max_files, pairs))
 }
 
 pub(crate) struct Definition;
@@ -287,7 +307,7 @@ impl RuleDefinition for Definition {
                 limitations: &[
                     "Check any member to compare both sets. A path such as `specs/*.md` combines all matching files in that directory. Findings cite the file where the name occurs. Set `options.max_files` from 1 to 64 (default 32) to bound each group and the distinct peers across comparisons for one checked file.",
                     "Use `equal`, `subset` or `superset` from left to right. Names match exactly by default. Set `case_sensitive` to false on a comparison to ignore ASCII case in every component, including exceptions. On each side, `allow_extra` accepts strings, arrays of captures or objects with `name` and `reason`.",
-                    "An exact path with a pattern and no section can read plain UTF-8 text, including .env.example or an extensionless inventory. This does not expand discovery.",
+                    "An exact path with a pattern and no section can read plain UTF-8 text, including .env.example or an extensionless inventory. Name either file explicitly to start the comparison when discovery skips it.",
                     "Compare all regex captures in order per match, optionally under a unique Markdown heading. Use `items_at` or `keys_at` with a JSON Pointer in YAML or JSON. Use `keys` for a named JavaScript, TypeScript or TSX object or Python dictionary. Later writes through a simple alias can make the registry ambiguous. Unresolved keys prevent claims of absence on that side.",
                 ],
             },
@@ -579,6 +599,7 @@ impl Scope {
                 }
             };
             let peer = link.as_ref().map(|link| SourceFile {
+                format: Format::from_path(&link.path).unwrap_or(Format::Text),
                 path: &link.path,
                 source: &link.text,
                 facts: &link.facts,
@@ -616,11 +637,7 @@ impl Scope {
         report: &mut CheckResult,
     ) {
         let selector = format!("comparisons[{}].{side}", pair.index);
-        let configuration = omnicaliber_core::artifacts::evidence::Snapshot::new(
-            pair.options.to_string().as_bytes(),
-        )
-        .digest()
-        .to_owned();
+        let configuration = comparison_digest(&pair.options);
         if let Some(error) = report.errors.get_mut(first_error) {
             error.selection_failure = Some(Box::new(SelectionFailure::Unavailable {
                 index: pair.index,

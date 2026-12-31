@@ -20,6 +20,14 @@ export default defineConfig({
             { label: 'How-to guides', paths: ['how-to/**'] },
             { label: 'Reference', paths: ['reference/**'] },
             { label: 'Explanation', paths: ['explanation/**'] },
+            {
+              label: 'Benchmarks',
+              paths: [
+                'explanation/code-benchmark',
+                'explanation/heading-benchmark',
+                'explanation/review-benchmarks',
+              ],
+            },
             { label: 'Experiments', paths: ['experiments/**'] },
           ],
         }),
@@ -145,12 +153,25 @@ export default defineConfig({
               slug: 'explanation/check-results',
             },
             {
-              label: 'Review benchmarks',
-              slug: 'explanation/review-benchmarks',
-            },
-            {
               label: 'Terms in other tools',
               slug: 'explanation/terms-in-other-tools',
+            },
+          ],
+        },
+        {
+          label: 'Benchmarks',
+          items: [
+            {
+              label: 'Code comments',
+              slug: 'explanation/code-benchmark',
+            },
+            {
+              label: 'Heading checks',
+              slug: 'explanation/heading-benchmark',
+            },
+            {
+              label: 'Review benchmarks',
+              slug: 'explanation/review-benchmarks',
             },
           ],
         },

@@ -345,6 +345,88 @@ pub(crate) fn walk(
     result
 }
 
+pub(crate) struct DirectoryPair {
+    pub paths: [PathBuf; 2],
+    pub active: [bool; 2],
+    pub discover: bool,
+}
+
+impl DirectoryPair {
+    fn triggers(&self) -> impl Iterator<Item = &PathBuf> {
+        self.paths
+            .iter()
+            .zip(self.active)
+            .filter_map(|(path, active)| active.then_some(path))
+    }
+}
+
+pub(crate) fn walk_directory(
+    root: &Path,
+    filters: &Filters<'_>,
+    cwd: &Path,
+    pairs: &[DirectoryPair],
+) -> Walk {
+    if !pairs.iter().any(|pair| pair.discover) {
+        return walk(root, None, filters, cwd);
+    }
+    let base = match root.canonicalize() {
+        Ok(base) => base,
+        Err(error) => {
+            return Walk {
+                errors: vec![format!("{}: {error}", root.display())],
+                ..Walk::default()
+            };
+        }
+    };
+    let prefix = relative(root);
+    let absolute = |path: &Path| base.join(path.strip_prefix(&prefix).unwrap_or(path));
+    let candidates: HashSet<_> = pairs.iter().flat_map(|pair| &pair.paths).collect();
+    let include = |path: &Path| (filters.accepts)(path) || candidates.contains(&absolute(path));
+    let mut result = walk(
+        root,
+        None,
+        &Filters {
+            accepts: &include,
+            ..*filters
+        },
+        cwd,
+    );
+    // Require both entries to survive the same walk before opening either one.
+    let present: HashSet<_> = result
+        .found
+        .iter()
+        .map(|path| absolute(path))
+        .filter(|path| candidates.contains(path))
+        .collect();
+    // Checking a shared path starts every comparison that names it.
+    // Prefer its peer when a second comparison did not survive the walk.
+    let complete = |pair: &DirectoryPair| pair.paths.iter().all(|path| present.contains(path));
+    let blocked: HashSet<_> = pairs
+        .iter()
+        .filter(|pair| !complete(pair))
+        .flat_map(DirectoryPair::triggers)
+        .collect();
+    let mut triggers = HashSet::new();
+    for pair in pairs.iter().filter(|pair| pair.discover && complete(pair)) {
+        let mut eligible = pair
+            .triggers()
+            .filter(|path| !blocked.contains(path))
+            .peekable();
+        if eligible.peek().is_none() {
+            result.errors.push(format!(
+                "cannot start name-sets comparison between {} and {} without reading a peer outside this directory scan",
+                crate::escape_lines(&pair.paths[0].display().to_string()),
+                crate::escape_lines(&pair.paths[1].display().to_string())
+            ));
+        }
+        triggers.extend(eligible);
+    }
+    result
+        .found
+        .retain(|path| (filters.accepts)(path) || triggers.contains(&absolute(path)));
+    result
+}
+
 /// Expand input arguments, given from `cwd`, into concrete inputs.
 ///
 /// Classification per argument: standard input passes through; an existing
@@ -366,6 +448,15 @@ pub(crate) fn resolve(
     files: &[PathBuf],
     filters: &Filters<'_>,
     cwd: &Path,
+) -> Result<Discovery, String> {
+    resolve_with_pairs(files, filters, cwd, &[])
+}
+
+pub(crate) fn resolve_with_pairs(
+    files: &[PathBuf],
+    filters: &Filters<'_>,
+    cwd: &Path,
+    pairs: &[DirectoryPair],
 ) -> Result<Discovery, String> {
     let mut errors = Vec::new();
     let mut unmatched = Vec::new();
@@ -389,7 +480,7 @@ pub(crate) fn resolve(
         {
             let (walked, empty) = if directory {
                 (
-                    walk(token, None, filters, cwd),
+                    walk_directory(token, filters, cwd, pairs),
                     "no lintable files found in directory",
                 )
             } else {

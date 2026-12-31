@@ -181,11 +181,8 @@ pub struct FileRequest<'a> {
 /// # Errors
 /// Names the first rule or derivation chain that cannot run.
 pub fn validate(format: Format, rules: &[Rule], fields_selected: bool) -> Result<(), String> {
-    let routed: Vec<_> = rules
-        .iter()
-        .filter(|rule| !linked_source::reads(rule))
-        .cloned()
-        .collect();
+    let linked = linked_source::select(format, rules);
+    let routed: Vec<_> = rules.iter().filter(|rule| !linked(rule)).cloned().collect();
     for (route, selected) in plan(format, &routed)? {
         if let Some(missing) = unadapted(&route) {
             return Err(format!(
@@ -243,10 +240,18 @@ pub fn inapplicable(
 ) -> Result<Vec<Inapplicable>, String> {
     let mut skipped = Vec::new();
     let mut kept = Vec::new();
+    let linked = linked_source::select(format, rules);
+    let applicable = rules.iter().any(|rule| {
+        linked_source::reads(rule)
+            && linked_source::rejection(rule.descriptor().source_requirements, format, path)
+                .is_none()
+    });
     for rule in rules {
         let reason = if linked_source::reads(rule) {
             linked_source::rejection(rule.descriptor().source_requirements, format, path)
                 .map(str::to_owned)
+        } else if applicable && linked(rule) {
+            None
         } else {
             rejection(format, rule, fields_selected)
         };
@@ -500,7 +505,7 @@ pub async fn lint_file(
         .rules
         .iter()
         .cloned()
-        .partition(linked_source::reads);
+        .partition(linked_source::select(format, request.rules));
     let linked = gate.admitted(&linked);
     let viewed: Vec<_> = unlinked
         .into_iter()

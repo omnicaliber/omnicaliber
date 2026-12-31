@@ -7,6 +7,7 @@ export type {
 export { LocatedText } from './located-text.ts';
 export { WorkerDecisions } from './worker/decisions.ts';
 export {
+  type CommentSpan,
   Document,
   type DocumentEdit,
   DocumentFinding,

@@ -14,6 +14,8 @@ pub(crate) struct Row {
     worker_targets: Option<WorkerTargets>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     target_selections: Vec<omnicaliber_core::execution::run_results::TargetSelection>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    unstarted_comparisons: BTreeSet<UnstartedComparison>,
     #[serde(skip)]
     unavailable: BTreeSet<(usize, String, String, String)>,
     completed: usize,
@@ -32,6 +34,21 @@ struct WorkerTargets {
 }
 
 impl Row {
+    fn record_unstarted(&mut self, mut expected: BTreeSet<UnstartedComparison>) {
+        let started: BTreeSet<_> = self
+            .target_selections
+            .iter()
+            .filter_map(|selection| Some((selection.comparison?.index, &selection.configuration)))
+            .chain(
+                self.unavailable
+                    .iter()
+                    .map(|(index, config, _, _)| (*index, config)),
+            )
+            .collect();
+        expected.retain(|pair| !started.contains(&(pair.index, &pair.configuration)));
+        self.unstarted_comparisons = expected;
+    }
+
     fn report_targets(&mut self, count: Option<u32>) {
         if let Some(count) = count {
             let totals = self.worker_targets.get_or_insert_default();
@@ -44,7 +61,37 @@ impl Row {
 
 pub(crate) type Summary = BTreeMap<String, Row>;
 
+#[derive(Eq, Ord, PartialEq, PartialOrd, Serialize)]
+struct UnstartedComparison {
+    index: usize,
+    configuration: String,
+    left: String,
+    right: String,
+}
+
+fn expected_comparisons(plan: &RunPlan) -> Result<BTreeSet<UnstartedComparison>, String> {
+    let mut expected = BTreeSet::new();
+    let mut seen = std::collections::HashSet::new();
+    for rule in plan.inputs().iter().flat_map(|input| &input.rules.builtin) {
+        if rule.id() != "omnicaliber/name-sets" || !seen.insert(rule.options()) {
+            continue;
+        }
+        let (_, pairs) = rules_engineering::comparison_paths(rule.options())?;
+        for (index, pair) in pairs.into_iter().enumerate() {
+            let [left, right] = pair.paths;
+            expected.insert(UnstartedComparison {
+                index,
+                configuration: pair.configuration,
+                left,
+                right,
+            });
+        }
+    }
+    Ok(expected)
+}
+
 pub(crate) struct Expected {
+    comparisons: BTreeSet<UnstartedComparison>,
     files: BTreeMap<String, BTreeSet<String>>,
     unreadable: Vec<String>,
     sets: Summary,
@@ -74,7 +121,7 @@ fn record_unavailable(
 }
 
 impl Expected {
-    pub(crate) fn new(plan: &RunPlan) -> Self {
+    pub(crate) fn new(plan: &RunPlan) -> Result<Self, String> {
         let files = plan
             .inputs()
             .iter()
@@ -104,11 +151,12 @@ impl Expected {
                 },
             );
         }
-        Self {
+        Ok(Self {
+            comparisons: expected_comparisons(plan)?,
             files,
             sets,
             unreadable: plan.skips().unreadable_rules().cloned().collect(),
-        }
+        })
     }
 
     pub(crate) fn summarize(mut self, report: &RunReport) -> Summary {
@@ -164,6 +212,9 @@ impl Expected {
                 .or_default()
                 .target_selections
                 .push(selection);
+        }
+        if let Some(row) = rows.get_mut("omnicaliber/name-sets") {
+            row.record_unstarted(self.comparisons);
         }
         for (id, row) in &mut rows {
             (row.status, row.advice) = if row.incomplete > 0 {
@@ -261,6 +312,14 @@ pub(crate) fn print(rows: &Summary, report: &RunReport) {
         }
         eprintln!("{line}");
         print_selections(row);
+        for pair in &row.unstarted_comparisons {
+            eprintln!(
+                "  Comparison {} (unstarted, configuration {:.12})",
+                pair.index, pair.configuration
+            );
+            eprintln!("    left ({})", crate::escape_lines(&pair.left));
+            eprintln!("    right ({})", crate::escape_lines(&pair.right));
+        }
         if names && row.empty > 0 {
             eprintln!("  Paths outside all comparison patterns: {}", row.empty);
             if row.status == "empty" {

@@ -43,6 +43,7 @@ export type CheckRequest = Request & {
    * The file's exact text, present when the rules require `source`.
    */
   source?: string;
+  comment_spans?: DocumentComments;
   front_matter?: FrontMatter;
   data?: ParsedData;
   /**
@@ -301,6 +302,17 @@ export interface CacheResult {
 export interface CacheReply {
   id: string;
   result: CacheResult;
+}
+export interface DocumentComments {
+  supported: boolean;
+  spans: CommentSpan[];
+  errors: string[];
+}
+export interface CommentSpan {
+  span: Span;
+  context: Span | null;
+  context_complete: boolean;
+  documentation: boolean;
 }
 export interface FileReferences {
   origin: ReferenceTarget;

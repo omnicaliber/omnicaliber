@@ -149,6 +149,16 @@ export function applicableFiles(rule: CatalogRule, files: SourceFile[]) {
 export function defaultOptions(rule: CatalogRule): string {
   const known: Record<string, unknown> = {
     'omnicaliber/name-sets': namePolicy.rules['omnicaliber/name-sets'].options,
+    'omnicaliber/workflow-pins': {
+      pins: [
+        {
+          action: 'oven-sh/setup-bun',
+          input: 'bun-version',
+          file: 'ci-versions.txt',
+          tool: 'bun',
+        },
+      ],
+    },
     'omnicaliber/required-sections': {
       names: ['Behavior', 'Out of scope'],
       level: 2,

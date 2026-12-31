@@ -701,6 +701,10 @@ impl ::std::convert::From<&CacheResult> for CacheResult {
 #[doc = "      },"]
 #[doc = "      \"minItems\": 1"]
 #[doc = "    },"]
+#[doc = "    \"comment_spans\": {"]
+#[doc = "      \"description\": \"Whole comments in source order, requested alongside source.\","]
+#[doc = "      \"$ref\": \"#/$defs/DocumentComments\""]
+#[doc = "    },"]
 #[doc = "    \"data\": {"]
 #[doc = "      \"$ref\": \"#/$defs/ParsedData\""]
 #[doc = "    },"]
@@ -745,6 +749,9 @@ pub struct CheckRequest {
     pub cache_reply: ::std::option::Option<CacheReply>,
     #[doc = "Rules that require the same inputs."]
     pub checks: ::std::vec::Vec<RuleCheck>,
+    #[doc = "Whole comments in source order, requested alongside source."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub comment_spans: ::std::option::Option<DocumentComments>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub data: ::std::option::Option<ParsedData>,
     #[doc = "Present when the rules require `front_matter`."]
@@ -1675,6 +1682,55 @@ pub struct CommentFact {
 }
 impl ::std::convert::From<&CommentFact> for CommentFact {
     fn from(value: &CommentFact) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`CommentSpan`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"context\","]
+#[doc = "    \"context_complete\","]
+#[doc = "    \"documentation\","]
+#[doc = "    \"span\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"context\": {"]
+#[doc = "      \"anyOf\": ["]
+#[doc = "        {"]
+#[doc = "          \"$ref\": \"#/$defs/Span\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"null\""]
+#[doc = "        }"]
+#[doc = "      ]"]
+#[doc = "    },"]
+#[doc = "    \"context_complete\": {"]
+#[doc = "      \"type\": \"boolean\""]
+#[doc = "    },"]
+#[doc = "    \"documentation\": {"]
+#[doc = "      \"type\": \"boolean\""]
+#[doc = "    },"]
+#[doc = "    \"span\": {"]
+#[doc = "      \"$ref\": \"#/$defs/Span\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct CommentSpan {
+    pub context: ::std::option::Option<Span>,
+    pub context_complete: bool,
+    pub documentation: bool,
+    pub span: Span,
+}
+impl ::std::convert::From<&CommentSpan> for CommentSpan {
+    fn from(value: &CommentSpan) -> Self {
         value.clone()
     }
 }
@@ -3127,6 +3183,49 @@ impl ::std::convert::TryFrom<::std::string::String> for DirectoryReferenceKind {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
+    }
+}
+#[doc = "`DocumentComments`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"errors\","]
+#[doc = "    \"spans\","]
+#[doc = "    \"supported\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"errors\": {"]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"type\": \"string\""]
+#[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"spans\": {"]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"$ref\": \"#/$defs/CommentSpan\""]
+#[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"supported\": {"]
+#[doc = "      \"type\": \"boolean\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct DocumentComments {
+    pub errors: ::std::vec::Vec<::std::string::String>,
+    pub spans: ::std::vec::Vec<CommentSpan>,
+    pub supported: bool,
+}
+impl ::std::convert::From<&DocumentComments> for DocumentComments {
+    fn from(value: &DocumentComments) -> Self {
+        value.clone()
     }
 }
 #[doc = "One machine-applicable edit: replace the text in `span` with `replacement`.\n`span` addresses the decoded prose when the finding's location is `prose`, and\nthe source otherwise. The host maps prose edits to source bytes. An empty\n`replacement` is a deletion; a zero-width span is an insertion."]

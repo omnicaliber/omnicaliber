@@ -2,6 +2,10 @@
 use std::{
     path::PathBuf,
     process::Stdio,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -42,26 +46,43 @@ struct Request {
     reply: oneshot::Sender<Answer>,
 }
 
-/// Batches eligible requests from one check.
+/// Fetches eligible decisions and tracks validation failures for one session.
 #[derive(Clone)]
-pub struct Lookup(mpsc::Sender<Request>);
+pub struct Lookup {
+    pub(super) fetch: super::Fetch,
+    pub(super) rejected: Arc<AtomicBool>,
+}
 
 impl Lookup {
-    /// Read one decision or confirm a miss.
-    /// # Errors
-    /// Returns a failure if the adapter cannot answer the batch.
-    pub async fn get(self, key: String) -> Result<Answer, String> {
-        let (reply, receive) = oneshot::channel();
-        self.0
-            .send(Request {
-                queued: Instant::now(),
-                key,
-                reply,
-            })
-            .await
-            .map_err(|_| UNAVAILABLE)?;
-        receive.await.map_err(|_| UNAVAILABLE.into())
+    /// Ask a host for an exact decision or a confirmed miss.
+    #[must_use]
+    pub fn new<F, Fut>(fetch: F) -> Self
+    where
+        F: Fn(String) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Option<RemoteDecision>, String>> + Send + 'static,
+    {
+        Self {
+            fetch: Arc::new(move |key| Box::pin(fetch(key))),
+            rejected: Arc::default(),
+        }
     }
+
+    pub(super) fn reject(&self) {
+        self.rejected.store(true, Ordering::Relaxed);
+    }
+}
+
+async fn get(sender: mpsc::Sender<Request>, key: String) -> Result<Answer, String> {
+    let (reply, receive) = oneshot::channel();
+    sender
+        .send(Request {
+            queued: Instant::now(),
+            key,
+            reply,
+        })
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    receive.await.map_err(|_| UNAVAILABLE.into())
 }
 
 /// A host-authorized adapter process for one private staging directory.
@@ -70,6 +91,7 @@ pub struct Session {
     name: String,
     directory: PathBuf,
     publish: bool,
+    rejected: Arc<AtomicBool>,
     worker: Option<JoinHandle<Result<(), String>>>,
 }
 
@@ -173,6 +195,7 @@ impl Session {
             name: remote.to_owned(),
             directory,
             publish,
+            rejected: Arc::default(),
             worker: None,
         };
         let lookup = session.start().await?;
@@ -223,7 +246,7 @@ impl Session {
             while let Some(first) = requests.recv().await {
                 let start = Instant::now();
                 let queue = start.duration_since(first.queued);
-                let batch = collect(first, &mut requests).await;
+                let batch = group_requests(collect(first, &mut requests).await);
                 let keys = batch.len();
                 let sent = Instant::now();
                 let first_group = groups + 1;
@@ -259,13 +282,15 @@ impl Session {
             }
             Ok(())
         }));
-        Ok(Lookup(sender))
+        let lookup = Lookup::new(move |key| get(sender.clone(), key));
+        self.rejected = lookup.rejected.clone();
+        Ok(lookup)
     }
 
-    /// Drop all lookup handles first. Allow publication only after successful evaluation.
+    /// Drop all lookup handles first. A partial check can still stage reusable entries.
     /// # Errors
     /// Reports reader shutdown failures. The result describes publication.
-    pub async fn finish(mut self, successful: bool) -> Result<Publication, String> {
+    pub async fn finish(mut self, allow_publication: bool) -> Result<Publication, String> {
         // All evaluator handles have dropped. Close the reader before publication.
         if let Some(worker) = &mut self.worker {
             timeout(DEADLINE, worker)
@@ -273,7 +298,10 @@ impl Session {
                 .map_err(|_| "remote cache shutdown timed out")?
                 .map_err(|_| UNAVAILABLE)??;
         }
-        if !successful || !self.publish {
+        if self.rejected.load(Ordering::Relaxed) {
+            return Err(UNAVAILABLE.into());
+        }
+        if !allow_publication || !self.publish {
             return Ok(Publication::Skipped);
         }
         Ok(match response(self.command("publish")).await {
@@ -316,13 +344,35 @@ async fn collect(first: Request, requests: &mut mpsc::Receiver<Request>) -> Vec<
     batch
 }
 
+struct LookupGroup {
+    first: Request,
+    others: Vec<oneshot::Sender<Answer>>,
+}
+
+fn group_requests(batch: Vec<Request>) -> Vec<LookupGroup> {
+    let mut positions: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut groups: Vec<LookupGroup> = Vec::new();
+    for request in batch {
+        if let Some(&index) = positions.get(&request.key) {
+            groups[index].others.push(request.reply);
+        } else {
+            positions.insert(request.key.clone(), groups.len());
+            groups.push(LookupGroup {
+                first: request,
+                others: Vec::new(),
+            });
+        }
+    }
+    groups
+}
+
 async fn exchange(
-    batch: Vec<Request>,
+    batch: Vec<LookupGroup>,
     input: &mut (impl tokio::io::AsyncWrite + Unpin),
     output: &mut (impl tokio::io::AsyncBufRead + Unpin),
     groups: &mut usize,
 ) -> Result<usize, String> {
-    let keys: Vec<_> = batch.iter().map(|request| &request.key).collect();
+    let keys: Vec<_> = batch.iter().map(|group| &group.first.key).collect();
     let mut pending = vec![keys.as_slice()];
     let mut rows = Vec::with_capacity(keys.len());
     while let Some(group) = pending.pop() {
@@ -353,8 +403,11 @@ async fn exchange(
     }
     // No miss may start paid work until all parts have arrived.
     let hits = rows.iter().filter(|(_, answer)| answer.is_some()).count();
-    for (request, (_, answer)) in batch.into_iter().zip(rows) {
-        let _ = request.reply.send(answer);
+    for (group, (_, answer)) in batch.into_iter().zip(rows) {
+        for reply in group.others {
+            let _ = reply.send(answer.clone());
+        }
+        let _ = group.first.reply.send(answer);
     }
     Ok(hits)
 }
@@ -366,30 +419,54 @@ mod tests {
     #[tokio::test]
     async fn split_batches_release_misses_only_after_all_parts_validate() {
         for valid in [true, false] {
-            let (first, a) = oneshot::channel();
-            let (second, b) = oneshot::channel();
-            let batch = vec![
-                Request {
-                    queued: Instant::now(),
-                    key: "a".into(),
-                    reply: first,
-                },
-                Request {
-                    queued: Instant::now(),
-                    key: "b".into(),
-                    reply: second,
-                },
-            ];
+            let (batch, receivers): (Vec<_>, Vec<_>) = ["b", "a", "b", "a"]
+                .into_iter()
+                .map(|key| {
+                    let (reply, receiver) = oneshot::channel();
+                    (
+                        Request {
+                            queued: Instant::now(),
+                            key: key.into(),
+                            reply,
+                        },
+                        receiver,
+                    )
+                })
+                .unzip();
             let mut sent = Vec::new();
-            let last = if valid { "b" } else { "a" };
-            let reply = format!("split\n[[\"a\",null]]\n[[\"{last}\",null]]\n");
+            let last = if valid { "a" } else { "b" };
+            let hit = serde_json::json!({
+                "created": 1, "expires": 2,
+                "snapshot_namespace": crate::decision_cache::digest(b"test"),
+                "answers": {"terminology": 0.9}
+            });
+            let reply = format!(
+                "split\n[[\"b\",null]]\n{}\n",
+                serde_json::json!([[last, hit]])
+            );
             let mut groups = 0;
-            let result = exchange(batch, &mut sent, &mut reply.as_bytes(), &mut groups).await;
+            let result = exchange(
+                group_requests(batch),
+                &mut sent,
+                &mut reply.as_bytes(),
+                &mut groups,
+            )
+            .await;
             assert_eq!(groups, 3);
-            assert_eq!(sent, b"[\"a\",\"b\"]\n[\"a\"]\n[\"b\"]\n");
-            assert_eq!(result.is_ok(), valid);
-            for receiver in [a, b] {
-                assert_eq!(matches!(receiver.await, Ok(None)), valid);
+            assert_eq!(sent, b"[\"b\",\"a\"]\n[\"b\"]\n[\"a\"]\n");
+            assert_eq!(result.ok(), valid.then_some(1));
+            for (index, receiver) in receivers.into_iter().enumerate() {
+                let reply = receiver.await;
+                if !valid {
+                    assert!(reply.is_err());
+                } else if index % 2 == 0 {
+                    assert!(matches!(reply, Ok(None)));
+                } else {
+                    assert!(reply.ok().flatten().is_some_and(|hit| {
+                        hit.checked("test", crate::decision_cache::Sharing::SnapshotAndRemote)
+                            .is_ok()
+                    }));
+                }
             }
         }
     }

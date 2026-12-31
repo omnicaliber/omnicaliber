@@ -10,7 +10,35 @@ pub(super) struct Session {
     _staging: Staging,
 }
 
-pub(super) type Pending = std::sync::Arc<std::sync::OnceLock<(PathBuf, serde_json::Value)>>;
+#[derive(Default, Debug)]
+pub(super) struct Accounting {
+    report: std::sync::OnceLock<(PathBuf, serde_json::Value)>,
+    failure: std::sync::OnceLock<&'static str>,
+}
+
+pub(super) type Pending = std::sync::Arc<Accounting>;
+
+impl Accounting {
+    pub(super) fn fail(&self, reason: &'static str) {
+        self.failure.get_or_init(|| reason);
+    }
+
+    pub(super) fn print_lookup(&self, result: Result<u8, String>) -> u8 {
+        let successful = matches!(result, Ok(0 | 1));
+        let status = lookup_status(self, successful);
+        let reason =
+            (status == "failed").then(|| self.failure.get().copied().unwrap_or("check_failed"));
+        println!(
+            "{}",
+            serde_json::json!({"cache_only":status,"reason":reason})
+        );
+        if reason.is_some() {
+            2
+        } else {
+            result.unwrap_or(2)
+        }
+    }
+}
 
 pub(super) fn defer(
     pending: &Pending,
@@ -18,15 +46,17 @@ pub(super) fn defer(
     report: serde_json::Value,
 ) -> Result<(), String> {
     pending
+        .report
         .set((path.to_owned(), report))
         .map_err(|_| "duplicate accounting report".into())
 }
 
-pub(super) fn lookup_status(pending: &Pending, successful: bool) -> &'static str {
+fn lookup_status(pending: &Accounting, successful: bool) -> &'static str {
     if !successful {
         return "failed";
     }
     match pending
+        .report
         .get()
         .and_then(|(_, report)| report["cache_savings"]["misses"].as_u64())
     {
@@ -82,19 +112,27 @@ impl Session {
         self,
         pending: &Pending,
         cache_only: bool,
-        successful: bool,
+        check: &Result<u8, String>,
     ) -> Result<(), String> {
         use adapter::Publication;
-        let result = self.inner.finish(successful && !cache_only).await;
+        let result = self
+            .inner
+            .finish(check.is_ok() && !cache_only)
+            .await
+            .inspect_err(|_| pending.fail("lookup_failed"));
         let publication = result.as_ref().unwrap_or(&Publication::Skipped);
-        if let Some((path, value)) = pending.get() {
+        if let Some((path, value)) = pending.report.get() {
             let mut report = value.clone();
+            let reader = if result.is_ok() { "complete" } else { "failed" };
+            report["reader"] = serde_json::json!({"status": reader});
             report["publication"] = serde_json::json!(publication);
             if cache_only {
-                report["cache_only"] = lookup_status(pending, successful && result.is_ok()).into();
+                report["cache_only"] =
+                    lookup_status(pending, matches!(check, Ok(0 | 1)) && result.is_ok()).into();
             }
             let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
             super::save_accounting(path, &json)
+                .inspect_err(|_| pending.fail("report_failed"))
                 .map_err(|_| "cannot write remote accounting report")?;
         }
         match result? {
@@ -171,9 +209,11 @@ pub(super) async fn prepare(
     if cache.cache_namespace != "default" && cache.cache_namespace != *remote {
         return Err("cache namespace must match the remote cache name".into());
     }
-    let directory = stage()?;
+    let directory = stage().inspect_err(|_| args.pending_accounting.fail("startup"))?;
     let staging = Staging;
-    let (session, lookup) = adapter::Session::open(remote, directory).await?;
+    let (session, lookup) = adapter::Session::open(remote, directory)
+        .await
+        .inspect_err(|_| args.pending_accounting.fail("pull_failed"))?;
     cache.remote = Some(lookup);
     cache.network.cache_dir = Some(session.cache_dir());
     cache.cache_namespace.clone_from(remote);

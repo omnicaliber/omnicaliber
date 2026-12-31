@@ -69,6 +69,21 @@
   },
   "overrides": [
     {
+      "files": ["{.github,scripts/publication}/workflows/*.{yml,yaml}"],
+      "rules": {
+        "omnicaliber/workflow-pins": {
+          "enabled": true,
+          "severity": "error",
+          "options": {
+            "pins": [
+              {"action": "actions/setup-node", "input": "node-version", "file": "ci-versions.txt", "tool": "nodejs"},
+              {"action": "oven-sh/setup-bun", "input": "bun-version", "file": "ci-versions.txt", "tool": "bun"}
+            ]
+          }
+        }
+      }
+    },
+    {
       // Keep the linked-file samples and their Playwright cases in sync.
       "files": ["playground/src/samples.ts", "playground/tests/sync.spec.js"],
       "rules": {

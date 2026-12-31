@@ -755,7 +755,8 @@ impl OpenRouter {
         receiver
     }
 
-    /// Record scope even when no candidate needs a model request.
+    /// Send the selection to any attached observer and append it to the
+    /// accounting ledger if present, even when no candidate needs a model request.
     ///
     /// # Errors
     /// Returns an error if the ledger or an attached observer cannot accept the selection.
@@ -1061,14 +1062,16 @@ impl OpenRouter {
         if let Some(account) = &self.account
             && account.is_cache_only()
         {
-            let Some((answer, hit)) = cache.inspect_decision(key, sharing).await? else {
-                account.outstanding(&self.settings.model, body, context)?;
+            let Some((answer, hit)) = cache.inspect_decision(key.clone(), sharing).await? else {
+                account.outstanding(key, &self.settings.model, body, context)?;
                 return Ok(DecisionOutcome::Planned);
             };
             let crate::decision_cache::Cached::Decisions(answer) = answer else {
+                cache.reject_hit();
                 return Err("invalid decision cache result type".into());
             };
             if !grounded_matches(questions, &answer) {
+                cache.reject_hit();
                 return Err("invalid decision cache answer set".into());
             }
             cache.record_hit(&hit)?;
@@ -1090,6 +1093,7 @@ impl OpenRouter {
                 if grounded_matches(questions, &entry.0) {
                     Ok(entry)
                 } else {
+                    cache.reject_hit();
                     Err("invalid decision cache answer set".into())
                 }
             });

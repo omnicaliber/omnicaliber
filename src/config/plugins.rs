@@ -129,6 +129,7 @@ pub(crate) struct FileSets(#[serde(deserialize_with = "unique_map")] pub BTreeMa
 pub(crate) struct DocumentInputs {
     pub prose: bool,
     pub source: bool,
+    pub comment_spans: bool,
     pub front_matter: bool,
     pub data: bool,
     pub references: bool,
@@ -137,18 +138,23 @@ pub(crate) struct DocumentInputs {
 impl DocumentInputs {
     /// Read a `requires` array, which names each input at most once.
     pub(crate) fn parse(requires: &[String]) -> Option<Self> {
-        Self::parse_set(requires).filter(|inputs| !inputs.references && !inputs.declarations)
+        Self::read(requires, false).filter(|inputs| !inputs.comment_spans || inputs.source)
     }
 
     pub(crate) fn parse_set(requires: &[String]) -> Option<Self> {
+        Self::read(requires, true)
+    }
+
+    fn read(requires: &[String], set: bool) -> Option<Self> {
         let mut inputs = Self::default();
         for name in requires {
             let input = match name.as_str() {
                 "prose" => &mut inputs.prose,
                 "source" => &mut inputs.source,
                 "data" => &mut inputs.data,
-                "declarations" => &mut inputs.declarations,
-                "references" => &mut inputs.references,
+                "comment_spans" if !set => &mut inputs.comment_spans,
+                "declarations" if set => &mut inputs.declarations,
+                "references" if set => &mut inputs.references,
                 "front_matter" => &mut inputs.front_matter,
                 _ => return None,
             };

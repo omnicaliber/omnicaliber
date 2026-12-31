@@ -461,13 +461,33 @@ pub struct Case {
     #[serde(default)]
     pub expect: Vec<Expectation>,
     /// The only interruption allowed in this case.
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "plugin_stop")]
     pub stop: Option<ExpectedStop>,
     /// Expected source after applying the rule's fixes to a fixed point (ADR 0012).
     /// When set, the harness applies fixes (safe and unsafe), asserts the result
     /// equals this text, that it converged, and that no finding survives on it.
     #[serde(default)]
     pub fixed: Option<String>,
+}
+
+fn plugin_stop<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ExpectedStop>, D::Error> {
+    use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
+
+    struct PluginStop;
+
+    impl<'de> Visitor<'de> for PluginStop {
+        type Value = ExpectedStop;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("one stop object for a plugin case. Only project tests accept a stop array")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<ExpectedStop, A::Error> {
+            ExpectedStop::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+
+    d.deserialize_map(PluginStop).map(Some)
 }
 
 /// Parse the process plugin IDs shared by both suite formats.

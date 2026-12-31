@@ -1,4 +1,6 @@
 {
+  "model": "typesafe/jev-1.14",
+  "prompt": "terminology-9cd49ea9",
   "glossary": "In our own terminology a rule is a reusable definition and a check is one evaluation. Preserve another tool's terms when reporting its vocabulary.",
   "development": {
     "imports": [

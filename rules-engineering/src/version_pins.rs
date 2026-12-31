@@ -133,7 +133,7 @@ For a locked script, add `rules.py.lock` to the same group. Run `uv lock --scrip
     }
 }
 
-fn release(s: &str) -> bool {
+pub(super) fn release(s: &str) -> bool {
     let parts = s.split('.');
     parts.clone().count() == 3
         && parts.into_iter().all(|p| {

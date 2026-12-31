@@ -48,11 +48,28 @@ export type DocumentOutput =
   | void;
 
 /**
+Whole comment and optional syntax context in UTF-16 source indexes.
+*/
+export interface CommentSpan {
+  readonly start: number;
+  readonly end: number;
+  readonly documentation: boolean;
+  readonly context: readonly [number, number] | undefined;
+  readonly contextComplete: boolean;
+}
+
+/**
 The parts of a request that describe one file.
 */
 export type DocumentInputs = Pick<
   CheckRequest,
-  'root' | 'path' | 'prose' | 'source' | 'front_matter' | 'data'
+  | 'root'
+  | 'path'
+  | 'prose'
+  | 'source'
+  | 'comment_spans'
+  | 'front_matter'
+  | 'data'
 >;
 
 /**
@@ -62,6 +79,7 @@ export class Document {
   readonly #request: DocumentInputs;
   readonly #located = new Map<'prose' | 'source', LocatedText>();
 
+  #comments: readonly CommentSpan[] | undefined;
   #byPointer: Map<string, DataLocation> | undefined;
 
   constructor(request: DocumentInputs) {
@@ -175,6 +193,42 @@ export class Document {
   */
   get source(): string {
     return required('source', this.#request.source);
+  }
+
+  /**
+  Ordered ranges including delimiters, or undefined for unsupported formats.
+  */
+  get commentSpans(): readonly CommentSpan[] | undefined {
+    const comments = required('comment_spans', this.#request.comment_spans);
+    if (!comments.supported) {
+      return undefined;
+    }
+    const text = this.#text('source');
+    const bounds = (span: Span) =>
+      Object.freeze([
+        text.stringIndex(span.start),
+        text.stringIndex(span.end),
+      ] as const);
+    this.#comments ??= Object.freeze(
+      comments.spans.map((item) => {
+        const [start, end] = bounds(item.span);
+        return Object.freeze({
+          start,
+          end,
+          documentation: item.documentation,
+          context: item.context ? bounds(item.context) : undefined,
+          contextComplete: item.context_complete,
+        });
+      }),
+    );
+    return this.#comments;
+  }
+
+  /**
+  Extraction errors that the host also reports.
+  */
+  get commentErrors(): readonly string[] {
+    return [...required('comment_spans', this.#request.comment_spans).errors];
   }
 
   /**
@@ -350,8 +404,8 @@ export class DocumentRule {
 }
 
 /**
-Define a rule for a manifest entry that requires any of `prose`, `source`,
-`front_matter`, and `data`.
+Define a rule for a manifest entry that requires `prose`, `source` (optionally with
+`comment_spans`), `front_matter`, or `data`.
 */
 export function documentRule<Options>(definition: {
   options: (value: Record<string, unknown>) => Options;

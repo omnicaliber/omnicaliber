@@ -802,6 +802,13 @@ be asynchronous in TypeScript.
 - `Document` shall have the path, root, prose, source, and frontmatter of the
   [request](rules.md#document-rules). Reading an input that the manifest doesn't
   require shall raise an error that names the missing requirement.
+- With `source` and `comment_spans`, Python's `document.comment_spans` and
+  TypeScript's `document.commentSpans` shall give ordered, immutable comment
+  ranges. Unsupported formats return `None` or `undefined`. Each range has
+  `start`, `end`, `documentation`, an optional `context` pair and
+  `context_complete` (`contextComplete` in TypeScript). Both ranges use
+  half-open source indexes, in Python characters or UTF-16 code units.
+  `comment_errors` and `commentErrors` shall expose extraction errors.
 - Frontmatter shall be a new copy of the decoded fields in source order, or
   `None` or `undefined` for a document without any. JavaScript puts keys such as `1`
   before the others.

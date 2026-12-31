@@ -308,7 +308,7 @@ impl ModelAccess {
             )
             .await?;
             let opened = if let Some(lookup) = self.cache.remote.clone() {
-                opened.with_remote_lookup(move |key| lookup.clone().get(key))
+                opened.with_remote_lookup(lookup)
             } else if self.track_utilization {
                 opened.track_utilization().await?
             } else {

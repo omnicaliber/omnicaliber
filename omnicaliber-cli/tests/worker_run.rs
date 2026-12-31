@@ -67,6 +67,7 @@ impl Project {
                 "protocol": 2, "id": "team", "version": "1.0.0",
                 "command": ["python3", "./worker.py"],
                 "rules": {
+                    "vendor": {"requires": ["source", "comment_spans"], "options_schema": options},
                     "code": {"requires": ["source"], "options_schema": options},
                     "count": {"requires": ["source"], "options_schema": options},
                     "check": {"requires": ["prose"], "options_schema": options},
@@ -388,6 +389,77 @@ result = {'findings': [{'message': 'bad', 'location': {'kind': 'source',
     'span': {'start': i, 'end': i + 3}}}
     for i in range(len(text)) if text.startswith(b'bad', i)]}
 ";
+
+#[test]
+fn comment_spans_exclude_only_parsed_comments() {
+    let project = Project::new(
+        &json!({"rules": {"team/vendor": {}}}),
+        r"
+comments = r['comment_spans']
+assert comments['supported'] == r['path'].endswith(('.py', '.tsx', '.ts'))
+source = r['source'].encode()
+spans = [c['span'] for c in comments['spans']]
+for span in spans:
+    assert source[span['start']:span['end']] in (b'// Vendor', b'/* Vendor */', b'# Vendor')
+assert bool(comments['errors']) == (r['path'] == 'broken.ts')
+result = {'findings': [
+    {'message': 'vendor', 'location': {'kind': 'source', 'span': {'start': i, 'end': i+6}}}
+    for i in range(len(source)) if source.startswith(b'Vendor', i)
+    and not any(s['start'] <= i < s['end'] for s in spans)
+]}
+",
+    );
+    for (path, source) in [
+        ("label.tsx", r#"const label = "Vendor"; // Vendor"#),
+        ("jsx.tsx", "const label = <p>Vendor{/* Vendor */}</p>;"),
+        (
+            "template.ts",
+            "const label = `😀 Vendor ${1 /* Vendor */}`;",
+        ),
+        ("string.ts", r#"const label = "// Vendor";"#),
+        ("label.py", "label = '😀 # Vendor' # Vendor"),
+        ("label.json", r#"{"label": "Vendor"}"#),
+        ("label.yaml", "label: Vendor"),
+        (
+            "broken.ts",
+            "const label = 'Vendor'; // Vendor\nconst x = ;",
+        ),
+    ] {
+        project.write(path, source);
+        let run = project.json(&[path]);
+        assert_eq!(run.rules(), ["team/vendor"], "{path}: {}", run.stdout);
+        assert_eq!(
+            run.code,
+            Some(if path == "broken.ts" { 2 } else { 1 }),
+            "{}",
+            run.stdout
+        );
+    }
+}
+
+#[test]
+fn invalid_worker_response_preserves_comment_errors() {
+    let project = Project::new(
+        &json!({"rules": {"team/vendor": {}}}),
+        "pathlib.Path('diagnostic').write_text(r['comment_spans']['errors'][0])\nresult = {}",
+    );
+    project.write("broken.ts", "// Vendor\nconst x = ;");
+    let run = project.json(&["broken.ts"]);
+    let expected = project.read("diagnostic");
+    assert!(!expected.is_empty(), "{}", run.stdout);
+    let report = run.report();
+    let failures = report["artifacts"][0]["failures"].as_array().unwrap();
+    assert!(
+        failures.iter().any(|item| item["message"] == expected),
+        "{report}"
+    );
+    assert!(
+        failures
+            .iter()
+            .any(|item| item["message"].as_str().unwrap().contains("findings array")),
+        "{report}"
+    );
+}
 
 #[test]
 fn configuration_comments_hide_source_worker_findings() {

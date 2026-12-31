@@ -28,6 +28,9 @@ fn configured(id: &str) -> Rule {
         "omnicaliber/link-text-matches-destination" => json!({
             "patterns": [{"name":"record","label":"(?<id>.+)","destination":"(?<id>.+)"}]
         }),
+        "omnicaliber/workflow-pins" => json!({"pins":[{
+            "action":"oven-sh/setup-bun","input":"bun-version","file":".bun-version"
+        }]}),
         "omnicaliber/name-sets" => json!({"comparisons":[{
             "left":{"file":"rules.ts","select":{"keys":"RULES"}},
             "relation":"equal",
@@ -203,18 +206,15 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
                 | "omnicaliber/sync"
                 | "omnicaliber/sync-consistency"
                 | "omnicaliber/version-pins"
+                | "omnicaliber/workflow-pins"
                 | "omnicaliber/todo-issue"
                 | "omnicaliber/todo-date"
                 | "omnicaliber/member-names"
                 | "omnicaliber/todo-world-claim"
+                | "omnicaliber/max-lines"
+                | "omnicaliber/suppression-reason"
         ) {
-            // The host source stage runs it beside every format runner (ADR 0052).
-            &[]
-        } else if matches!(
-            id,
-            "omnicaliber/max-lines" | "omnicaliber/suppression-reason"
-        ) {
-            // The source-text stage runs it beside the views of every text file.
+            // Source stages run alongside the format views.
             &[]
         } else if matches!(
             id,

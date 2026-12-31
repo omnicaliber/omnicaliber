@@ -59,6 +59,8 @@ pub struct SourceFacts {
 
 /// The checked file as the source stage sees it.
 pub struct SourceFile<'a> {
+    /// Effective input format, including a host override.
+    pub format: Format,
     /// Slash-separated path relative to the checkout root.
     pub path: &'a str,
     /// Original UTF-8 source.
@@ -997,7 +999,8 @@ pub fn lint_linked_source(
     rules: &[Rule],
     linked: LinkedInputs<'_>,
 ) -> (Option<RunReport>, Vec<Rule>) {
-    let (selected, others): (Vec<_>, Vec<_>) = rules.iter().cloned().partition(reads);
+    let (selected, others): (Vec<_>, Vec<_>) =
+        rules.iter().cloned().partition(select(format, rules));
     if selected.is_empty() {
         return (None, others);
     }
@@ -1035,7 +1038,8 @@ pub async fn lint_linked_source_async(
     services: super::Services<'_>,
     cancel: &crate::cancellation::Cancellation,
 ) -> (Option<RunReport>, Vec<Rule>) {
-    let (selected, others): (Vec<_>, Vec<_>) = rules.iter().cloned().partition(reads);
+    let (selected, others): (Vec<_>, Vec<_>) =
+        rules.iter().cloned().partition(select(format, rules));
     if selected.is_empty() {
         return (None, others);
     }
@@ -1051,6 +1055,15 @@ pub async fn lint_linked_source_async(
     .await;
     let others = share_directives(&others, stage.directives);
     (Some(stage.report), others)
+}
+
+/// YAML fields have no document-wide suppression pass. The linked stage
+/// can account for directives that name its own rules.
+pub(super) fn select(format: Format, rules: &[Rule]) -> impl Fn(&Rule) -> bool + use<> {
+    let finalize = format == Format::Yaml && rules.iter().any(reads);
+    move |rule| {
+        reads(rule) || (finalize && matches!(rule.executor(), Executor::SuppressionFinalizer(_)))
+    }
 }
 
 /// Whether this stage runs `rule`.
@@ -1134,6 +1147,7 @@ pub(super) async fn run(
     match prepared {
         Ok((linked, source, facts)) => {
             let file = SourceFile {
+                format,
                 path: linked.path,
                 source,
                 facts: &facts,
@@ -1230,6 +1244,28 @@ impl LinkedEvidence {
     }
 }
 
+fn check_exceptions(
+    sink: &mut CheckSink<'_>,
+    document: &Text<'_>,
+    rules: &[Rule],
+    suppressions: &Suppressions,
+    completed: &[String],
+) {
+    if rules
+        .iter()
+        .any(|rule| matches!(rule.executor(), Executor::SuppressionFinalizer(_)))
+    {
+        let mut findings = Vec::new();
+        crate::finding_management::unused_suppression::append_scoped(
+            &mut findings,
+            document,
+            suppressions,
+            &completed.iter().map(String::as_str).collect(),
+        );
+        sink.findings(findings);
+    }
+}
+
 async fn check(
     format: Format,
     file: &SourceFile<'_>,
@@ -1259,7 +1295,7 @@ async fn check(
         for error in super::capture::mistakes_for(document, &suppressions, rules) {
             sink.error(error);
         }
-        for rule in distinct(rules) {
+        for rule in distinct(rules).filter(|rule| reads(rule)) {
             let limited = budgets.reader(files, rule);
             let recording = Recording::new(&limited, format, rule, provider);
             let result = match (rule.executor(), granted.as_ref()) {
@@ -1305,6 +1341,7 @@ async fn check(
             outcome.push(rule.id().to_owned());
             evidence.collect(rule.id(), recording);
         }
+        check_exceptions(&mut sink, document, rules, &suppressions, &completed);
     }
     artifact.empty_targets.extend(empty_targets);
     artifact.record_inputs(evidence.inputs);

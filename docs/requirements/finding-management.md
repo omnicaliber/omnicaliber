@@ -407,8 +407,11 @@ In code, `omnicaliber/unused-suppression` shall judge directives once per file,
 after all comment bodies and other stages have accounted for their uses. A use
 in any stage counts. A failed or omitted rule leaves its named suppressions and
 bare directives unjudged. The checker shall offer no deletion in code. In YAML
-and TOML it shall leave directives unjudged because neither format runs the
-checker over the whole file.
+the linked source stage shall judge explicit directives for its completed
+rules when the unused suppression rule is enabled. It has the whole file
+and the locations it suppressed. Leave bare directives and names from
+other stages unjudged because a field or worker may have used them.
+Offer no YAML deletion. TOML directives remain unjudged.
 
 #### How other linters handle code comments
 

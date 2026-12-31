@@ -356,7 +356,7 @@ impl Host {
             }
             _ => {
                 return Err(format!(
-                    "{name}: unsupported capability requirements; expected any of prose, source, front_matter, and data, or [omnicaliber/fact-inputs@1], or [omnicaliber/plan-inputs@1]; provider access is unsupported"
+                    "{name}: unsupported capability requirements; expected any of prose, source (optionally with comment_spans), front_matter, and data, or [omnicaliber/fact-inputs@1], or [omnicaliber/plan-inputs@1]; provider access is unsupported"
                 ));
             }
         }

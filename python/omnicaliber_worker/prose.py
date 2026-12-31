@@ -27,6 +27,18 @@ class LocatedText:
             else tuple(accumulate((len(c.encode()) for c in text), initial=0))
         )
 
+    def character_index(self, offset: int) -> int:
+        """Return the string index at a UTF-8 byte boundary."""
+        if type(offset) is int and offset >= 0:
+            if self._offsets is None:
+                if offset <= len(self._text):
+                    return offset
+            else:
+                index = bisect_left(self._offsets, offset)
+                if index < len(self._offsets) and self._offsets[index] == offset:
+                    return index
+        raise ValueError("invalid UTF-8 byte offset")
+
     def span(self, start: int, end: int) -> Span:
         """Convert a nonempty character range; reject invalid indexes."""
         if start == end:

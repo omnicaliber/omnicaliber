@@ -11,6 +11,7 @@ from pathlib import Path
 
 helper = runpy.run_path(str(Path(__file__).with_name("compare.py")))
 location = helper["location"]
+trial_name = helper["trial_name"]
 probability = helper["probability"]
 
 
@@ -23,7 +24,13 @@ def digest(value: object) -> str:
 def groups(items: list, mode: str) -> list:
     buckets = defaultdict(list)
     for i, item in enumerate(items):
-        key = (item["case"], item["revision"], item["rule"], item["artifact"])
+        key = (
+            trial_name(item),
+            item["case"],
+            item["revision"],
+            item["rule"],
+            item["artifact"],
+        )
         if mode == "questions":
             key += (item["target"], item["start"], item["end"])
         elif mode == "single" or mode == "window":
@@ -63,7 +70,7 @@ def schedule(plan: dict, study: dict, sources: dict) -> dict:
         if not study["prompts"][item["question"]]:
             raise ValueError("Missing question prompt")
         path, start, end = location(item)
-        source = sources[item["case"]]
+        source = sources[trial_name(item)]
         if (
             path != source["path"]
             or start is None
@@ -116,7 +123,7 @@ def schedule(plan: dict, study: dict, sources: dict) -> dict:
                 if mode.startswith("rotate"):
                     offset = int(mode[-1]) % len(batch)
                     batch = batch[offset:] + batch[:offset]
-                text = sources[items[batch[0]]["case"]]["text"].encode()
+                text = sources[trial_name(items[batch[0]])]["text"].encode()
                 left, right = 0, len(text)
                 if mode == "window":
                     left = max(0, items[batch[0]]["start"] - study["radius"])

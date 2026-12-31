@@ -30,12 +30,30 @@ def compare(artifact, rule, expected):
     }
 
 
+def labeled_rules(config, labels):
+    rules = config["rules"]
+    enabled = [
+        rule for rule in ("what-not-why", "consistent-with-code")
+        if f"comment-policy/{rule}" in rules
+        and rules[f"comment-policy/{rule}"].get("enabled", True) is True
+    ]
+    if not enabled or not labels:
+        raise ValueError("Provide enabled comment rules and labeled files")
+    for row in labels:
+        if set(row) != {"file", *enabled} or any(
+            row[rule] not in ("clean", "finding", "incomplete") for rule in enabled
+        ):
+            raise ValueError("Label every enabled comment rule for each file")
+    return enabled
+
+
 def main() -> int:
     root = Path("plugins/code-comments")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=root / "semantic-policy.json")
     args = parser.parse_args()
     labels = json.loads((root / "cases/labels.json").read_text())
+    enabled = labeled_rules(json.loads(args.config.read_text()), labels)
     output = Path("target/comment-calibration.json")
     accounting = Path("target/comment-calibration-accounting.json")
     command = [
@@ -57,7 +75,7 @@ def main() -> int:
     comparisons = []
     for case in labels:
         artifact = artifacts[case["file"]]
-        for rule in ("what-not-why", "consistent-with-code"):
+        for rule in enabled:
             comparison = compare(artifact, rule, case[rule])
             comparisons.append({"file": case["file"], **comparison})
             print(f"{case['file']} {rule}: {comparison['actual']}; expected {case[rule]}")

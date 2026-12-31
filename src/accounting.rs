@@ -222,7 +222,9 @@ pub struct Selection {
 pub struct Outstanding {
     /// Confirmed misses before admission or retries.
     pub misses: usize,
-    /// Unknown when any request lacks a usable price.
+    /// Distinct requests attributed to this artifact across the run.
+    pub requests: usize,
+    /// Unknown when any attributed request lacks a usable price.
     pub estimated_usd: Option<f64>,
 }
 
@@ -282,7 +284,7 @@ pub struct Optimization {
 #[derive(Default)]
 struct Ledger {
     missing_prices: std::collections::BTreeSet<String>,
-    outstanding: BTreeMap<String, Outstanding>,
+    outstanding: BTreeMap<String, ArtifactMisses>,
     selections: Vec<Selection>,
     entries: Vec<Entry>,
     skipped: usize,
@@ -343,6 +345,40 @@ pub struct Account {
     ledger: Arc<Mutex<Ledger>>,
     observations: Option<std::sync::mpsc::Sender<TrialObservation>>,
 }
+#[derive(Default)]
+struct ArtifactMisses {
+    misses: usize,
+    estimates: BTreeMap<String, Option<f64>>,
+}
+
+impl Ledger {
+    fn outstanding_by_artifact(&self) -> BTreeMap<String, Outstanding> {
+        // Sorted artifact labels make attribution independent of lookup order.
+        let mut seen = std::collections::BTreeSet::new();
+        self.outstanding
+            .iter()
+            .map(|(artifact, misses)| {
+                let mut row = Outstanding {
+                    misses: misses.misses,
+                    requests: 0,
+                    estimated_usd: Some(0.0),
+                };
+                for (key, cost) in &misses.estimates {
+                    if seen.insert(key) {
+                        row.requests += 1;
+                        row.estimated_usd = row
+                            .estimated_usd
+                            .zip(*cost)
+                            .map(|(a, b)| a + b)
+                            .filter(|v| valid_cost(*v));
+                    }
+                }
+                (artifact.clone(), row)
+            })
+            .collect()
+    }
+}
+
 impl Account {
     /// Create an account; planning records requests without enforcing the limit.
     /// # Errors
@@ -374,6 +410,7 @@ impl Account {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn outstanding(
         &self,
+        key: String,
         model: &str,
         body: &Value,
         context: &RequestContext,
@@ -386,19 +423,12 @@ impl Account {
             .filter(|v| valid_cost(*v));
         let mut ledger = self.ledger.lock().map_err(|_| "accounting lock poisoned")?;
         ledger.cache_misses += 1;
-        let row = ledger
+        let artifact = ledger
             .outstanding
             .entry(context.artifact.clone())
-            .or_insert(Outstanding {
-                misses: 0,
-                estimated_usd: Some(0.0),
-            });
-        row.misses += 1;
-        row.estimated_usd = row
-            .estimated_usd
-            .zip(cost)
-            .map(|(a, b)| a + b)
-            .filter(|v| valid_cost(*v));
+            .or_default();
+        artifact.misses += 1;
+        artifact.estimates.insert(key, cost);
         Ok(())
     }
 
@@ -652,7 +682,7 @@ impl Account {
         );
         Ok(Report {
             missing_prices: ledger.missing_prices.clone(),
-            outstanding: self.cache_only.then(|| ledger.outstanding.clone()),
+            outstanding: self.cache_only.then(|| ledger.outstanding_by_artifact()),
             cache_savings: cache_savings.summary(Some(accounted_usd)),
             assumptions: self.assumptions.clone(),
             planning: self.planning,

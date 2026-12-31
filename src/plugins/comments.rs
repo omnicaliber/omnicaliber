@@ -95,6 +95,40 @@ impl Host {
         cache.comments[&key].clone()
     }
 
+    pub(crate) async fn document_comments(
+        &self,
+        path: &Path,
+        source: &str,
+        cache: &mut super::FactCache,
+        cancellation: &Cancellation,
+    ) -> Result<protocol::DocumentComments, String> {
+        if !self.comment_adapter(path)? {
+            return Ok(protocol::DocumentComments {
+                supported: false,
+                spans: Vec::new(),
+                errors: Vec::new(),
+            });
+        }
+        let extraction = self
+            .cached_comments(path, source, cache, cancellation)
+            .await?;
+        cache.adapter_dependencies = extraction.dependencies;
+        Ok(protocol::DocumentComments {
+            supported: true,
+            errors: extraction.errors,
+            spans: extraction
+                .comments
+                .into_iter()
+                .map(|comment| protocol::CommentSpan {
+                    span: comment.span,
+                    context: comment.context,
+                    context_complete: comment.context_complete,
+                    documentation: comment.documentation,
+                })
+                .collect(),
+        })
+    }
+
     pub(crate) async fn worker_prose(
         &self,
         path: &Path,

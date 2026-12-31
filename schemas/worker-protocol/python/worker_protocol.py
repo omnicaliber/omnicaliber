@@ -91,6 +91,14 @@ class CacheReply:
 
 
 @dataclass
+class CommentSpan:
+    span: Span
+    context: Span | None
+    context_complete: bool
+    documentation: bool
+
+
+@dataclass
 class ReferenceTarget:
     project: str
     path: str
@@ -711,18 +719,10 @@ class RuleCheck:
 
 
 @dataclass
-class CheckRequest(Request):
-    operation: Literal["check"]
-    root: str
-    snapshot: Snapshot
-    checks: list[RuleCheck]
-    cache_reply: CacheReply | None = None
-    cache_enabled: bool | None = None
-    path: str | None = None
-    prose: Prose | None = None
-    source: str | None = None
-    front_matter: FrontMatter | None = None
-    data: ParsedData | None = None
+class DocumentComments:
+    supported: bool
+    spans: list[CommentSpan]
+    errors: list[str]
 
 
 @dataclass
@@ -1058,6 +1058,22 @@ class Enumerated:
     scope: str
     items: list[ListedResource]
     errors: list[str]
+
+
+@dataclass
+class CheckRequest(Request):
+    operation: Literal["check"]
+    root: str
+    snapshot: Snapshot
+    checks: list[RuleCheck]
+    cache_reply: CacheReply | None = None
+    cache_enabled: bool | None = None
+    path: str | None = None
+    prose: Prose | None = None
+    source: str | None = None
+    comment_spans: DocumentComments | None = None
+    front_matter: FrontMatter | None = None
+    data: ParsedData | None = None
 
 
 @dataclass

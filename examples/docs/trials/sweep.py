@@ -26,7 +26,9 @@ def main() -> None:
     excluded: Counter[str] = Counter()
     positives = 0
     samples = []
-    for row in json.loads(args.report.read_text(encoding="utf-8")):
+    report = json.loads(args.report.read_text(encoding="utf-8"))
+    rows = report["trials"] if isinstance(report, dict) else report
+    for row in rows:
         if row["rule"] != args.rule:
             continue
         labels = {"clean", "violation"}

@@ -5,6 +5,10 @@ snippets isolate project concerns: counting bytes, inclusive budgets, retry
 context, and external wire-format assumptions. The missing-context
 file has no following declaration. Fixtures are excluded from project dogfooding.
 
+The runner checks that each file has a verdict for each enabled comment
+rule before requesting judgments. To run consistency alone, disable the
+writing rule in the policy and remove its labels from the case file in an isolated checkout.
+
 Run `just code-comments-calibrate` with provider credentials. One host run shares
 the $0.10 budget in `../budget.json`. The command prints expected and observed
 outcomes and writes the complete engine report, comparison, and accounting to
@@ -32,7 +36,7 @@ Archive each run's `comment-calibration-comparison.json` and
 as `policy.json`. From the repository root, compare the two folders.
 
 ```sh
-python3 skills/omnicaliber-calibrate/scripts/compare.py diff plugins/code-comments/cases/labels.json before after --comments --text
+python3 skills/omnicaliber-calibrate/scripts/compare.py diff plugins/code-comments/cases/labels.json before after --comments development --round 1 --text
 ```
 
 Omit `--text` to inspect the findings and failures for each judgment.

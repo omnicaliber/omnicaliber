@@ -314,6 +314,19 @@ not correct YAML, the CLI does not run the rule and the exit code is 2.
 A rule must give the same findings for a document each time. Do not keep results from
 one document for the next document.
 
+### Skip comments in source code
+
+<!-- TODO(release:0.23.0): Verify that source comment ranges shipped. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+Use a matching CLI and worker from the same release or [build from `main`](/how-to/build-cli/).
+
+To skip comments, set `"requires": ["source", "comment_spans"]` in the rule manifest.
+Read `document.comment_spans` for the comment ranges in `document.source`.
+Each range includes the comment delimiters. Count positions in Python characters and exclude the end position.
+A value of `None` means the parser does not support the format.
+Check `document.comment_errors` before you assume the parser found every comment.
+
 ## Report a Python call
 
 Python's abstract syntax tree (AST) gives a line number and a byte column for

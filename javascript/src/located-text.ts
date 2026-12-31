@@ -35,6 +35,35 @@ export class LocatedText {
   }
 
   /**
+  Return the UTF-16 index at a UTF-8 byte boundary.
+  */
+  stringIndex(offset: number): number {
+    if (!Number.isSafeInteger(offset) || offset < 0) {
+      throw new RangeError('Invalid UTF-8 byte offset');
+    }
+    if (this.#offsets) {
+      let low = 0;
+      let high = this.#length;
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        // Inside a surrogate pair, compare with the preceding boundary.
+        const bytes = this.#offsets[mid] ?? this.#offsets[mid - 1];
+        if (bytes !== undefined && bytes < offset) {
+          low = mid + 1;
+        } else {
+          high = mid;
+        }
+      }
+      if (this.#offsets[low] === offset) {
+        return low;
+      }
+    } else if (offset <= this.#length) {
+      return offset;
+    }
+    throw new RangeError('Invalid UTF-8 byte offset');
+  }
+
+  /**
   Convert a nonempty UTF-16 range, rejecting split surrogate pairs.
   */
   span(start: number, end: number): Span {

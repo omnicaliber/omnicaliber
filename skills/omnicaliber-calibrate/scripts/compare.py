@@ -1,6 +1,7 @@
-"""Prepare glossary suites, score cutoffs or compare saved decisions offline."""
+"""Prepare glossary and comment plans, compare runs and score cutoffs offline."""
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -10,6 +11,146 @@ from pathlib import Path
 
 RULE = "omnicaliber/ubiquitous-language-decision-model"
 DOCUMENT = "sample.txt"
+
+
+def unique_fields(pairs: list) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate key: {key}")
+        result[key] = value
+    return result
+
+
+def read_input(path: Path) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected a JSON object in {path}")
+    return data
+
+
+def digest(value: object) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def map_documents(documents: dict, mapping: dict | None) -> dict:
+    """A trial names one revision. Related trials share a case and target IDs."""
+    if mapping is not None and set(mapping) != set(documents):
+        raise ValueError("Map every trial exactly once, with no extra names")
+    revisions = set()
+    splits = {}
+    result = {}
+    for trial, (split, text, count) in documents.items():
+        entry = (
+            mapping[trial]
+            if mapping is not None
+            else {
+                "case": trial,
+                "revision": "original",
+                "targets": [str(i + 1) for i in range(count)],
+            }
+        )
+        case, revision, targets = entry["case"], entry["revision"], entry["targets"]
+        if (
+            not isinstance(targets, list)
+            or len(targets) != count
+            or not all(
+                isinstance(s, str) and s.strip()
+                for s in [trial, case, revision, *targets]
+            )
+            or len(set(targets)) != count
+            or (case, revision) in revisions
+        ):
+            raise ValueError(
+                f"Provide unique case revisions and target IDs for {trial}"
+            )
+        revisions.add((case, revision))
+        for key in (("case", case), ("text", " ".join(text.split()))):
+            if splits.setdefault(key, split) != split:
+                raise ValueError(f"Keep related edits in one split: {trial}")
+        result[trial] = entry
+    return result
+
+
+def prepare_comments(
+    labels: Path,
+    policy: Path,
+    folder: Path,
+    split: str | None,
+    mapping: dict | None,
+    model: str,
+) -> None:
+    config = read_input(policy)
+    rows = read_array(labels)
+    if not rows:
+        raise ValueError("Provide labeled comment files")
+    if not model.strip() or config.get("decisions", {}).get("model", model) != model:
+        raise ValueError("Provide the configured model")
+    rules = {"consistent-with-code", "what-not-why"}
+    enabled = {
+        rule
+        for rule in rules
+        if f"comment-policy/{rule}" in config["rules"]
+        and config["rules"][f"comment-policy/{rule}"].get("enabled", True) is True
+    }
+    if "consistent-with-code" not in enabled:
+        raise ValueError("Enable consistent-with-code in the policy")
+    documents = {}
+    plans = {}
+    provenance = {"source": str(labels), "digest": digest(rows)}
+    for row in rows:
+        name = row["file"]
+        if not name or Path(name).name != name or name in documents:
+            raise ValueError(f"Provide unique fixture filenames: {name}")
+        source = (labels.parent / name).read_bytes().decode("utf-8")
+        if not source.strip() or set(row) - {"file"} != enabled:
+            raise ValueError(f"Check source and comment labels for {name}")
+        group = mapping[name]["split"] if mapping is not None else split
+        if group not in ("development", "heldout"):
+            raise ValueError(f"Provide a split for {name}")
+        documents[name] = (group, source, 1)
+    ids = map_documents(documents, mapping)
+    for row in rows:
+        name = row["file"]
+        group, source, _ = documents[name]
+        entry = ids[name]
+        plan = plans.setdefault(
+            group,
+            {
+                "split": group,
+                "format": "comments",
+                "model": model,
+                "policy": {"source": str(policy), "configuration": config},
+                "labels": provenance,
+                "targets": [],
+            },
+        )
+        for rule, expected in row.items():
+            if rule == "file":
+                continue
+            plan["targets"].append(
+                {
+                    "case": entry["case"],
+                    "revision": entry["revision"],
+                    "trial": name,
+                    "target": entry["targets"][0],
+                    "artifact": name,
+                    "source_digest": digest(source),
+                    "rule": rule,
+                    "question": "judgment",
+                    "questions": ["sufficient", "violation"]
+                    if rule == "consistent-with-code"
+                    else ["violation"],
+                    "expected": expected,
+                }
+            )
+    for plan in plans.values():
+        index_plan(plan, "baseline", 1)
+    folder.mkdir(parents=True)
+    for group, plan in plans.items():
+        root = folder / group
+        root.mkdir()
+        write(root / "plan.json", plan)
 
 
 def prepare(data: dict, folder: Path, size: int, cutoff: float) -> None:
@@ -60,14 +201,42 @@ def prepare(data: dict, folder: Path, size: int, cutoff: float) -> None:
             )
         prepared[split] = (cases, labels)
 
+    documents = {
+        case["name"]: (split, case["text"], len(data[split][case["name"]]))
+        for split, (cases, _) in prepared.items()
+        for case in cases
+    }
+    mapping = data.get("mapping")
+    ids = map_documents(documents, mapping)
+    if mapping is not None and any(
+        entry.get("split", documents[name][0]) != documents[name][0]
+        for name, entry in ids.items()
+    ):
+        raise ValueError("Mapping conflicts with glossary split")
+    if ("prompt" in data or "model" in data) and (
+        not data.get("model", "").strip() or not data.get("prompt", "").strip()
+    ):
+        raise ValueError("Pin both model and prompt revision")
     folder.mkdir(parents=True)
     for split, (cases, labels) in prepared.items():
         root = folder / split
         root.mkdir()
         write(root / "labels.json", labels)
-        write(
-            root / "plan.json", glossary_plan(labels, split, data["glossary"], cutoff)
-        )
+        plan = glossary_plan(labels, split, data["glossary"], cutoff)
+        plan["labels"] = {"source": "labels.json", "digest": digest(labels)}
+        for item in plan["targets"]:
+            trial = item["case"]
+            entry = ids[trial]
+            item.update(
+                trial=trial,
+                case=entry["case"],
+                revision=entry["revision"],
+                target=entry["targets"][int(item["target"]) - 1],
+            )
+        plan["evidence"] = digest(cases)
+        if "model" in data:
+            plan.update(model=data["model"], prompt=data["prompt"])
+        write(root / "plan.json", plan)
         for batch in (1, size):
             path = root / str(batch)
             path.mkdir()
@@ -79,6 +248,14 @@ def prepare(data: dict, folder: Path, size: int, cutoff: float) -> None:
             policy = {"rules": {RULE: {"options": {"language": language}}}}
             if "model" in data:
                 policy["decisions"] = {"model": data["model"]}
+                identity = {
+                    "model": data["model"],
+                    "grouping": batch,
+                    "prompt": data["prompt"],
+                    "evidence": plan["evidence"],
+                }
+                write(path / "identity.json", identity)
+                write(path / "plan.json", {**plan, "identity": identity})
             write(path / "policy.json", policy)
             write(path / "suite.json", {"config": "policy.json", "cases": cases})
 
@@ -88,7 +265,7 @@ def write(path: Path, value: object) -> None:
 
 
 def read_array(path: Path) -> list:
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
     if not isinstance(data, list):
         raise ValueError(f"Expected a JSON array in {path}")
     return data
@@ -179,7 +356,9 @@ def glossary_plan(labels: list, split: str, policy: str, cutoff: float) -> dict:
     }
 
 
-def comment_plan(path: Path) -> dict:
+def comment_plan(path: Path, split: str, round_number: int) -> dict:
+    if not 1 <= round_number <= 100:
+        raise ValueError("Provide a comment round from 1 to 100")
     targets = [
         {
             "case": row["file"],
@@ -195,7 +374,8 @@ def comment_plan(path: Path) -> dict:
         if rule != "file"
     ]
     return {
-        "split": "development",
+        "split": split,
+        "comment_round": round_number,
         "policy": "semantic-policy.json",
         "labels": str(path),
         "targets": targets,
@@ -482,11 +662,25 @@ def load_run(folder: Path, comments: bool) -> tuple:
     }
 
 
+def precision(caught: int, false_alarms: int) -> float | None:
+    findings = caught + false_alarms
+    return caught / findings if findings else None
+
+
 def compare(plan: dict, rounds: int, folders: dict, comments: bool = False) -> dict:
     runs = {}
     results = {}
     for side, folder in folders.items():
         rows, run = load_run(folder, comments)
+        if "model" in plan:
+            models = (run["accounting"] or {}).get("models", [])
+            if any(model != plan["model"] for model in models):
+                run["errors"].append(["Model differs from plan", models])
+        if (
+            plan.get("format") == "comments"
+            and run["configuration"] != plan["policy"]["configuration"]
+        ):
+            run["warnings"].append("Check missing or changed policy against the plan.")
         results[side] = match(plan, side, rounds, rows, comments, run["errors"])
         runs[side] = run
     counts = Counter()
@@ -496,7 +690,7 @@ def compare(plan: dict, rounds: int, folders: dict, comments: bool = False) -> d
         identity = tuple(item[k] for k in ("case", "target", "rule", "question"))
         expected = item["expected"]
         for r in range(1, rounds + 1):
-            pair: dict = {**item, "round": r}
+            pair: dict = {**item, "round": plan["comment_round"] if comments else r}
             flags = []
             if expected == "finding":
                 flags.append("positives")
@@ -516,7 +710,7 @@ def compare(plan: dict, rounds: int, folders: dict, comments: bool = False) -> d
             if before != after:
                 flags.append(
                     "gain"
-                    if after == expected
+                    if after == expected and pair["baseline"]["reason"] is None
                     else "regression"
                     if before == expected
                     else "changed"
@@ -531,6 +725,9 @@ def compare(plan: dict, rounds: int, folders: dict, comments: bool = False) -> d
     for side, run in runs.items():
         for metric in ("caught", "false_alarm", "unresolved"):
             counts[f"{side}_{metric}"] += 0
+        run["precision"] = precision(
+            counts[side + "_caught"], counts[side + "_false_alarm"]
+        )
         run["recall"] = (
             counts[side + "_caught"] / counts["positives"]
             if counts["positives"]
@@ -568,11 +765,13 @@ def display(value: object) -> str:
 def readable(report: dict) -> str:
     counts = report["counts"]
     unique = report["unique"]
+    rounds = sorted({p["round"] for p in report["pairs"]})
     lines = [
+        f"Split {report['split']}, rounds {rounds}",
         (
             f"Gains {counts['gain']}, regressions {counts['regression']} "
             f"({unique['gain']} and {unique['regression']} distinct)"
-        )
+        ),
     ]
     for side, run in report["runs"].items():
         ledger = run["accounting"] or {}
@@ -587,6 +786,7 @@ def readable(report: dict) -> str:
             f"cached {display(ledger.get('cached_decisions'))}): "
             f"{counts[side + '_caught']}/{counts['positives']} caught "
             f"({unique[side + '_caught']}/{unique['positives']} distinct), "
+            f"recall {display(run['recall'])}, precision {display(run['precision'])}, "
             f"{counts[side + '_false_alarm']} false alarms, "
             f"{counts[side + '_unresolved']} unresolved, "
             f"{len(run['errors'])} input errors, "
@@ -723,6 +923,7 @@ def replay(samples: list, cutoff: float, limits: dict, configured: bool) -> dict
         "cutoff": cutoff,
         "counts": counts,
         "recall": recall,
+        "precision": precision(counts["caught"], counts["false_alarms"]),
         "failed": failed,
         "targets": targets,
     }
@@ -792,6 +993,10 @@ def reporting_policy(items: list, config: dict, identity: dict) -> dict:
 
 
 def tune(plan: dict, folder: Path, rounds: int, settings: dict, verify: bool) -> dict:
+    if plan.get("format") == "comments":
+        raise ValueError(
+            "Categorical reports lack sufficient and violation scores for tuning"
+        )
     split = "heldout" if verify else "development"
     if plan["split"] != split:
         raise ValueError(f"Expected {split} plan")
@@ -885,6 +1090,16 @@ def main() -> None:
     make.add_argument("folder", type=Path)
     make.add_argument("size", type=int)
     make.add_argument("cutoff", type=float)
+    comments = commands.add_parser(
+        "prepare-comments", help="freeze categorical file judgments"
+    )
+    comments.add_argument("labels", type=Path)
+    comments.add_argument("policy", type=Path)
+    comments.add_argument("folder", type=Path)
+    comments.add_argument("--model", required=True)
+    grouping = comments.add_mutually_exclusive_group(required=True)
+    grouping.add_argument("--split", choices=("development", "heldout"))
+    grouping.add_argument("--mapping", type=Path)
     score = commands.add_parser(
         "score", help="rescore saved glossary trials at cutoffs"
     )
@@ -909,9 +1124,10 @@ def main() -> None:
     )
     diff.add_argument(
         "--comments",
-        action="store_true",
-        help="read comment calibration comparison and accounting files",
+        choices=("development", "heldout"),
+        help="split for a single pair of comment calibration reports",
     )
+    diff.add_argument("--round", type=int, help="round number for categorical reports")
     diff.add_argument(
         "--text", action="store_true", help="print a short summary instead of JSON"
     )
@@ -948,21 +1164,31 @@ def main() -> None:
             raise SystemExit(1)
         return
     if args.command == "diff":
-        if args.comments and args.rounds not in (None, 1):
-            parser.error("Comment reports cover one round")
-        if not args.comments and args.rounds is None:
-            parser.error("Supply --rounds even for interrupted trials")
+        if args.comments and (args.round is None or args.rounds is not None):
+            parser.error("Use --round with --comments for a single round")
+
         try:
             plan = (
-                comment_plan(args.plan)
+                comment_plan(args.plan, args.comments, args.round)
                 if args.comments
-                else json.loads(args.plan.read_text(encoding="utf-8"))
+                else read_input(args.plan)
             )
+            categorical = bool(args.comments) or plan.get("format") == "comments"
+            if categorical:
+                if (
+                    args.rounds is not None
+                    or args.round is None
+                    or not 1 <= args.round <= 100
+                ):
+                    parser.error("Use --round from 1 to 100 for categorical comments")
+                plan["comment_round"] = args.round
+            elif args.rounds is None or args.round is not None:
+                parser.error("Use --rounds for trials, including interrupted runs")
             report = compare(
                 plan,
-                1 if args.comments else args.rounds,
+                1 if categorical else args.rounds,
                 {"baseline": args.baseline, "candidate": args.candidate},
-                args.comments,
+                categorical,
             )
         except (KeyError, TypeError, ValueError, OSError, AttributeError) as exc:
             parser.error(f"Invalid comparison input: {exc}")
@@ -975,9 +1201,21 @@ def main() -> None:
         ):
             raise SystemExit(2)
         return
-    if args.command == "prepare":
-        data = json.loads(args.data.read_text(encoding="utf-8"))
-        prepare(data, args.folder, args.size, args.cutoff)
+    if args.command in ("prepare", "prepare-comments"):
+        try:
+            if args.command == "prepare":
+                prepare(read_input(args.data), args.folder, args.size, args.cutoff)
+            else:
+                prepare_comments(
+                    args.labels,
+                    args.policy,
+                    args.folder,
+                    args.split,
+                    read_input(args.mapping) if args.mapping else None,
+                    args.model,
+                )
+        except (KeyError, TypeError, ValueError, OSError, AttributeError) as exc:
+            parser.error(f"Cannot prepare plan: {exc}")
         return
     labels = read_array(args.split / "labels.json")
     paths = sorted(p for p in args.split.iterdir() if p.name.isdecimal())

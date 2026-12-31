@@ -36,6 +36,50 @@ async function respond(
   return Array.fromAsync(worker.respond(request));
 }
 
+test('comment spans and syntax context use UTF-16 indexes', () => {
+  const source = '😀 /** x */ y';
+  const document = new Document(
+    requestFor(['rule'], {
+      source,
+      comment_spans: {
+        supported: true,
+        errors: ['parse error'],
+        spans: [
+          {
+            span: { start: 5, end: 13 },
+            documentation: true,
+            context: { start: 14, end: 15 },
+            context_complete: false,
+          },
+        ],
+      },
+    }),
+  );
+  assert.deepEqual(document.commentSpans, [
+    {
+      start: 3,
+      end: 11,
+      documentation: true,
+      context: [12, 13],
+      contextComplete: false,
+    },
+  ]);
+  assert.deepEqual(document.commentErrors, ['parse error']);
+  for (const supported of [false, true]) {
+    const empty = new Document(
+      requestFor(['rule'], {
+        source: '',
+        comment_spans: { supported, errors: [], spans: [] },
+      }),
+    );
+    assert.deepEqual(empty.commentSpans, supported ? [] : undefined);
+  }
+  assert.throws(
+    () => new Document({ root: '/' }).commentSpans,
+    /comment_spans/u,
+  );
+});
+
 test('a document resolves its path against the root', () => {
   const document = new Document(
     requestFor(['rule'], { path: 'skills/a/SKILL.md' }),

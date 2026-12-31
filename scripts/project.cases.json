@@ -2,6 +2,32 @@
   "config": "../omnicaliber.json5",
   "cases": [
     {
+      "name": "check both runtimes in .github/workflows/test.yml",
+      "path": ".github/workflows/test.yml",
+      "rules": ["omnicaliber/workflow-pins"],
+      "files": [
+        {
+          "path": ".github/workflows/test.yml",
+          "text": "name: Test\njobs:\n  test:\n    steps:\n      - uses: actions/setup-node@v7\n        with: {node-version: \"22.1.0\"}\n      - uses: oven-sh/setup-bun@v2\n        with: {bun-version: \"1.1.0\"}\n"
+        },
+        { "path": "ci-versions.txt", "text": "nodejs 24.1.0\nbun 1.3.0\n" }
+      ],
+      "expect": [{ "rule": "omnicaliber/workflow-pins", "lines": [6, 8] }]
+    },
+    {
+      "name": "check both runtimes in scripts/publication/workflows/test.yml",
+      "path": "scripts/publication/workflows/test.yml",
+      "rules": ["omnicaliber/workflow-pins"],
+      "files": [
+        {
+          "path": "scripts/publication/workflows/test.yml",
+          "text": "name: Test\njobs:\n  test:\n    steps:\n      - uses: actions/setup-node@v7\n        with: {node-version: \"22.1.0\"}\n      - uses: oven-sh/setup-bun@v2\n        with: {bun-version: \"1.1.0\"}\n"
+        },
+        { "path": "ci-versions.txt", "text": "nodejs 24.1.0\nbun 1.3.0\n" }
+      ],
+      "expect": [{ "rule": "omnicaliber/workflow-pins", "lines": [6, 8] }]
+    },
+    {
       "name": "check the public title and description alongside the schema",
       "path": "docs-site/src/content/docs/reference/example.md",
       "text": "---\ntitle: Files — checks\ndescription: Read — then check.\n---\nCheck the files.",

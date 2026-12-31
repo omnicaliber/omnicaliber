@@ -17,5 +17,6 @@ pub(super) fn suite() -> Vec<Descriptor> {
         registered::<super::todo_world_claim::Definition>(),
         registered::<super::valid_adr_replacement::Definition>(),
         registered::<super::version_pins::Definition>(),
+        registered::<super::workflow_pins::Definition>(),
     ]
 }

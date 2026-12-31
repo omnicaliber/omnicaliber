@@ -221,8 +221,11 @@ async fn cached_localization(
     );
     let account = generator.account();
     if account.is_cache_only() {
-        let Some((entry, hit)) = cache.inspect_decision(key, Sharing::RemoteOnly).await? else {
-            account.outstanding(&config.model, body, context)?;
+        let Some((entry, hit)) = cache
+            .inspect_decision(key.clone(), Sharing::RemoteOnly)
+            .await?
+        else {
+            account.outstanding(key, &config.model, body, context)?;
             return Err("conflict localization requires an uncached request".into());
         };
         let Cached::Localization {
@@ -231,9 +234,11 @@ async fn cached_localization(
             ..
         } = entry
         else {
+            cache.reject_hit();
             return Err("invalid conflict localization cache entry".into());
         };
-        let result = resolve_and_trace(evaluation, &model, &localization)?;
+        let result = resolve_and_trace(evaluation, &model, &localization)
+            .inspect_err(|_| cache.reject_hit())?;
         cache.record_hit(&hit)?;
         account.cache_hit(context, hit.origin, hit.cost)?;
         return Ok(result);
@@ -270,9 +275,15 @@ async fn cached_localization(
                 ..
             } = entry
             else {
+                cache.reject_hit();
                 return Err("invalid conflict localization cache entry".into());
             };
-            let result = resolve_and_trace(evaluation, &model, &localization)?;
+            let result =
+                resolve_and_trace(evaluation, &model, &localization).inspect_err(|_| {
+                    if hit.is_some() {
+                        cache.reject_hit();
+                    }
+                })?;
             Ok((result, hit))
         });
     if let (Some(trace), Some(id)) = (&cache.trace, observation) {

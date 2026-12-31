@@ -2410,6 +2410,56 @@
       "title": "Options",
       "type": "object"
     },
+    "options:omnicaliber/workflow-pins": {
+      "$defs": {
+        "Pin": {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "description": "Action repository without the revision, such as oven-sh/setup-bun.",
+              "type": "string"
+            },
+            "file": {
+              "description": "Exact checkout path to a text file containing one X.Y.Z version.",
+              "type": "string"
+            },
+            "input": {
+              "description": "Input name under the step's with mapping.",
+              "type": "string"
+            },
+            "tool": {
+              "description": "Select a tool from a .tool-versions file instead of reading the entire value.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "action",
+            "input",
+            "file"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "pins": {
+          "description": "Each action and input pair has one authoritative project pin.",
+          "items": {
+            "$ref": "#/$defs/options:omnicaliber~1workflow-pins/$defs/Pin"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "pins"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
     "override": {
       "additionalProperties": false,
       "properties": {
@@ -6315,6 +6365,60 @@
             }
           },
           "type": "object"
+        },
+        "omnicaliber/workflow-pins": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1workflow-pins"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
         }
       },
       "type": "object"
@@ -9609,6 +9713,66 @@
             },
             "options": {
               "$ref": "#/$defs/options:omnicaliber~1version-pins"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/workflow-pins": {
+          "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "options"
+              ]
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          ],
+          "properties": {
+            "allow_inline_suppression": {
+              "default": true,
+              "type": "boolean"
+            },
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1workflow-pins"
             },
             "requires": {
               "anyOf": [

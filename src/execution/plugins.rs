@@ -24,6 +24,23 @@ pub(super) struct ParsedInputs {
     data: Option<Result<protocol::ParsedData, String>>,
 }
 
+fn with_extraction_errors(result: RuleFindings, errors: Option<&Vec<String>>) -> RuleFindings {
+    let Some(errors) = errors.filter(|errors| !errors.is_empty()) else {
+        return result;
+    };
+    let mut result = result.unwrap_or_else(|error| crate::plugins::WorkerResult {
+        findings: vec![Err(error)],
+        dependencies: None,
+        targets_examined: None,
+    });
+    result.findings.extend(errors.iter().cloned().map(Err));
+    Ok(result)
+}
+
+fn requested<T>(required: bool, input: Option<&Result<T, String>>) -> Result<Option<&T>, &String> {
+    input.filter(|_| required).map(Result::as_ref).transpose()
+}
+
 impl ParsedInputs {
     pub(super) fn get(
         &mut self,
@@ -122,14 +139,24 @@ impl Host {
         let Some(source) = source else { return results };
         let captured = super::capture::Fragments::new(source);
         let mut parsed = ParsedInputs::default();
+        let comments = if groups.keys().any(|(_, inputs)| inputs.comment_spans) {
+            Some(
+                self.document_comments(path, source, facts, cancellation)
+                    .await,
+            )
+        } else {
+            None
+        };
         for ((_, inputs), rules) in groups {
             if inputs.prose && prose.is_none() {
                 *prose = Some(self.worker_prose(path, source, facts, cancellation).await);
             }
-            let (view, errors) = match prose.as_ref().filter(|_| inputs.prose) {
-                None => (None, [].as_slice()),
-                Some(Ok((view, errors))) => (Some(view), errors.as_slice()),
-                Some(Err(error)) => {
+            let prose = requested(inputs.prose, prose.as_ref());
+            let spans = requested(inputs.comment_spans, comments.as_ref());
+            let parsed_inputs = parsed.get(self, inputs, path, source);
+            let (prose, spans, fields, data) = match (prose, spans, &parsed_inputs) {
+                (Ok(view), Ok(spans), Ok((fields, data))) => (view, spans, *fields, *data),
+                (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
                     results.extend(
                         rules
                             .iter()
@@ -138,18 +165,12 @@ impl Host {
                     continue;
                 }
             };
-            let (fields, data) = match parsed.get(self, inputs, path, source) {
-                Ok(values) => values,
-                Err(error) => {
-                    results.extend(
-                        rules
-                            .iter()
-                            .map(|(id, _)| ((*id).into(), Err(error.clone()))),
-                    );
-                    continue;
-                }
-            };
-            let sent = (view, fields, data);
+            let view = prose.map(|(view, _)| view);
+            // Prose and ranges share the same parser diagnostics.
+            let errors = prose
+                .map(|(_, errors)| errors)
+                .or_else(|| spans.map(|comments| &comments.errors));
+            let sent = (view, fields, data, spans);
             let checked = self
                 .check_document(&rules, (path, source), sent, cancellation, |id, finding| {
                     self.ground(id, finding, source, &captured, view, inputs)
@@ -157,7 +178,7 @@ impl Host {
                 .await;
             let producer = self.document_producer(path, inputs, facts);
             for ((id, _), result) in rules.into_iter().zip(checked) {
-                let result = result.map(|mut result| {
+                let result = result.inspect(|result| {
                     if let Some(primary) = facts
                         .dependencies
                         .get_mut(id)
@@ -168,10 +189,8 @@ impl Host {
                             "producer": producer,
                         }));
                     }
-                    result.findings.extend(errors.iter().cloned().map(Err));
-                    result
                 });
-                results.insert(id.into(), result);
+                results.insert(id.into(), with_extraction_errors(result, errors));
             }
         }
         results
@@ -183,7 +202,7 @@ impl Host {
         inputs: DocumentInputs,
         facts: &crate::plugins::FactCache,
     ) -> Value {
-        let adapter = if inputs.prose {
+        let adapter = if inputs.prose || inputs.comment_spans {
             self.settings().formats.get(&self.extension(path))
         } else {
             None

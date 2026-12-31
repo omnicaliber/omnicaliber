@@ -1,0 +1,550 @@
+{
+  "express": {
+    "sha256": [
+      "dfc420b9e8f91dfc776be2a4ea4e5a1ccbddf33fd5d2d0bd85e05846306c2731  application.js",
+      "de8b6d7c2c4939aecb690799db5f61eda9e3b478b934e8128e107c863ecf4725  express.js",
+      "2aa5cf3cfe20372150e441739537632f8e5f298d10ccd4e29078bffbaf5cbf9e  request.js",
+      "c4f4abf8d12b0977941b86779eb8d79b94678ead33662cdc3e2bc179cf16f46a  response.js",
+      "d1066f459cf0ea3c9f3d1e254eca3dc991fffe74b4fc107b40fc75e68f30ff38  utils.js",
+      "eee4ba6f8911daac7acf4d3ed9295e4d439eb8af1f9e844adda11ed18794d310  view.js"
+    ],
+    "files": 6,
+    "bytes": 66559,
+    "probe_lines": {
+      "omnicaliber": [
+        2,
+        3,
+        4
+      ],
+      "worker": [
+        2,
+        3,
+        4
+      ],
+      "oxlint": [
+        2,
+        3,
+        4
+      ],
+      "eslint": [
+        2,
+        3,
+        4
+      ]
+    },
+    "findings": {
+      "omnicaliber": [],
+      "worker": [],
+      "oxlint": [],
+      "eslint": []
+    },
+    "ms": {
+      "omnicaliber": [
+        16.519,
+        18.091,
+        16.677,
+        16.356,
+        15.773,
+        19.073,
+        20.377,
+        18.052,
+        21.39,
+        21.116,
+        40.441,
+        26.419
+      ],
+      "worker": [
+        78.316,
+        80.73,
+        77.42,
+        78.111,
+        78.039,
+        159.062,
+        95.983,
+        97.742,
+        175.867,
+        753.085,
+        320.085,
+        92.305
+      ],
+      "oxlint": [
+        51.404,
+        50.217,
+        60.328,
+        53.469,
+        55.978,
+        80.159,
+        56.172,
+        113.218,
+        61.409,
+        142.721,
+        87.882,
+        57.19
+      ],
+      "eslint": [
+        248.163,
+        286.353,
+        185.408,
+        194.862,
+        217.357,
+        269.607,
+        209.121,
+        242.841,
+        652.196,
+        434.882,
+        298.037,
+        279.34
+      ]
+    }
+  },
+  "node": {
+    "sha256": [
+      "0f5d6243481cef474c67cdae5b5dbc1e5f74304bd2eb3b87b11e03078fd5a16d  _http_agent.js",
+      "64d337eccf568489c5297f90d97c3926dd37b7af4024621b8eda19edb0b84f74  _http_client.js",
+      "926d52a4456da6612319c3a91da2864544387ba37616921a883229b9ee7c3ca0  _http_common.js",
+      "f2aa72279a871199cde444f5464de2ca9f38826db358df49ae1f88d323b0fc24  _http_incoming.js",
+      "1583a929d2ed82b24e1cc4b0360fdd79ba59128abe4ce1c74bc100ed94c5acfc  _http_outgoing.js",
+      "b6f316d209ece043efd5fde6c7b06517748b99b6d0f5a2b82823ac810f444c13  _http_server.js",
+      "e87a46a29cc96a9bc6025475220ca0c54e083a7d9aa53708919d0971506e87e2  assert.js",
+      "23988ae5a1806fd5758d877878042ee5bc00950fc635f1a8cead663be5bb44cc  async_hooks.js",
+      "95b5ca9f5bfdbc901c8f0c233d60cc0e71c3f317c80558820b515be4c5c8a891  bench.js",
+      "6a7d933a4a96c65a608f093ca5407a535f466230f439d6870bc237873f5ab4f6  buffer.js",
+      "4afbd3b5660a6acfbd4ac7a566677856396acd42eb191b226e10f4585532982a  child_process.js",
+      "5adcd8b0f12c3375027e10e67a5d4ed6fbb9d454805dda3065fdc060efc9d35f  cluster.js",
+      "5a90c73a304c10ef51adf6c82e25b757f567eaff5e007093a2ca4fe05c309044  console.js",
+      "91c9af0602f8f474055e7d87d3138daa18d0cd2912c93940687d9db0af696f9a  constants.js",
+      "61ac6514dba6965d0476526ce2462a01b1370b4cb96fd96847ea6fe39af3f793  crypto.js",
+      "f8628363b53bfd7bc64bc5bec9d5f471a66404a312f865d390f96a5655c56cc1  dgram.js",
+      "9328ade8e21959d0eb81c7d9163c730d79c6abda8d1f47be2fcbb9b5cd419b77  diagnostics_channel.js",
+      "c27bca455022460a10bb8ceee63d012d4581292891fab561c704adadac0ecab6  dns.js",
+      "1a953b8e247641343ee43438d4c3a35610ff8da9ab5254dafe4a1dcecf74718b  domain.js",
+      "84e6c066e6da3a1f91a6a1fcc1f317d54c29ac66a8b3e7ce5739cc2f573a4abb  dtls.js",
+      "85c52cabcb1201dad21961c91f20bff5d6031318cf88a36b160832cd52b323c5  events.js",
+      "7ccf8a863c16062f41fb3ce09442aafbb107568cedc2cdd3c9c9c986006a4b31  ffi.js",
+      "a55d9e421f485b1178801af13d39c1e8d5d400076aa156bc81e4bd6dd8a2e266  fs.js",
+      "f6952d75afa12ea0e6a0cc1bcbb5eb4d9e9bac216f9ecba5ba5837633b92c05e  http.js",
+      "1cd29a174f5780cb561628bf187b387f8babad06ae581908f7e472e597db7784  http2.js",
+      "d062cb52ec15fb4dc4b4d17e592c32320d663f305bae62220abb7da7caa110f6  https.js",
+      "4dcbf4fa999d0aed031c075eabe32c4cd71794131668150a5172fb6b6cfd5b02  inspector.js",
+      "e47f3046ecbb356e412ca34169b6d32966c79dd8afef573c82748a2f36ff696d  logger.js",
+      "f9f790a59d1e98652829a421a0140069e03411066068eb8c1582ea1021dfe6dd  module.js",
+      "2cf37f647da88b83d35e9d53fe28b9ed4ae0287395f7435daaaa548c9c0c35eb  net.js",
+      "9b57a1e4fe2f8d72a9ecca638c9da40f535e7a8b448030a43977a14b289beb3a  os.js",
+      "9f50fae581674f11e5d8116aa566b5fed228192d5d9fa17bd1118fad1b3d6e9b  path.js",
+      "2b0ca08375c9b22750d05daa08b18f8d9b835dd8e4e5fbb2796bbeb2fbe389e1  perf_hooks.js",
+      "93ff86f9669940eae34dafe6a2e734efd3eaa202bbda0709e7a49e19612b28e4  process.js",
+      "c5c75d5f31323affefa3595e63b3c50bca8bf7a2766936699e20460398e61717  punycode.js",
+      "35c87b8230aef78ab162579a6820e78a4de8266a2983e36272ad3b248a357441  querystring.js",
+      "5824faa676284472700ffc8b2c75aa7486424dc162b531c11385381c2fa08173  quic.js",
+      "13313b4b9eac06c4517caa709e4cd2f0525f47adb0c3a745ed670a35fbd20187  readline.js",
+      "c805ff4cc280ac68ba24b53f980a88b9ebf962603e914a15b9988ae0949d1dfe  repl.js",
+      "96e8357c40d66d7e3d4c964e87cc11cb21bf589247ae1ece691088c27032201d  sea.js",
+      "e7c1d8cd00caa2d81bc85fc1402a79c5b686debf723cd9ddf7714d60d0ef82e2  sqlite.js",
+      "f81a16cebaa7f95b48b016fa26a93f652782c1b920f0ff736ef666bd4fa6be43  stream.js",
+      "50ebfa7db26d22f4fed8fd96b141fa49d00c18e224ef9d74a5a77fde1774e697  string_decoder.js",
+      "69903611817dc78f3f430b720425602bc5d50eeba6bee2a2a9a562cc88d078fa  sys.js",
+      "16c12ad39a8b7b41044b31902785d2451deeb0e006e38c951f39b11bbe1ca1f2  test.js",
+      "54f6d373fd165a4ede481f30ba4f2483f13aa98252c73a311fb3d78ecf77d40e  timers.js",
+      "5bf8e4d1561a558deb343bbf67c64617a40327218d0a8c329afc7af804455843  tls.js",
+      "5cfd4b8faea1d2bcd090dfda98db3e5a09aeb44192f5989efa82ba6c584e4a6d  trace_events.js",
+      "119d25f6e820b3a082a17fde3e242207604149614c6f421be8c83dfb0631b0d2  tty.js",
+      "01f965df3691ce87204286366dd274edc3a3aef0cf653798b8fcd74870fb53fe  url.js",
+      "810e1da894587207e4ecf5b2ac5da7d0a4b285934a9f8d1b4940cd1edeb41799  util.js",
+      "e40223cdc24b7373d10a186684163c0c33c1b08e2633d25b0977459f25af51f5  v8.js",
+      "c9cc1b006bd9ae20546ad0f7fb7a76180e30f4da2fa3ac18fb86089561532321  vfs.js",
+      "774a31123f8ca83e7bc1d3966d1e738d9034ec2b3f8e98791fa5d40d058a9cdf  vm.js",
+      "1ac09ae3f0829b6f755610e03c5e2bece6a58d77be51058e6d78a2ee0747ebb2  wasi.js",
+      "36ce4a3d85326a23a65d840e86e08637c0e264d8feb1f8fefcb251c119a7946b  worker_threads.js",
+      "c6d2e0715e39269a4730d3680c98a02dd3c2c5b4f503e37f0acb74ffd9d57414  zlib.js"
+    ],
+    "files": 57,
+    "bytes": 876274,
+    "probe_lines": {
+      "omnicaliber": [
+        2,
+        3,
+        4
+      ],
+      "worker": [
+        2,
+        3,
+        4
+      ],
+      "oxlint": [
+        2,
+        3,
+        4
+      ],
+      "eslint": [
+        2,
+        3,
+        4
+      ]
+    },
+    "findings": {
+      "omnicaliber": [
+        "_http_common.js:47",
+        "buffer.js:214",
+        "buffer.js:703",
+        "buffer.js:729",
+        "buffer.js:948",
+        "dgram.js:419",
+        "diagnostics_channel.js:141",
+        "diagnostics_channel.js:571",
+        "diagnostics_channel.js:583",
+        "fs.js:1620",
+        "fs.js:3116",
+        "fs.js:360",
+        "net.js:1437",
+        "repl.js:1037",
+        "repl.js:1116",
+        "repl.js:188",
+        "repl.js:796",
+        "repl.js:828",
+        "timers.js:91",
+        "tls.js:217",
+        "util.js:224",
+        "v8.js:53"
+      ],
+      "worker": [
+        "_http_common.js:47",
+        "buffer.js:214",
+        "buffer.js:703",
+        "buffer.js:729",
+        "buffer.js:948",
+        "dgram.js:419",
+        "diagnostics_channel.js:141",
+        "diagnostics_channel.js:571",
+        "diagnostics_channel.js:583",
+        "fs.js:1620",
+        "fs.js:3116",
+        "fs.js:360",
+        "net.js:1437",
+        "repl.js:1037",
+        "repl.js:1116",
+        "repl.js:188",
+        "repl.js:796",
+        "repl.js:828",
+        "timers.js:91",
+        "tls.js:217",
+        "util.js:224",
+        "v8.js:53"
+      ],
+      "oxlint": [
+        "_http_common.js:47",
+        "buffer.js:214",
+        "buffer.js:703",
+        "buffer.js:729",
+        "buffer.js:948",
+        "dgram.js:419",
+        "diagnostics_channel.js:141",
+        "diagnostics_channel.js:571",
+        "diagnostics_channel.js:583",
+        "fs.js:1620",
+        "fs.js:3116",
+        "fs.js:360",
+        "net.js:1437",
+        "repl.js:1037",
+        "repl.js:1116",
+        "repl.js:188",
+        "repl.js:796",
+        "repl.js:828",
+        "timers.js:91",
+        "tls.js:217",
+        "util.js:224",
+        "v8.js:53"
+      ],
+      "eslint": [
+        "_http_common.js:47",
+        "buffer.js:214",
+        "buffer.js:703",
+        "buffer.js:729",
+        "buffer.js:948",
+        "dgram.js:419",
+        "diagnostics_channel.js:141",
+        "diagnostics_channel.js:571",
+        "diagnostics_channel.js:583",
+        "fs.js:1620",
+        "fs.js:3116",
+        "fs.js:360",
+        "net.js:1437",
+        "repl.js:1037",
+        "repl.js:1116",
+        "repl.js:188",
+        "repl.js:796",
+        "repl.js:828",
+        "timers.js:91",
+        "tls.js:217",
+        "util.js:224",
+        "v8.js:53"
+      ]
+    },
+    "ms": {
+      "omnicaliber": [
+        71.243,
+        61.701,
+        98.151,
+        69.343,
+        86.29,
+        58.694,
+        58.4,
+        71.394,
+        69.648,
+        87.979,
+        63.173,
+        88.283
+      ],
+      "worker": [
+        210.418,
+        223.138,
+        366.442,
+        264.626,
+        264.491,
+        197.349,
+        233.646,
+        370.665,
+        424.615,
+        192.493,
+        220.614,
+        383.007
+      ],
+      "oxlint": [
+        65.016,
+        64.437,
+        60.601,
+        81.327,
+        124.08,
+        58.88,
+        60.466,
+        92.123,
+        60.846,
+        62.05,
+        116.572,
+        73.015
+      ],
+      "eslint": [
+        610.064,
+        706.461,
+        511.866,
+        776.164,
+        666.693,
+        507.268,
+        492.197,
+        654.218,
+        463.502,
+        1587.657,
+        573.042,
+        509.198
+      ]
+    }
+  },
+  "requests": {
+    "sha256": [
+      "80534322a1a3167d8775829ee220a6acf4fe455f3f778c4b8e94bcf7fadfa0b5  __init__.py",
+      "abba90670b0370a3dc40d97c2dea46a35d4bec941ff10d7c3cf3098ef04a17f9  __version__.py",
+      "4c7d8d132c9898fc7d715e473f3ac74785ddc4ab96d2c9240f87835dc6d981ff  _internal_utils.py",
+      "84dec9789a8e839807242448a9aa86acd12c440211921e32f43afcbc422a629c  _types.py",
+      "cc9b1b02694fee0353481fbad84fe3ddbedec4441dba54df7914c63f2aa85937  adapters.py",
+      "4d15480ac046f089209798e8650476ef4a28ebe6f81b400758f8ef42ec6b5509  api.py",
+      "fdc8bb34a8a5a088b169ca13277d107b0bc94ee63ed5e89dd4f5569d9b2bb04c  auth.py",
+      "fd9c6b83359cef90ff6c4eeeab8dcc2388da382ebca7d00a499b3c0b434a87e4  certs.py",
+      "4a51c5ab07b015c298d6ea69d71502979cd3ed6b935d88e4433ce5341dacf584  compat.py",
+      "05d12b965c76f229803e17aef1c9969d712e4f4d0f6a06c05e0a47212fd5b417  cookies.py",
+      "c5e18f3352454968e337bb3056f0867df2f37c0a0d2c1a77dc05e7e0b3c0411b  exceptions.py",
+      "e5845e93980b2e25be418fb7fe0b8e6e999fef8f84afc5a43f4546efdc24691f  help.py",
+      "ebd8a02475d31a0e473a8f553e9501ff43645b9563885ad52844e7a63f0d76ab  hooks.py",
+      "3dda7b8ab97ea64494d22c90ae45533211f044e79e22b21b30a880b4cdf2018a  models.py",
+      "fe0d2067af355320252874631fa91a9db6a8c71d9e01beaacdc5e2383c932287  packages.py",
+      "3d2089736ced93b2b405624a943f866d22652b17df06a85eb010f86272fc3e7d  sessions.py",
+      "1950f47c89cf18019787e07d8ce48f66d6b38e622f7d94d70a90247fee6c040e  status_codes.py",
+      "ba9460c39078f25e6f1d2a24ac941ac6f8d2ee97197fa8c8d0c262d8a1e67a02  structures.py",
+      "5e6a77c3b97cadf711f2dd4ab3b37e87002d31cd534621c1e482f877e4b05850  utils.py"
+    ],
+    "files": 19,
+    "bytes": 216431,
+    "probe_lines": {
+      "omnicaliber": [
+        2,
+        3,
+        4
+      ],
+      "worker": [
+        2,
+        3,
+        4
+      ],
+      "ruff": [
+        2,
+        4
+      ]
+    },
+    "findings": {
+      "omnicaliber": [
+        "_types.py:60",
+        "_types.py:61",
+        "adapters.py:715",
+        "hooks.py:29",
+        "models.py:1017",
+        "models.py:688"
+      ],
+      "worker": [
+        "_types.py:60",
+        "_types.py:61",
+        "adapters.py:715",
+        "hooks.py:29",
+        "models.py:1017",
+        "models.py:688"
+      ],
+      "ruff": [
+        "_types.py:60",
+        "_types.py:61",
+        "adapters.py:715",
+        "hooks.py:29",
+        "models.py:1017",
+        "models.py:688"
+      ]
+    },
+    "ms": {
+      "omnicaliber": [
+        25.26,
+        25.645,
+        26.976,
+        30.382,
+        32.572,
+        31.206,
+        38.685,
+        52.755,
+        26.802,
+        25.322,
+        45.032,
+        39.009
+      ],
+      "worker": [
+        108.085,
+        101.358,
+        110.954,
+        132.971,
+        241.21,
+        319.678,
+        177.881,
+        198.685,
+        213.599,
+        112.455,
+        342.287,
+        680.382
+      ],
+      "ruff": [
+        41.929,
+        16.592,
+        17.688,
+        45.374,
+        37.999,
+        23.372,
+        24.591,
+        19.954,
+        27.004,
+        18.804,
+        45.971,
+        49.303
+      ]
+    }
+  },
+  "flask": {
+    "sha256": [
+      "2daebda4dc29fed5cb36c912a6115a234e9a4b5f9c33fd795e4bfeffd0cc9386  __init__.py",
+      "6d8b7d7846a845059d7a3107143f11131f63c5511d669b44085b15ec5e3d2279  __main__.py",
+      "7aa83b45da812d20cdde46e8a84ec7919c6fa222197965f924496d4594f76150  app.py",
+      "a79404da5635f0622d6ddaff44a46967c0e8d7b8343ef4062206644940e15f69  blueprints.py",
+      "1f476f816464b4250caaf6cc6fdf3f5fc956456a7da61cb7d0a1e03e3e7e5f3b  cli.py",
+      "3e2a85d033da9ba1d6d051f8087d61a574c17b7d0d4b38cf10ec2bcf56fa92dd  config.py",
+      "e21952d044159438765eb27848b0fe4c75f83faee8645181a09a1eccb1d5cab7  ctx.py",
+      "75c8258dc3487e1d0857dc5d3c7ca471fac1a254282570fa57e56d71aada037e  debughelpers.py",
+      "1abe9a4e0a96c8bb28c232e2b08993fffdfb9bb694be2230755e54a46a40ca4d  globals.py",
+      "4e2b647be02a93f655ddd058105c5ed8e9ffe3daef398ef3dd21e3a3817623fb  helpers.py",
+      "f2c33758c4ee6e2d5c05bd9cfe53e45a937427c74c02aae029160b2e2d5d0952  logging.py",
+      "26fa7cc311b841f8409ad93933d3a3a52b068150c6f15fc3cd0c107e7a9aaf9d  sessions.py",
+      "57b94c530c3b0aa809d93854067d4f89ab59b506a73b2b7b399a6ed86648fb7e  signals.py",
+      "3ed7a044a96c911267e855b7359d9f159f06321f75fbe678a6656923d5e0989e  templating.py",
+      "629d481658aaec7076a55913eda38c270ec45d430b34b2f9d38b2eec2b0ad3da  testing.py",
+      "ac3b0f12bf2a89e10c6b8f04d142b6103f9f1495030b8ff2c559d9952e060a00  typing.py",
+      "d0d5ceecd117533169c924cdbb01ea5bb0ee74b7b1c4b22855f73f0e4dea0ee7  views.py",
+      "e281b742d8067c961dd03dbbbd6dff335641b7e3406ea7f9ac4985df8926b421  wrappers.py"
+    ],
+    "files": 18,
+    "bytes": 230656,
+    "probe_lines": {
+      "omnicaliber": [
+        2,
+        3,
+        4
+      ],
+      "worker": [
+        2,
+        3,
+        4
+      ],
+      "ruff": [
+        2,
+        4
+      ]
+    },
+    "findings": {
+      "omnicaliber": [],
+      "worker": [],
+      "ruff": []
+    },
+    "ms": {
+      "omnicaliber": [
+        57.02,
+        31.31,
+        34.416,
+        31.751,
+        30.025,
+        22.703,
+        25.664,
+        27.402,
+        44.06,
+        29.144,
+        34.805,
+        32.224
+      ],
+      "worker": [
+        437.052,
+        317.596,
+        252.771,
+        287.75,
+        273.768,
+        197.826,
+        184.318,
+        96.288,
+        236.518,
+        296.064,
+        269.868,
+        224.48
+      ],
+      "ruff": [
+        23.375,
+        32.633,
+        22.805,
+        16.976,
+        24.094,
+        20.059,
+        17.58,
+        14.845,
+        18.184,
+        21.639,
+        21.78,
+        29.9
+      ]
+    }
+  },
+  "host": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "versions": {
+    "omnicaliber": "omnicaliber 0.22.0",
+    "oxlint": "Version: 1.100.0",
+    "eslint": "v10.17.0",
+    "ruff": "ruff 0.17.8",
+    "node": "v24.12.0",
+    "python3": "Python 3.15.2"
+  }
+}

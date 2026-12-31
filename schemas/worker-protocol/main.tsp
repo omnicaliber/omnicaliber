@@ -213,6 +213,9 @@ model CheckRequest extends Request {
   /** The file's exact text, present when the rules require `source`. */
   source?: string;
 
+  /** Whole comments in source order, requested alongside source. */
+  comment_spans?: DocumentComments;
+
   /** Present when the rules require `front_matter`. */
   front_matter?: FrontMatter;
   data?: ParsedData;
@@ -851,6 +854,17 @@ model ExtractCommentsRequest extends ExportRequest {
   operation: "extract-comments@1";
   source: string;
   snapshot: Snapshot;
+}
+model DocumentComments {
+  supported: boolean;
+  spans: CommentSpan[];
+  errors: string[];
+}
+model CommentSpan {
+  span: Span;
+  context: Span | null;
+  context_complete: boolean;
+  documentation: boolean;
 }
 model CodeComment {
   span: Span;

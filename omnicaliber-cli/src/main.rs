@@ -559,7 +559,16 @@ impl Arguments {
     }
 }
 
-async fn check(mut args: Arguments, test: Option<PathBuf>) -> Result<u8, String> {
+async fn check(args: Arguments, test: Option<PathBuf>) -> Result<u8, String> {
+    let pending = args.cache_only.then(|| args.pending_accounting.clone());
+    let result = Box::pin(run_check(args, test)).await;
+    if let Some(pending) = pending {
+        return Ok(pending.print_lookup(result));
+    }
+    result
+}
+
+async fn run_check(mut args: Arguments, test: Option<PathBuf>) -> Result<u8, String> {
     if args.watch.enabled && args.error_on.contains(&DiscoveryWarning::UnmatchedOverride) {
         return Err("--error-on unmatched-override cannot be combined with --watch".into());
     }
@@ -580,21 +589,14 @@ async fn check(mut args: Arguments, test: Option<PathBuf>) -> Result<u8, String>
     if let Some(role) = &args.cache_access {
         return Ok(remote_cache::access(&args, role).await);
     }
-    let cache_only = args.cache_only;
-    let pending = args.pending_accounting.clone();
-    let result = Box::pin(lint(args)).await;
-    if cache_only {
-        let status = remote_cache::lookup_status(&pending, matches!(result, Ok(0 | 1)));
-        println!("{}", serde_json::json!({"cache_only":status}));
-        return Ok(result.unwrap_or(2));
-    }
-    result
+    Box::pin(lint(args)).await
 }
 
 async fn lint(mut args: Arguments) -> Result<u8, String> {
     if let Some(path) = &args.accounting_report {
         // Drop the probe before input discovery so it cannot join a file set.
         stage_accounting(path)
+            .inspect_err(|_| args.pending_accounting.fail("report_failed"))
             .map_err(|e| format!("cannot prepare accounting report {}: {e}", path.display()))?;
     }
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
@@ -617,7 +619,8 @@ async fn lint_prepared(
     }
     let (config, _) = selected.loaded.as_ref().ok_or("missing configuration")?;
     if args.require_remote || args.cache_only {
-        remote_cache::required(&args, &config.cache)?;
+        remote_cache::required(&args, &config.cache)
+            .inspect_err(|reason| args.pending_accounting.fail(reason))?;
     }
     if let Some(options) = worktree_cache::change(&args, &config.cache).await? {
         args.host.cache.network = options;
@@ -627,9 +630,7 @@ async fn lint_prepared(
     let cache_only = args.cache_only;
     let status = Box::pin(lint_cached(args, selected, cwd)).await;
     if let Some(remote) = remote {
-        remote
-            .finish(&pending, cache_only, matches!(status, Ok(0 | 1)))
-            .await?;
+        remote.finish(&pending, cache_only, &status).await?;
     }
     status
 }
@@ -701,11 +702,13 @@ async fn lint_once(
     let prepared = prepare_run(&args, &inputs, loaded, account.as_ref(), &cache, None).await?;
     let plan = &prepared.plan;
     if let Some(path) = &args.accounting_report {
-        validate_accounting_path(path, &args, plan, &cwd)?;
+        validate_accounting_path(path, &args, plan, &cwd)
+            .inspect_err(|_| args.pending_accounting.fail("report_failed"))?;
     }
     let dependencies = args.dependencies.prepare(plan, &cwd);
-    let expected =
-        (args.rule_coverage || args.save_run.is_some()).then(|| rule_coverage::Expected::new(plan));
+    let expected = (args.rule_coverage || args.save_run.is_some())
+        .then(|| rule_coverage::Expected::new(plan))
+        .transpose()?;
     let unmatched = warn_unmatched_overrides(
         override_inventory.as_deref(),
         plan,
@@ -921,6 +924,7 @@ fn audit_comparison_files(
             }
         };
         for (index, pair) in pairs.iter().enumerate() {
+            let pair = &pair.paths;
             let groups = pair
                 .each_ref()
                 .map(|pattern| checkout.audit_members(pattern));
@@ -2751,6 +2755,60 @@ fn hook_paths(args: &mut Arguments) -> HookPaths {
     hook
 }
 
+fn directory_pairs(
+    args: &Arguments,
+    config: &Config,
+    root: &std::path::Path,
+    cwd: &std::path::Path,
+) -> Result<Vec<discovery::DirectoryPair>, String> {
+    const ID: &str = "omnicaliber/name-sets";
+    let mut pairs = Vec::new();
+    if args.format.is_some()
+        || (!args.error_on.contains(&DiscoveryWarning::UnmatchedOverride)
+            && (args.pre_commit
+                || args.files_from.is_some()
+                || !args.files.iter().any(|file| file.is_dir())))
+        || (!args.selected.is_empty() && !args.selected.iter().any(|id| id == ID))
+        || !(config.rules.contains_key(ID)
+            || config
+                .overrides
+                .iter()
+                .any(|entry| entry.rules.contains_key(ID)))
+    {
+        return Ok(pairs);
+    }
+    let scoped = config.clone().compile(&composition::registry()?, root)?;
+    let checkout = omnicaliber_core::execution::run::linked_files::Checkout::new(cwd.to_owned());
+    let lintable = discovery::lintable(config.format_extensions());
+    for (source, options) in scoped.rule_option_sources(ID) {
+        for pair in rules_engineering::comparison_paths(options)?.1 {
+            let unknown = pair.paths.each_ref().map(|file| {
+                !file.contains('*')
+                    && Format::from_path(file).is_none()
+                    && !lintable(std::path::Path::new(file))
+            });
+            if !unknown.contains(&true) {
+                continue;
+            }
+            let discover = pair.exact_text && unknown == [true, true];
+            let base = checkout.root()?;
+            let paths = pair.paths.map(|file| base.join(file));
+            let active = [
+                scoped.uses_rule_options(&paths[0], ID, source)?,
+                scoped.uses_rule_options(&paths[1], ID, source)?,
+            ];
+            if active.contains(&true) {
+                pairs.push(discovery::DirectoryPair {
+                    paths,
+                    active,
+                    discover,
+                });
+            }
+        }
+    }
+    Ok(pairs)
+}
+
 /// Expand directory and glob arguments into concrete files, then validate the
 /// resolved set. Discovery runs first so baseline and format checks see the
 /// files a glob or directory selected. An explicit `--format` disables the
@@ -2811,13 +2869,23 @@ fn prepare_inputs(
                     file_sets::reaches(&config, &root, &args.selected, &argument)
                 },
             };
-            let mut discovered = discovery::resolve(files, &filters, cwd)?;
+            let pairs = directory_pairs(args, &config, &root, cwd)?;
+            let selected_pairs = if args.pre_commit { &[][..] } else { &pairs };
+            let mut discovered =
+                discovery::resolve_with_pairs(files, &filters, cwd, selected_pairs)?;
             if !config.overrides.is_empty()
                 && discovered.errors.is_empty()
                 && !hook.notes.traversal_failed()
             {
-                override_inventory =
-                    override_paths(args, whole_project, &root, &filters, cwd, &mut discovered);
+                override_inventory = override_paths(
+                    args,
+                    whole_project,
+                    &root,
+                    &filters,
+                    cwd,
+                    &mut discovered,
+                    &pairs,
+                );
             }
             discovered
         };
@@ -2836,18 +2904,7 @@ fn prepare_inputs(
             .map(|argument| inputs::from_argument(cwd, argument))
             .collect()
     };
-    validate_inputs(args, &inputs)?;
-    if args.uses_baseline() {
-        for input in &mut inputs {
-            if let RunInput::File { absolute, key, .. } = input {
-                *key = baseline::file_key(cwd, absolute)?;
-            }
-        }
-    }
-    // A glob can supply the first spelling of a named file's baseline key.
-    let named_keys = named_input_keys(args, &inputs);
-    let mut seen = HashSet::new();
-    inputs.retain(|input| seen.insert(input.key().to_owned()));
+    let named_keys = prepare_input_keys(args, cwd, &mut inputs)?;
     if !hook.notes.failed() {
         validate_baseline_output(args, &inputs, cwd)?;
     }
@@ -2860,6 +2917,26 @@ fn prepare_inputs(
     })
 }
 
+fn prepare_input_keys(
+    args: &Arguments,
+    cwd: &std::path::Path,
+    inputs: &mut Vec<RunInput>,
+) -> Result<HashSet<String>, String> {
+    validate_inputs(args, inputs)?;
+    if args.uses_baseline() {
+        for input in inputs.iter_mut() {
+            if let RunInput::File { absolute, key, .. } = input {
+                *key = baseline::file_key(cwd, absolute)?;
+            }
+        }
+    }
+    // A glob can supply the first spelling of a named file's baseline key.
+    let named_keys = named_input_keys(args, inputs);
+    let mut seen = HashSet::new();
+    inputs.retain(|input| seen.insert(input.key().to_owned()));
+    Ok(named_keys)
+}
+
 /// Search unchanged paths without adding them to the check or fix list.
 fn override_paths(
     args: &Arguments,
@@ -2868,6 +2945,7 @@ fn override_paths(
     filters: &discovery::Filters<'_>,
     cwd: &std::path::Path,
     discovered: &mut discovery::Discovery,
+    pairs: &[discovery::DirectoryPair],
 ) -> Option<Vec<PathBuf>> {
     if whole_project {
         return Some(Vec::new());
@@ -2875,7 +2953,7 @@ fn override_paths(
     if !args.error_on.contains(&DiscoveryWarning::UnmatchedOverride) {
         return None;
     }
-    let walk = discovery::walk(root, None, filters, cwd);
+    let walk = discovery::walk_directory(root, filters, cwd, pairs);
     if args.verbose {
         eprintln!("Override inventory: {} project paths", walk.found.len());
     }

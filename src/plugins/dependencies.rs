@@ -93,12 +93,18 @@ impl Host {
             .map(|id| {
                 let revision = self.rule_definition(id).and_then(|rule| {
                     let worker = self.plugins.rule_worker(id)?;
-                    let prose = rule.document().is_some_and(|inputs| inputs.prose);
+                    let uses_adapter = rule
+                        .document()
+                        .is_some_and(|inputs| inputs.prose || inputs.comment_spans);
                     known
-                        .entry((&worker.manifest.id, prose, &rule.implementation_files))
+                        .entry((
+                            &worker.manifest.id,
+                            uses_adapter,
+                            &rule.implementation_files,
+                        ))
                         .or_insert_with(|| {
                             let mut files = worker.rule_files(Some(rule))?;
-                            if prose {
+                            if uses_adapter {
                                 files.extend(self.adapter_implementation_files(path)?);
                             }
                             fingerprint(&files, &self.root, cancellation, &self.digests)
@@ -175,6 +181,12 @@ impl Host {
         if document.is_some() {
             // The request names the file, so the rule can judge its name.
             facts["path"] = json!(self.wire_path(path)?);
+        }
+        if document.is_some_and(|inputs| inputs.comment_spans) {
+            producers.insert(
+                "comment_spans".to_owned(),
+                self.producer_facts(path, "omnicaliber/code-comments@1", cancellation)?,
+            );
         }
         if document.is_some_and(|inputs| inputs.prose) {
             producers.insert(
