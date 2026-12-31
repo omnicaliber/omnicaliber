@@ -154,6 +154,28 @@ fn malformed_mdx_is_one_error_however_many_rules_need_a_type() {
     client.shut_down();
 }
 
+#[test]
+fn a_focused_comparison_links_to_the_unsaved_peer_in_utf16() {
+    let (_directory, root) = prose_workspace();
+    let side = |file: &str| json!({"file":file,"select":{"pattern":"GET (/[ab])"}});
+    let config = json!({"rules": {"omnicaliber/name-sets": {"options": {"comparisons": [{
+        "left": side("a.md"), "relation":"equal", "right":side("app.ts")
+    }]}}}});
+    std::fs::write(root.join("omnicaliber.json"), config.to_string()).unwrap();
+    std::fs::write(root.join("app.ts"), "// GET /a").unwrap();
+    let mut client = Client::launch(&root, &[], &root);
+    client.open("app.ts", "// GET /a\n// 😀 GET /b");
+    client.open("a.md", "GET /a");
+    let items = client.diagnostics("a.md");
+    let location = &items[0]["relatedInformation"][0]["location"];
+    assert_eq!(location["uri"], client.uri("app.ts"), "{items:?}");
+    assert_eq!(
+        location["range"],
+        json!({"start":{"line":1,"character":10},"end":{"line":1,"character":12}})
+    );
+    client.shut_down();
+}
+
 /// The command line reports the skips, but the editor doesn't show them.
 #[test]
 fn a_malformed_buffer_shows_its_error_when_every_rule_is_skipped() {

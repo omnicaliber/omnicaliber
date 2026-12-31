@@ -258,6 +258,8 @@ pub struct ComparisonPlan {
     pub configuration: String,
     /// Whether both sides declare exact text inputs.
     pub exact_text: bool,
+    /// Either side needs a match, so the comparison needs both files.
+    pub required: bool,
 }
 
 fn comparison_digest(options: &serde_json::Value) -> String {
@@ -281,6 +283,7 @@ pub fn comparison_paths(
         let normalized = serde_json::to_value(&pair).map_err(|error| error.to_string())?;
         pairs.push(ComparisonPlan {
             configuration: comparison_digest(&normalized),
+            required: pair.left.require_match || pair.right.require_match,
             exact_text: pair.left.plain_text() && pair.right.plain_text(),
             paths: [pair.left.file, pair.right.file],
         });
@@ -734,15 +737,13 @@ fn compare(
         })
     };
     // The first checked member owns occurrences in files outside the run.
-    let mut members = left.members.iter().chain(&right.members);
+    let members = left.members.iter().chain(&right.members);
     let owner = !members
-        .clone()
         .filter_map(|m| m.link.as_ref())
         .any(|link| link.path.as_str() < file.path && checked(&link.path));
-    let anchor = members
-        .find(|m| m.link.is_none())
-        .map(|m| m.evidence.anchor.clone())
-        .unwrap_or_default();
+    let revision = std::cell::LazyCell::new(|| {
+        omnicaliber_core::artifacts::evidence::Snapshot::new(file.source.as_bytes())
+    });
     let mut direction =
         |local: &Scope, observed: &Inventory, other: &Scope, opposite: &Inventory| {
             if opposite.incomplete {
@@ -784,29 +785,37 @@ fn compare(
                         continue;
                     }
                 };
-                let starts = omnicaliber_core::artifacts::text::line_starts(&link.text);
+                let related = match target.anchor() {
+                    RelatedLocation::SameArtifact(span) => RelatedLocation::CrossArtifact {
+                        artifact: omnicaliber_core::artifacts::evidence::ArtifactRef {
+                            project: "checkout".into(),
+                            path: file.path.into(),
+                            revision: revision.digest().into(),
+                        },
+                        anchor: Some(span),
+                    },
+                    location => location,
+                };
+                let mut findings = Vec::new();
                 differences(
                     local,
                     &member.evidence,
                     other,
                     opposite,
-                    &target.anchor(),
-                    |mut finding| {
-                        let offset = finding.span.start;
-                        if directives.suppressed(link.text.as_ref(), ID, offset) {
-                            return;
+                    &related,
+                    |finding| {
+                        if !directives.suppressed(link.text.as_ref(), ID, finding.span.start) {
+                            findings.push(finding);
                         }
-                        let row = starts.partition_point(|start| *start <= offset);
-                        let column = offset - starts[row - 1] + 1;
-                        finding.message = format!(
-                            "{} (found at {}:{row}:{column})",
-                            finding.message, link.path
-                        );
-                        finding.related = vec![link.cited(finding.span)];
-                        finding.span = anchor.clone();
-                        report.findings.push(finding);
                     },
                 );
+                if !findings.is_empty()
+                    && let Err(reason) = files.report_peer(link.clone(), findings)
+                {
+                    report
+                        .errors
+                        .push(format!("{}: {reason}", link.path).into());
+                }
             }
         };
     if !matches!(pair.relation, Relation::Superset) {

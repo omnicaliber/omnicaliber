@@ -6069,9 +6069,9 @@ fn audio_view_retries_gaps_and_invalidates_changed_inputs() {
     std::fs::write(root.join("warning"), "provider warning").unwrap();
     check(&[], 2, "provider warning");
     std::fs::remove_file(root.join("warning")).unwrap();
-    let miss = "0 hits, 1 misses";
+    let miss = "0 hits, 1 miss,";
     check(&[], 0, miss);
-    check(&[], 0, "1 hits, 0 misses");
+    check(&[], 0, "1 hit, 0 misses");
     check(&["--cache-namespace", "second"], 0, miss);
     std::fs::write(root.join("episode.mp3"), b"changed").unwrap();
     check(&[], 0, miss);
@@ -8573,7 +8573,7 @@ fn default_cache_keeps_generated_files_out_of_git() {
             String::from_utf8_lossy(&warm.stdout),
             String::from_utf8_lossy(&warm.stderr)
         )
-        .contains("1 hits, 0 misses")
+        .contains("1 hit, 0 misses")
     );
     assert_eq!(status(), staged);
     std::fs::write(cache.join("notes.txt"), "mine").unwrap();
@@ -8620,13 +8620,13 @@ fn view_cache_restarts_and_bypass() {
             )
         };
         assert!(!check(&["--no-cache"]).contains("View cache"));
-        assert!(check(&[]).contains("0 hits, 1 misses"));
-        assert!(check(&[]).contains("1 hits, 0 misses"));
-        assert!(check(&["--cache-namespace", "another"]).contains("0 hits, 1 misses"));
+        assert!(check(&[]).contains("0 hits, 1 miss,"));
+        assert!(check(&[]).contains("1 hit, 0 misses"));
+        assert!(check(&["--cache-namespace", "another"]).contains("0 hits, 1 miss,"));
         std::fs::write(&path, "\n\na—b").unwrap();
         let changed = check(&[]);
         assert!(
-            changed.contains("0 hits, 1 misses") && changed.contains(":3:2:"),
+            changed.contains("0 hits, 1 miss,") && changed.contains(":3:2:"),
             "{changed}"
         );
     }
@@ -8663,7 +8663,7 @@ fn view_cache_keys_include_selected_front_matter() {
             "{output:?}"
         );
         assert_eq!(
-            String::from_utf8_lossy(&output.stderr).contains("1 hits"),
+            String::from_utf8_lossy(&output.stderr).contains("1 hit,"),
             hit,
             "{output:?}"
         );
@@ -9372,7 +9372,7 @@ fn project_policy_isolates_local_links() {
     };
     let link = "See [documentation](disk.md)";
     let mut case = json!({
-        "name":"missing link target","path":"a.md","rules":[id],
+        "name":"missing link target","check":["a.md"],"rules":[id],
         "files":[{"path":"a.md","text":link}],
         "expect":[{"rule":id,"lines":[1]}]
     });
@@ -9383,6 +9383,8 @@ fn project_policy_isolates_local_links() {
 
     let mut single = case.clone();
     single.as_object_mut().unwrap().remove("files");
+    single.as_object_mut().unwrap().remove("check");
+    single["path"] = json!("a.md");
     single["text"] = json!(link);
     single["expect"][0]["lines"] = json!([]);
     run(single, 0);
@@ -9434,7 +9436,7 @@ fn project_policy_isolates_name_sets() {
     std::fs::write(root.join("omnicaliber.json"), policy.to_string()).unwrap();
     let run = |files: serde_json::Value, status| {
         let suite = json!({"config":"omnicaliber.json","cases":[{
-            "name":"settings","path":"README.md","files":files,"rules":[id],
+            "name":"settings","check":["README.md"],"files":files,"rules":[id],
             "expect":[{"rule":id,"lines":[]}]
         }]});
         std::fs::write(root.join("cases.json"), suite.to_string()).unwrap();
@@ -9518,7 +9520,7 @@ fn project_policy_sentence_filters() {
 
 async fn assert_trial_plan(root: &std::path::Path, suite: &serde_json::Value) {
     use tokio::time::{Duration, timeout};
-    let preview = |extra: &[&str]| {
+    let preview = |extra: &[&str], status| {
         let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
         cmd.current_dir(root)
             .args([
@@ -9538,15 +9540,15 @@ async fn assert_trial_plan(root: &std::path::Path, suite: &serde_json::Value) {
                 .await
                 .unwrap()
                 .unwrap();
-            assert!(output.status.success(), "{output:?}");
+            assert_eq!(output.status.code(), Some(status), "{output:?}");
             let plan: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
             (plan, String::from_utf8(output.stderr).unwrap())
         }
     };
-    let (plan, _) = preview(&[]).await;
+    let (plan, _) = preview(&[], 0).await;
     assert_eq!(plan["summary"]["estimated_requests"], 0);
     std::fs::write(root.join("cases.json"), suite.to_string()).unwrap();
-    let (plan, err) = preview(&[]).await;
+    let (plan, err) = preview(&[], 0).await;
     assert_eq!(plan["estimated_usd"], 6.0);
     assert_eq!(plan["summary"]["overage_usd"], 2.0);
     assert_eq!(plan["summary"]["over_budget"], true);
@@ -9557,8 +9559,40 @@ async fn assert_trial_plan(root: &std::path::Path, suite: &serde_json::Value) {
         assert_eq!(row["requests"], 2);
         assert_eq!(row["estimated_usd"], 2.0);
     }
-    let (plan, _) = preview(&["--case", "violation"]).await;
-    assert_eq!(plan["summary"]["headroom_usd"], 1.0);
+    let (focused, _) = preview(&["--case", "violation"], 0).await;
+    assert_eq!(focused["summary"]["headroom_usd"], 1.0);
+    for (full, args, names) in [
+        (
+            plan,
+            vec!["--summary"],
+            serde_json::json!(["allowed", "violation"]),
+        ),
+        (
+            focused,
+            vec!["--case", "violation", "--summary"],
+            serde_json::json!(["violation"]),
+        ),
+    ] {
+        let (short, _) = preview(&args, 0).await;
+        assert_eq!(short["cases"], names);
+        for field in ["cases", "rounds", "summary", "conditional_stages"] {
+            assert_eq!(short[field], full[field]);
+        }
+        assert!(short.get("entries").is_none());
+    }
+    let mut broken = suite.clone();
+    let case = broken["cases"][1].as_object_mut().unwrap();
+    case.remove("text");
+    case.insert("fixture".into(), "missing.md".into());
+    std::fs::write(root.join("cases.json"), broken.to_string()).unwrap();
+    let (short, error) = preview(&["--summary"], 2).await;
+    assert!(error.contains("missing.md"), "{error}");
+    assert_eq!(short["summary"]["partial"], true);
+    assert_eq!(short["summary"]["priced_requests"], 3);
+    assert!(short["summary"]["estimated_usd"].is_null());
+    assert!(short["summary"]["headroom_usd"].is_null());
+    assert_eq!(short["rounds"][0]["partial"], true);
+    std::fs::write(root.join("cases.json"), suite.to_string()).unwrap();
 }
 
 #[tokio::test]
@@ -10141,4 +10175,195 @@ fn assert_partial_plan(full: &[u8], compact: &[u8]) {
     assert!(summary["summary"]["estimated_usd"].is_null());
     assert_eq!(plan["summary"]["partial"], true);
     assert!(plan["estimated_usd"].is_null());
+}
+
+fn api_project(repo: &std::path::Path) -> std::path::PathBuf {
+    let init = run_with_input(
+        tokio::process::Command::new("git")
+            .current_dir(repo)
+            .args(["init", "-q"]),
+        b"",
+    );
+    assert!(init.status.success(), "{init:?}");
+    let root = repo.join("examples/api-policy");
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+#[test]
+fn project_policy_checks_both_sides_of_the_api_example() {
+    use serde_json::Value;
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = &api_project(dir.path());
+    let config = include_str!("../../examples/api-policy/config.json");
+    let suite = include_str!("../../examples/api-policy/suite.json");
+    fs::write(root.join("config.json"), config).unwrap();
+    fs::write(root.join("suite.json"), suite).unwrap();
+    let cases: Value = serde_json::from_str(suite).unwrap();
+    let mismatch = &cases["cases"][1];
+    for file in mismatch["files"].as_array().unwrap() {
+        fs::write(
+            root.join(file["path"].as_str().unwrap()),
+            file["text"].as_str().unwrap(),
+        )
+        .unwrap();
+    }
+    let output = command_output(
+        root,
+        &[
+            "check",
+            "--config",
+            "config.json",
+            "--output-format",
+            "json",
+            "api.md",
+            "app.ts",
+        ],
+        1,
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let findings: Vec<_> = report["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|file| {
+            file["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(move |finding| (&file["path"], finding))
+        })
+        .filter(|(_, finding)| finding["rule_id"] == "omnicaliber/name-sets")
+        .collect();
+    assert_eq!(findings.len(), 1, "{report}");
+    let (path, finding) = findings[0];
+    assert_eq!(path, "app.ts");
+    assert_eq!(finding["fragments"][0]["line"], 2);
+    assert_eq!(finding["severity"], "error");
+
+    let full = command_output(root, &["test", "suite.json"], 0);
+    fs::write(root.join("app.ts"), "changed checkout").unwrap();
+    let focused = command_output(
+        root,
+        &["test", "suite.json", "--case", "undocumented route"],
+        0,
+    );
+    let log = String::from_utf8(focused.stdout).unwrap();
+    assert!(
+        log.contains("undocumented route") && !log.contains("matching routes"),
+        "{log}"
+    );
+    assert!(String::from_utf8(full.stdout).unwrap().contains(log.trim()));
+    assert_eq!(
+        fs::read_to_string(root.join("app.ts")).unwrap(),
+        "changed checkout"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("api.md")).unwrap(),
+        "GET /users"
+    );
+}
+
+#[test]
+fn project_policy_separates_missing_context_from_bad_fixture_sources() {
+    use serde_json::json;
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = &api_project(dir.path());
+    let names = "omnicaliber/name-sets";
+    let dash = "omnicaliber/no-em-dash";
+    let mut config: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/api-policy/config.json")).unwrap();
+    config["rules"][dash] = json!({});
+    fs::write(root.join("config.json"), config.to_string()).unwrap();
+    fs::write(root.join("app.ts"), "app.get('/users', users);").unwrap();
+    let mut case = json!({"name":"missing","check":["api.md","guide.md"],
+        "files":[{"path":"api.md","text":"GET /users"},{"path":"guide.md","text":"Hello — world."}],
+        "expect":[{"path":"api.md","rule":names,"lines":[8]},{"path":"guide.md","rule":dash,"lines":[3]}]});
+    let run = |case: &serde_json::Value, status, args: &[&str]| {
+        fs::write(
+            root.join("suite.json"),
+            json!({"config":"config.json","cases":[case]}).to_string(),
+        )
+        .unwrap();
+        let output = command_output(root, &[&["test", "suite.json"][..], args].concat(), status);
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let log = run(&case, 2, &[]);
+    assert!(
+        log.contains("missing fixture for examples/api-policy/app.ts")
+            && log.contains("UNASSESSED")
+            && !log.contains("expected lines [8]"),
+        "{log}"
+    );
+    assert!(
+        log.contains("guide.md") && log.contains("actual [1]"),
+        "{log}"
+    );
+    case["files"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"path":"app.ts","fixture":"missing.ts"}));
+    let log = run(&case, 2, &[]);
+    assert!(
+        log.contains("app.ts") && log.contains("missing.ts") && !log.contains("expected lines"),
+        "{log}"
+    );
+    case["files"][2] = json!({"path":"app.ts","text":"app.get('/users', users);"});
+    case["expect"][0]["lines"] = json!([]);
+    case["expect"][1]["lines"] = json!([1]);
+    run(&case, 0, &[]);
+    let mut invalid = case.clone();
+    invalid["expect"][0]["path"] = json!("api.md/");
+    assert!(run(&invalid, 2, &["--list"]).contains("project-relative file path"));
+    for paths in [
+        json!([]),
+        json!(["api.md"]),
+        json!(["guide.md", "guide.md"]),
+        json!(["../escape"]),
+        json!(["missing.md"]),
+        json!(["app.ts"]),
+    ] {
+        case["check"] = paths;
+        run(&case, 2, &["--list"]);
+    }
+}
+
+#[test]
+fn project_policy_keeps_scope_and_coverage_per_path() {
+    use serde_json::json;
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let rule = "omnicaliber/no-em-dash";
+    let config = json!({"rules":{(rule):{}},"overrides":[
+        {"files":["private.md"],"rules":{(rule):{"enabled":false}}}
+    ]});
+    fs::write(root.join("config.json"), config.to_string()).unwrap();
+    let mut suite = json!({"config":"config.json","cases":[{
+        "name":"scope","check":["private.md","public.md"],
+        "files":[{"path":"public.md","text":"Safe."},{"path":"private.md","text":"A — B."}],
+        "expect":[{"path":"private.md","rule":rule,"disabled":true},
+                  {"path":"public.md","rule":rule,"lines":[]}]
+    }]});
+    let run = |suite: &serde_json::Value, status| {
+        fs::write(root.join("suite.json"), suite.to_string()).unwrap();
+        command_output(root, &["test", "suite.json"], status)
+    };
+    run(&suite, 0);
+    suite["cases"][0]["files"][0]["text"] = json!(" ");
+    let output = run(&suite, 1);
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("public.md: omnicaliber/no-em-dash: expected clean, empty fixture")
+    );
+    suite["cases"][0]["expect"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("path");
+    run(&suite, 2);
+    suite["cases"][0]["expect"][1]["path"] = json!("private.md");
+    run(&suite, 2);
 }

@@ -462,6 +462,7 @@ reuse an identical model request under the
 | PDF and DOCX images                  | Extracting embedded images or rendering PDF pages                | Applying the current rules to each occurrence                 |
 | Command, Tesseract and component OCR | Recognizing the same image again                                 | Linking words and boxes to the current parent                 |
 | Audio commands                       | Transcribing the recording                                       | Validating cues and binding them to the current recording     |
+| Plugin semantic views for file sets  | Collecting one eligible member                                   | Discovery, input preparation, validation and each comparison  |
 | Other inputs and worker adapters     | No persistent view reuse                                         | The host runs the configured adapter                          |
 
 The key shall cover the exact source bytes, view kind, cache format, core
@@ -486,6 +487,43 @@ cache. Report failed writes separately from the lookup. Record fingerprints for 
 namespace, version and the relevant field selection or extractor settings
 when available. A Markdown hit still parses the document.
 
+### Plugin collections
+
+For [semantic views](rules.md#semantic-views), store the provider response
+only when all input projections succeeded, every fact passed validation,
+the provider reported no errors and it explicitly declared no external
+dependencies. For example, call `declareDependencies({})` in a TypeScript
+collector that reads only its request. A complete empty array qualifies.
+Retry partial members while retaining valid facts and errors for this run.
+
+Key the response by the captured bytes and the full collection request,
+including project root, member path, role, options and prepared inputs.
+Include the role inventory, provider export, protocol, version, schema
+and implementation. Fingerprint the resolved executable, file arguments
+and declared helpers by path and content. Check the implementation again
+before accepting a hit or storing a response. Bypass reuse if identification
+fails or the revision changes. On a hit, check the response against the
+current snapshot, occurrence schema and source locations again.
+Treat corruption or failed validation as a miss. Report the lookup as
+`semantic_view` in cache diagnostics. See [ADR 0089](../decisions/0089-semantic-view-reuse.md).
+
+#### Design comparisons
+
+- **Academic.** Follow the constructive traces in
+  Build Systems à la Carte, section 4.2.3.
+  Keeping the result alongside input hashes saves the provider call.
+  A verifying trace alone could check a result but couldn't supply the
+  occurrences to a new process.
+- **Open source.** Follow [Bazel's action inputs](https://bazel.build/remote/caching).
+  A parser edit can change facts even when a manifest hasn't changed.
+  Reject shared storage for these responses because occurrences may
+  contain private source text and the local checksum cannot authenticate
+  another writer.
+- **Commercial.** [SonarQube Server](https://docs.sonarsource.com/sonarqube-server/discovering/code-analysis/incremental-analysis)
+  can skip unchanged files for independent analyses on pull requests.
+  Reject that shortcut for comparisons. Deleting a definition can make
+  a reference in an unchanged file invalid.
+
 ### Threat model for derived data
 
 Derived data inherits the sensitivity of its sources. A view of a public
@@ -497,7 +535,7 @@ trust boundaries. A namespace partitions lookups and grants no access rights.
 
 Store views under `--cache-dir` in `views`. The lookup key includes the
 storage format version so incompatible source mappings cannot be reused. Entries can contain prose,
-comments, source ranges, transcripts, OCR words and normalized pictures. Digests detect
+comments, plugin occurrences, source ranges, transcripts, OCR words and normalized pictures. Digests detect
 accidental damage. They do not encrypt the data or authenticate writers.
 Use only trusted writers, even for public inputs. Delete the directory
 to erase stored views. Expiration limits reuse and does not guarantee deletion.

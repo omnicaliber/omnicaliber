@@ -171,6 +171,9 @@ Use `"file": "specs/*.md"` to include all matching documents.
 
 ## Check for changes after initialization
 
+OmniCaliber checks declarations and selected writes at module scope.
+It does not run your code or trace arbitrary changes to a collection.
+
 Put fixed keys in the original dictionary or object.
 If your program builds a registry in stages, test its keys after setup.
 A passing comparison can miss keys that the program adds later.

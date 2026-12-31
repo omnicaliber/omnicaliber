@@ -208,6 +208,22 @@ The CLI keeps existing files and reports a conflict.
 Review and commit `omnicaliber.json` and `omnicaliber-project.json`.
 Use the same CLI version in continuous integration.
 
+### Preview the rules as text
+
+For records in `decisions` with a `Decision Outcome` heading, run this command.
+
+```sh
+omnicaliber pack try adr@1 --records decisions --section "Decision Outcome" --text
+```
+
+Check the coverage for `omnicaliber/required-sections`.
+For a missing section, open the reported file and check the heading level and spelling.
+Correct the file or the section name and repeat the command.
+If the preview is incomplete, check the records directory before you save the pack.
+
+Replace `--text` with `--summary` to see the selected excerpts.
+See the [preview reference](/reference/command-line/#read-a-compact-preview) for the output formats.
+
 ## Try a local pack
 
 Install jq. From the OmniCaliber source directory, run this example with the debug build.

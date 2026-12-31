@@ -337,3 +337,30 @@ test('data preserves null and source order without sharing mutations', () => {
     null,
   );
 });
+
+test('Markdown parents and UTF-16 indexes belong to this source', () => {
+  const root = { kind: 'document', span: { start: 0, end: 7 } } as const;
+  const text = { kind: 'text', parent: 0, span: { start: 4, end: 7 } } as const;
+  const document = new Document(
+    requestFor(['rule'], { source: '🐝bad', markdown_tree: [root, text] }),
+  );
+  const node = document.markdownTree[1];
+  assert.ok(node);
+  assert.equal(document.source.slice(node.start, node.end), 'bad');
+  assert.equal(node.parent, 0);
+  assert.equal(document.markdownTree, document.markdownTree);
+  assert.throws(() => new Document(requestFor(['rule'])).markdownTree);
+  for (const tree of [
+    [],
+    [text],
+    [root, { ...text, parent: 1 }],
+    [root, { ...text, span: { start: 1, end: 7 } }],
+  ]) {
+    assert.throws(
+      () =>
+        new Document(
+          requestFor(['rule'], { source: '🐝bad', markdown_tree: tree }),
+        ).markdownTree,
+    );
+  }
+});

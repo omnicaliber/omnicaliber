@@ -35,6 +35,9 @@ pub(crate) enum Command {
         /// For adr@1, list selected headings, excerpts, missing sections and problems.
         #[arg(long)]
         summary: bool,
+        /// Show findings and rule coverage as text. Omit for the JSON report.
+        #[arg(long, conflicts_with = "summary")]
+        text: bool,
         /// Print the entire selected section in the summary.
         #[arg(long, requires = "summary")]
         full_excerpts: bool,
@@ -238,9 +241,17 @@ pub(crate) async fn run(command: Command) -> Result<u8, String> {
     if let Command::Try {
         summary,
         full_excerpts,
+        text,
         ..
     } = &command
     {
+        if *text {
+            args.output_format = Some(crate::OutputFormat::Text);
+            args.rule_coverage = true;
+            eprintln!(
+                "Omit --text for the JSON report. Use pack inspect with the same source for rule settings."
+            );
+        }
         if snapshot.project.is_null() {
             return Box::pin(crate::lint(args)).await;
         }

@@ -23,7 +23,7 @@ pub struct TargetSelection {
     /// Checkout path for a comparison side. Sentence counts belong to the artifact.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
-    /// Distinct names or matching sentences.
+    /// Distinct names, matching sentences or selected action steps.
     pub selected: usize,
     /// Eligible sentences outside the filter.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -48,6 +48,9 @@ pub struct ComparisonSelection {
 /// A failed selector can have a known zero count or no reliable count.
 #[derive(Clone, Debug)]
 pub enum SelectionFailure {
+    /// A linked source failed. The diagnostic names the source and selector
+    /// independently of the targets that depend on them.
+    LinkedSource,
     /// The selector succeeded but needed at least one match.
     Empty(TargetSelection),
     /// A name comparison could not read a side completely.
@@ -958,6 +961,11 @@ pub struct BaselineNotice {
     pub reason: &'static str,
 }
 
+impl BaselineNotice {
+    /// Reason when the run contains no check of the recorded path.
+    pub const UNCHECKED: &'static str = "path unchecked in this run";
+}
+
 /// Versioned whole-run reporter input, assembled before any rendering.
 ///
 /// Finalized policy cannot be overwritten by callers.
@@ -1496,7 +1504,7 @@ impl RunReport {
         }
         self.gate = run_gate(self.completion, &self.artifacts);
     }
-    /// Sum sentence counts across artifacts with the same rule options.
+    /// Sum sentence and action counts across artifacts with the same rule options.
     /// Both members can trigger the same comparison, so keep each side once.
     #[must_use]
     pub fn selection_totals(&self) -> Vec<TargetSelection> {
@@ -1520,6 +1528,8 @@ impl RunReport {
             }
             if let (Some(total_excluded), Some(excluded)) = (&mut total.excluded, count.excluded) {
                 *total_excluded += excluded;
+            }
+            if count.comparison.is_none() {
                 total.selected += count.selected;
                 total.suppressed += count.suppressed;
             }
@@ -1528,33 +1538,36 @@ impl RunReport {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn pending_sentence_requirement(&self) -> bool {
+    pub(super) fn pending_selector_requirement(&self) -> bool {
         self.artifacts
             .iter()
             .flat_map(ArtifactReport::target_selections)
-            .any(|s| s.require_match && s.excluded.is_some() && s.selected == 0)
+            .any(|s| s.require_match && s.comparison.is_none() && s.selected == 0)
     }
 
     /// Enforce minimums across all inputs before matching baselines or rendering.
-    pub fn enforce_sentence_requirements(reports: &mut [Self]) {
+    pub fn enforce_selector_requirements(reports: &mut [Self]) {
         for total in Self::totals(reports) {
-            let Some(excluded) = total.excluded else {
-                continue;
-            };
-            if !total.require_match || total.selected != 0 {
+            if total.comparison.is_some() || !total.require_match || total.selected != 0 {
                 continue;
             }
-            let message = format!(
-                "{} {}: require_match selected 0 sentences across the run ({excluded} excluded, configuration {:.12})",
-                total.rule, total.selector, total.configuration
-            );
+            let message = match total.excluded {
+                Some(excluded) => format!(
+                    "{} {}: require_match selected 0 sentences across the run ({excluded} excluded, configuration {:.12})",
+                    total.rule, total.selector, total.configuration
+                ),
+                None => format!(
+                    "{} {}: require_match selected 0 action steps across the run (configuration {:.12})",
+                    total.rule, total.selector, total.configuration
+                ),
+            };
             for report in &mut *reports {
                 for artifact in &mut report.artifacts {
-                    if artifact
-                        .target_selections
-                        .iter()
-                        .any(|s| s.rule == total.rule && s.configuration == total.configuration)
-                    {
+                    if artifact.target_selections.iter().any(|s| {
+                        s.rule == total.rule
+                            && s.configuration == total.configuration
+                            && s.selector == total.selector
+                    }) {
                         artifact.record_failure(Failure {
                             selection_failure: Some(Box::new(SelectionFailure::Empty(
                                 total.clone(),

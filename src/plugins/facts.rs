@@ -309,7 +309,7 @@ fn validate_sets(rule: &crate::config::plugins::Rule, name: &str) -> Result<(), 
             || crate::config::plugins::DocumentInputs::parse_set(&input.requires).is_none()
         {
             return Err(format!(
-                "{name}: sets.{set}: requires must list any of prose, source, front_matter, data, references, and declarations"
+                "{name}: sets.{set}: requires must list any of prose, source, front_matter, data, references, and declarations, with markdown_tree@1 available alongside source without data"
             ));
         }
     }
@@ -356,7 +356,7 @@ impl Host {
             }
             _ => {
                 return Err(format!(
-                    "{name}: unsupported capability requirements; expected any of prose, source (optionally with comment_spans), front_matter, and data, or [omnicaliber/fact-inputs@1], or [omnicaliber/plan-inputs@1]; provider access is unsupported"
+                    "{name}: unsupported capability requirements; expected any of prose, source (optionally with comment_spans or markdown_tree@1 without data), front_matter, and data, or [omnicaliber/fact-inputs@1], or [omnicaliber/plan-inputs@1]; provider access is unsupported"
                 ));
             }
         }

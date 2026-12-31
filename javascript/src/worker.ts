@@ -15,6 +15,7 @@ export {
   type DocumentOutput,
   type DocumentRule,
   documentRule,
+  type MarkdownNode,
 } from './worker/document.ts';
 export {
   type CalendarDate,

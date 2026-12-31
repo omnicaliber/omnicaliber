@@ -122,6 +122,68 @@ omnicaliber check --selection configured --rule omnicaliber/required-sections --
 Read `rule_coverage` for the run. Check the guide alone for evidence about
 that file. A guide without a `## Usage` heading should have a finding.
 
+## Test an exemption before a full run
+
+Use the configuration above. Save this case in `suite.json` beside `omnicaliber.json`.
+It tests the draft without creating the file on disk.
+
+```json
+{
+  "config": "omnicaliber.json",
+  "cases": [
+    {
+      "name": "draft exemption",
+      "path": "docs/draft.md",
+      "text": "# Draft",
+      "rules": ["omnicaliber/required-sections"],
+      "expect": [
+        { "rule": "omnicaliber/required-sections", "out_of_scope": true }
+      ]
+    }
+  ]
+}
+```
+
+Save this example as `budget.json`. A budget needs at least one model.
+This local rule makes no requests. Use actual prices for your own models.
+
+```json
+{
+  "source": "Example prices",
+  "budget_usd": 0.1,
+  "models": {
+    "example/model": {
+      "per_request": 0.01,
+      "input_per_million": 1,
+      "output_per_million": 2,
+      "bytes_per_token": 4,
+      "output_tokens": 100
+    }
+  }
+}
+```
+
+```sh
+omnicaliber test suite.json --list
+omnicaliber test suite.json --case 'draft exemption' --budget budget.json --plan --summary
+```
+
+Look for `draft exemption` under `cases`, zero estimated requests and `partial: false`.
+A plan skips assertions. Run the case to test the expectation.
+
+```sh
+omnicaliber test suite.json --case 'draft exemption'
+```
+
+The case fails. The message names `docs/draft.md` and the rule.
+The base configuration turns the rule off for this file.
+Use `out_of_scope` only when the file has no setting for the rule.
+Replace `"out_of_scope": true` with `"disabled": true` and repeat the command.
+Look for `PASS draft exemption`.
+
+Remove `--case 'draft exemption'` from the plan to price the full suite.
+Check the [preview fields](/reference/command-line/#read-a-compact-preview) before you run paid cases.
+
 ## Limit a glossary check to specific terms
 
 Suppose you want to check whether writers confuse a ruleset with a rule suite.

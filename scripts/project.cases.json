@@ -3,7 +3,7 @@
   "cases": [
     {
       "name": "check both runtimes in .github/workflows/test.yml",
-      "path": ".github/workflows/test.yml",
+      "check": [".github/workflows/test.yml"],
       "rules": ["omnicaliber/workflow-pins"],
       "files": [
         {
@@ -16,7 +16,7 @@
     },
     {
       "name": "check both runtimes in scripts/publication/workflows/test.yml",
-      "path": "scripts/publication/workflows/test.yml",
+      "check": ["scripts/publication/workflows/test.yml"],
       "rules": ["omnicaliber/workflow-pins"],
       "files": [
         {

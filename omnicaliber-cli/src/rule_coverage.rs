@@ -34,6 +34,40 @@ struct WorkerTargets {
 }
 
 impl Row {
+    fn describe(&mut self, id: &str) {
+        (self.status, self.advice) = if self.incomplete > 0 {
+            (
+                "incomplete",
+                "Inspect input and rule failures before drawing conclusions.",
+            )
+        } else if !self.unstarted_comparisons.is_empty() {
+            (
+                if self.completed == 0 {
+                    "unstarted"
+                } else {
+                    "partial"
+                },
+                "Pass a member of each unstarted comparison.",
+            )
+        } else if self.completed > 0 {
+            if id.starts_with("omnicaliber/") {
+                ("checked", "")
+            } else {
+                (
+                    "unknown",
+                    "The host cannot verify which targets the worker examined.",
+                )
+            }
+        } else if self.empty > 0 {
+            (
+                "empty",
+                "Check the input content, selectors and extraction settings.",
+            )
+        } else {
+            ("skipped", "Check formats, types and configured fields.")
+        };
+    }
+
     fn record_unstarted(&mut self, mut expected: BTreeSet<UnstartedComparison>) {
         let started: BTreeSet<_> = self
             .target_selections
@@ -217,28 +251,7 @@ impl Expected {
             row.record_unstarted(self.comparisons);
         }
         for (id, row) in &mut rows {
-            (row.status, row.advice) = if row.incomplete > 0 {
-                (
-                    "incomplete",
-                    "Inspect input and rule failures before drawing conclusions.",
-                )
-            } else if row.completed > 0 {
-                if id.starts_with("omnicaliber/") {
-                    ("checked", "")
-                } else {
-                    (
-                        "unknown",
-                        "The host cannot verify which targets the worker examined.",
-                    )
-                }
-            } else if row.empty > 0 {
-                (
-                    "empty",
-                    "Check the input content, selectors and extraction settings.",
-                )
-            } else {
-                ("skipped", "Check formats, types and configured fields.")
-            };
+            row.describe(id);
         }
         for record in report.file_sets() {
             if record.failures.is_empty() && record.sets.values().all(|set| set.complete) {
@@ -261,8 +274,21 @@ impl Expected {
     }
 }
 
+pub(crate) fn unstarted(rows: &Summary) -> impl Iterator<Item = String> + '_ {
+    rows.get("omnicaliber/name-sets").into_iter()
+        .flat_map(|row| &row.unstarted_comparisons)
+        .map(|pair| format!("omnicaliber/name-sets comparisons[{}] (configuration {:.12}) never started: {:?} and {:?}", pair.index, pair.configuration, pair.left, pair.right))
+}
+
 pub(crate) fn print(rows: &Summary, report: &RunReport) {
-    eprintln!("Rule coverage for this run ({:?})", report.completion());
+    let missed = rows
+        .values()
+        .map(|row| row.unstarted_comparisons.len())
+        .sum::<usize>();
+    eprintln!(
+        "Rule coverage for this run (execution: {:?}, unstarted comparisons: {missed})",
+        report.completion()
+    );
     for (id, row) in rows {
         let names = id == "omnicaliber/name-sets";
         let counts = [
@@ -322,7 +348,7 @@ pub(crate) fn print(rows: &Summary, report: &RunReport) {
         }
         if names && row.empty > 0 {
             eprintln!("  Paths outside all comparison patterns: {}", row.empty);
-            if row.status == "empty" {
+            if row.target_selections.is_empty() && row.unavailable.is_empty() {
                 eprintln!("  No comparison ran. Pass a file matching a left or right path.");
             }
         }
@@ -360,6 +386,14 @@ fn print_selections(row: &Row) {
                 selection.selector,
                 selection.selected,
                 selection.suppressed
+            );
+        } else {
+            eprintln!(
+                "  [configuration {:.12}, require_match={}] {}: {} action steps selected.",
+                selection.configuration,
+                selection.require_match,
+                selection.selector,
+                selection.selected
             );
         }
     }

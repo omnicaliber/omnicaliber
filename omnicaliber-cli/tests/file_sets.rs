@@ -393,6 +393,31 @@ fn python_file_set_project() -> Project {
     project
 }
 
+fn assert_sdk_versions(run: &impl Fn(&str, &str, &str) -> Run) {
+    for (setup, version) in [
+        ("", "unknown"),
+        (
+            "sdk._sdk_version = lambda: ' [Python SDK 0.15.0]'",
+            "0.15.0",
+        ),
+    ] {
+        let result = run(
+            &format!(
+                "import omnicaliber_worker.file_sets as sdk\n{setup}\ndel sdk.Member.declarations"
+            ),
+            "return member.declarations",
+            "return []",
+        );
+        assert_eq!(result.code, Some(2), "{}", result.stderr);
+        assert_eq!(result.stderr.matches("Member.declarations").count(), 1);
+        assert!(
+            result.stderr.contains(&format!("Worker version {version}")),
+            "{}",
+            result.stderr
+        );
+    }
+}
+
 #[test]
 fn missing_python_file_set_apis_get_one_hint() {
     let project = python_file_set_project();
@@ -442,17 +467,7 @@ Worker("project", "1.0.0", {{name: FileSetRule(collect, compare) for name in ["c
     assert!(declaration.stderr.contains("Member.declaration_fact"));
     assert!(declaration.stderr.contains("Worker version unknown"));
 
-    let missing_view = run(
-        "from omnicaliber_worker import Member\ndel Member.declarations",
-        "return member.declarations",
-        "return []",
-    );
-    assert_eq!(missing_view.code, Some(2), "{}", missing_view.stderr);
-    assert_eq!(
-        missing_view.stderr.matches("Member.declarations").count(),
-        1
-    );
-    assert!(missing_view.stderr.contains("Worker version unknown"));
+    assert_sdk_versions(&run);
 
     let subjects = run(
         "from omnicaliber_worker import CollectedSets\ndel CollectedSets.report_subjects",
@@ -2523,7 +2538,7 @@ fn project_policy_matches_each_member_in_one_collection_summary() {
     project.write(
         "suite.json",
         json!({"config":"omnicaliber.json","cases":[
-            {"name":"two members","path":"ci/d.yml","files":[file("ci/d.yml"),file("ci/e.yml")],
+            {"name":"two members","check":["ci/d.yml"],"files":[file("ci/d.yml"),file("ci/e.yml")],
              "stop":[stop("ci/e.yml"),stop("ci/d.yml")]}
         ]})
         .to_string(),
@@ -3566,6 +3581,106 @@ fn check_unattributed_finding(project: &Project) {
 }
 
 #[test]
+fn listed_selectors_run_one_plugin_case_even_when_names_repeat() {
+    let project = Project::example();
+    project.configure(&json!({
+        ACTIONS: {"sets":{"workflows":{"files":["ci/*.yml"]}}},
+        "project/flag-has-entry": {"sets":{
+            "usages":{"files":["src/*.ts"]}, "registry":{"files":["flags.json"]}
+        }}
+    }));
+    let name = "missing from the skill";
+    let first = "@1.1::my%20cases.json::project/one-action-version::missing%20from%20the%20skill";
+    let action = |name: &str| {
+        json!({"rule":ACTIONS,"name":name,
+        "files":[{"path":"ci/a.yml","text":workflow("checkout@v5")}]})
+    };
+    project.write(
+        "my cases.json",
+        json!({"config":"omnicaliber.json","cases":[
+            action(name),
+            {"rule":"project/flag-has-entry","name":name,"files":[
+                {"path":"flags.json","text":"{}"},{"path":"src/a.ts","text":""}]},
+            {"rule":ACTIONS,"name":name,"files":[{"path":"ci/a.yml","fixture":"absent.yml"}]},
+            action(first),
+            action("a::b [1]'$%20\n")
+        ]})
+        .to_string(),
+    );
+    let run = |args: &[&str]| {
+        project
+            .invoke_with_timeout(&[&["plugin", "test-suite", "my cases.json"][..], args].concat())
+    };
+    let manifest = fs::read(project.0.path().join("project.json")).unwrap();
+    let mut probe: Value = serde_json::from_slice(&manifest).unwrap();
+    probe["command"] = json!(["python3", "-c", "open('started', 'w').close()"]);
+    project.write("project.json", probe.to_string());
+    let list = run(&["--list"]);
+    assert_eq!(list.code, Some(0), "{}", list.stderr);
+    let ids: Vec<_> = list.stdout.lines().collect();
+    assert_eq!(ids.len(), 5);
+    assert_eq!(ids[0], first);
+    assert!(ids[4].ends_with("a%3A%3Ab%20%5B1%5D%27%24%2520%0A"));
+    let ambiguous = run(&["--case", name]);
+    assert_eq!(ambiguous.code, Some(2));
+    assert!(ambiguous.stderr.contains("--case"));
+    assert!(ambiguous.stderr.contains(&ids[..3].join("\n")));
+    let unknown = run(&["--case", "@1.1::wrong"]);
+    assert_eq!(unknown.code, Some(2));
+    assert!(unknown.stderr.contains("--list"));
+    assert!(!project.0.path().join("started").exists());
+    project.write("project.json", manifest);
+    for (index, id) in ids.iter().enumerate() {
+        let one = run(&["--case", id]);
+        assert_eq!(
+            one.code,
+            Some(i32::from(index == 2)),
+            "{id} {} {}",
+            one.stdout,
+            one.stderr
+        );
+        assert_eq!(
+            one.stdout
+                .lines()
+                .filter(|line| line.starts_with("ok ") || line.starts_with("FAIL "))
+                .count(),
+            1
+        );
+        match index {
+            0 => assert!(one.stdout.contains(&format!("ok {ACTIONS} :: {name}"))),
+            1 => assert!(one.stdout.contains("ok project/flag-has-entry")),
+            2 => assert!(one.stdout.contains("absent.yml")),
+            3 => assert!(one.stdout.contains(first)),
+            _ => assert!(one.stdout.contains("a::b [1]")),
+        }
+    }
+}
+
+#[test]
+fn long_duplicate_names_fit_in_one_selector_argument() {
+    let project = Project::example();
+    let name = "!".repeat(50_000);
+    let case = json!({"rule":ACTIONS,"name":name,
+        "files":[{"path":"ci/a.yml","text":workflow("checkout@v5")}]});
+    project.write(
+        "cases.json",
+        json!({"config":"omnicaliber.json","cases":[case,case]}).to_string(),
+    );
+    let list = project.invoke_with_timeout(&["plugin", "test-suite", "cases.json", "--list"]);
+    assert_eq!(list.code, Some(0), "{}", list.stderr);
+    let ids: Vec<_> = list.stdout.lines().collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    for id in ids {
+        assert!(id.len() < 1024);
+        let one =
+            project.invoke_with_timeout(&["plugin", "test-suite", "cases.json", "--case", id]);
+        assert_eq!(one.code, Some(0), "{}", one.stderr);
+        assert_eq!(one.stdout.trim(), format!("ok {ACTIONS} :: {name}"));
+    }
+}
+
+#[test]
 fn focus_across_suites_preserves_expected_stops_and_isolated_inputs() {
     let project = Project::example();
     let suite = |name: &str| {
@@ -3576,7 +3691,9 @@ fn focus_across_suites_preserves_expected_stops_and_isolated_inputs() {
         ]})
     };
     project.write("tests/a.json", suite("stop [1]").to_string());
-    project.write("tests/b.json", suite("second").to_string());
+    let mut second = suite("second");
+    second["cases"][0]["files"][0]["fixture"] = json!("second.txt");
+    project.write("tests/b.json", second.to_string());
     let run = |args: &[&str]| {
         project.invoke_with_timeout(
             &[
@@ -3590,9 +3707,9 @@ fn focus_across_suites_preserves_expected_stops_and_isolated_inputs() {
     assert_eq!(list.code, Some(0), "{}", list.stderr);
     assert!(
         list.stdout
-            .contains("tests/b.json :: project/one-action-version :: second")
+            .contains("@2.2::tests/b.json::project/one-action-version::second")
     );
-    for (name, reason) in [("clean", "ambiguous"), ("Stop [1]", "no case named")] {
+    for (name, reason) in [("clean", "ambiguous"), ("Stop [1]", "no case matches")] {
         let bad = run(&["--case", name]);
         assert_eq!(bad.code, Some(2));
         assert!(bad.stderr.contains(reason), "{}", bad.stderr);
@@ -3610,6 +3727,19 @@ fn focus_across_suites_preserves_expected_stops_and_isolated_inputs() {
         );
     }
     project.write("tests/good.txt", workflow("checkout@v5"));
+    let clean: Vec<_> = list
+        .stdout
+        .lines()
+        .filter(|id| id.ends_with("::clean"))
+        .collect();
+    assert_eq!(clean.len(), 2);
+    let first = run(&["--case", clean[0]]);
+    assert_eq!(first.code, Some(0), "{}", first.stderr);
+    assert_eq!(first.stdout.trim(), format!("ok {ACTIONS} :: clean"));
+    let missing = run(&["--case", clean[1]]);
+    assert_eq!(missing.code, Some(1));
+    assert!(missing.stdout.contains("second.txt"));
+    project.write("tests/second.txt", workflow("checkout@v5"));
     let full = run(&[]);
     assert_eq!(full.code, Some(0), "{} {}", full.stderr, full.stdout);
     let focused = run(&["--case", "stop [1]"]);
@@ -4155,6 +4285,206 @@ fn semantic_view_contracts_and_roles_fail_before_collection() {
     reject(&config, "missing view_schemas");
 }
 
+fn cache_project() -> (Project, Value, String) {
+    let (project, config, script) = operation_project();
+    let root = project.0.path();
+    let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
+    let script = script
+        .replace(
+            "*collect(member, options) {",
+            "*collect(member, options, declareDependencies) { declareDependencies({});",
+        )
+        .replace(
+            "*compare(sets) {",
+            "*compare(sets) { appendFileSync('comparisons', 'routes\\n');",
+        );
+    project.write("routes.mts", &script);
+    project.write(
+        "docs.py",
+        read("docs.py").replace(
+            "    for fact",
+            "    with open('comparisons', 'a') as log: print('docs', file=log)\n    for fact",
+        ),
+    );
+    let mut manifest: Value = serde_json::from_str(&read("routes.json")).unwrap();
+    manifest["rules"]["read"]["implementation_files"] = json!(["helper.txt"]);
+    project.write("routes.json", manifest.to_string());
+    project.write("helper.txt", "one");
+    (project, config, script)
+}
+
+fn check_collections(
+    project: &Project,
+    config: &Value,
+    flags: &[&str],
+    calls: usize,
+    code: i32,
+) -> Run {
+    let read = |name: &str| fs::read_to_string(project.0.path().join(name)).unwrap();
+    project.write("omnicaliber.json", config.to_string());
+    project.write("calls", "");
+    project.write("comparisons", "");
+    let mut args = vec![
+        "check",
+        "--cache-dir",
+        "local",
+        "--output-format",
+        "json",
+        "app.txt",
+    ];
+    args.extend_from_slice(flags);
+    let output = project.invoke_with_timeout(&args);
+    assert_eq!(
+        output.code,
+        Some(code),
+        "{} {}",
+        output.stderr,
+        output.stdout
+    );
+    assert_eq!(read("calls").lines().count(), calls, "{}", output.stderr);
+    let comparisons = read("comparisons");
+    assert!(comparisons.contains("docs") && comparisons.contains("routes"));
+    output
+}
+
+#[test]
+fn semantic_view_reuses_only_complete_independent_members() {
+    let (project, config, _) = cache_project();
+    let root = project.0.path();
+    project.write("salt", [42; 32]);
+    let fresh = check_collections(&project, &config, &["--no-cache"], 2, 1).report();
+    check_collections(&project, &config, &["--format", "text"], 2, 1);
+    let hits = check_collections(
+        &project,
+        &config,
+        &[
+            "--format",
+            "text",
+            "--cache-diagnostics",
+            "trace",
+            "--trace-salt",
+            "salt",
+        ],
+        0,
+        1,
+    )
+    .report();
+    for field in ["artifacts", "file_sets"] {
+        assert_eq!(fresh[field], hits[field]);
+    }
+    let trace: Value =
+        serde_json::from_str(&fs::read_to_string(root.join("trace")).unwrap()).unwrap();
+    assert_eq!(
+        trace["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["step"] == "semantic_view" && e["outcome"] == "hit")
+            .count(),
+        2
+    );
+    check_collections(&project, &config, &["--no-cache"], 2, 1);
+    check_collections(&project, &config, &["--cache-namespace", "other"], 2, 1);
+    for entry in fs::read_dir(root.join("local/views")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none() {
+            fs::write(path, "broken").unwrap();
+        }
+    }
+    check_collections(&project, &config, &[], 2, 1);
+    project.write("guide2.txt", "GET /b");
+    check_collections(&project, &config, &[], 1, 1);
+    fs::remove_file(root.join("guide.txt")).unwrap();
+    assert_eq!(
+        check_collections(&project, &config, &[], 0, 1)
+            .findings()
+            .len(),
+        2
+    );
+    project.write("app.txt", "GET /a\nGET dynamic\nBAD /b");
+    for _ in 0..2 {
+        let partial = check_collections(&project, &config, &[], 1, 2);
+        assert_eq!(partial.findings(), ["app.txt: known /api/a"]);
+        assert!(partial.stdout.contains("dynamic route"));
+        assert!(partial.stdout.contains("invalid occurrence"));
+    }
+    project.write("app.txt", "GET /b");
+    assert_eq!(
+        check_collections(&project, &config, &[], 1, 1).findings(),
+        ["app.txt: known /api/b"]
+    );
+}
+
+#[test]
+fn semantic_view_does_not_publish_under_an_old_helper_revision() {
+    let (project, mut config, script) = cache_project();
+    config["semantic_views"]["server"]["roles"]["reference"] =
+        json!({"optional_files":["absent.txt"]});
+    let script = script
+        .replace(
+            "import { appendFileSync }",
+            "import { appendFileSync, existsSync, readFileSync }",
+        )
+        .replace(
+            "declareDependencies({});",
+            r"declareDependencies({});
+        if (member.set === 'definition') {
+            if (existsSync('change')) appendFileSync('helper.txt', 'changed');
+            options.prefix = '/' + readFileSync('helper.txt', 'utf8');
+        }",
+        );
+    project.write("routes.mts", script);
+    project.write("change", "");
+    project.write("app.txt", "GET /b");
+    let changed = check_collections(&project, &config, &[], 1, 2);
+    assert!(changed.stdout.contains("changed during evaluation"));
+    fs::remove_file(project.0.path().join("change")).unwrap();
+    project.write("helper.txt", "one");
+    let restored = check_collections(&project, &config, &[], 1, 1);
+    assert!(
+        restored
+            .findings()
+            .contains(&"app.txt: known /one/b".into())
+    );
+}
+
+#[test]
+fn semantic_view_tracks_provider_and_binding_changes() {
+    let (project, mut config, script) = cache_project();
+    let read = |name: &str| fs::read_to_string(project.0.path().join(name)).unwrap();
+    let run = |config: &Value, calls| check_collections(&project, config, &[], calls, 1);
+    run(&config, 2);
+    run(&config, 0);
+    project.write("helper.txt", "two");
+    run(&config, 2);
+    config["semantic_views"]["server"]["options"]["prefix"] = json!("/new");
+    run(&config, 2);
+    config["semantic_views"]["server"]["roles"]["definition"]["files"] = json!(["app*.txt"]);
+    run(&config, 1);
+    for name in ["routes.json", "docs.json"] {
+        let mut manifest: Value = serde_json::from_str(&read(name)).unwrap();
+        manifest["view_schemas"]["site/operation@1"]["description"] = json!("Route");
+        project.write(name, manifest.to_string());
+    }
+    run(&config, 2);
+    project.write(
+        "routes.mts",
+        script
+            .replace(
+                "import { appendFileSync }",
+                "import { appendFileSync, readFileSync }",
+            )
+            .replace(
+                "declareDependencies({});",
+                "declareDependencies({registry:readFileSync(member.root+'/registry','utf8')});",
+            ),
+    );
+    for revision in ["v1", "v2", "v2"] {
+        project.write("registry", revision);
+        run(&config, 2);
+    }
+}
+
 #[test]
 fn semantic_view_crosses_processes_and_keeps_partial_evidence() {
     let (project, mut config, script) = operation_project();
@@ -4383,6 +4713,13 @@ result['dependencies'] = {'values': {}}
         "{}",
         text.stderr
     );
+    let focused = project.run(&["--baseline", "baseline.json", "a.md"]);
+    assert_eq!(focused.code, Some(0), "{}", focused.stderr);
+    assert!(
+        focused
+            .stderr
+            .contains("baseline unused: b.md: project/check")
+    );
     for target in [".", "a.md"] {
         let checked = project.json(&["--baseline", "baseline.json", target]);
         assert_eq!(checked.code, Some(0), "{}", checked.stderr);
@@ -4402,6 +4739,20 @@ result['dependencies'] = {'values': {}}
             );
         }
     }
+    fs::remove_file(project.0.path().join("b.md")).unwrap();
+    let partial = project.json(&["--baseline", "baseline.json", "a.md"]);
+    assert_eq!(partial.code, Some(0), "{}", partial.stderr);
+    let report = partial.report();
+    let rows = &report["baseline_usage"];
+    assert_eq!(rows[1]["path"], "b.md");
+    assert_eq!(rows[1]["state"], "unassessed");
+    assert_eq!(rows[1]["reason"], "path unchecked in this run");
+    assert_eq!(rows[2]["path"], "c.md");
+    assert_eq!(
+        rows[2]["reason"],
+        "file-set coverage or dependencies changed or incomplete"
+    );
+    project.write("b.md", "ok");
     fs::remove_file(project.0.path().join("peer.md")).unwrap();
     for (status, peer) in [(0, None), (2, Some("broken"))] {
         if let Some(source) = peer {
@@ -4448,12 +4799,87 @@ fn baseline_usage_preserves_ambiguity_and_unchecked_paths() {
     }
     assert_eq!(rows[2]["state"], "unused", "{rows:?}");
     assert_eq!(rows[3]["state"], "unassessed");
+    assert_eq!(rows[3]["reason"], "path unchecked in this run");
+    let text = project.run(&["--baseline", "baseline.json", "a.md", "b.md"]);
+    assert_eq!(text.code, Some(1));
+    assert_eq!(text.stderr.matches("ambiguous correspondence").count(), 2);
+    assert!(text.stderr.contains("baseline unused: b.md"));
+    assert!(text.stderr.contains("1 entry on unchecked paths"));
     project.configure(&json!({"omnicaliber/repeated-sentence":{}}));
     let filtered = project.json(&["--baseline", "baseline.json", "b.md"]);
     assert_eq!(
         filtered.report()["baseline_usage"][2]["state"],
         "unassessed"
     );
+}
+
+#[test]
+fn baseline_usage_summarizes_only_unchecked_entries_in_focused_text() {
+    let project = Project::with_worker(&["source"], &["*.md"], MESSAGES);
+    project.configure(&json!({"omnicaliber/no-em-dash":{"severity":"error"}}));
+    project.write("a.md", "First — label.\n\nSecond — label.\n");
+    project.write("b.md", "Another — label.\n");
+    project.write("README.md", "Accepted — label.\n");
+    let written = project.run(&["--write-baseline", "baseline.json", "."]);
+    assert_eq!(written.code, Some(0), "{}", written.stderr);
+
+    let args = [
+        "--baseline",
+        "baseline.json",
+        "--pre-commit",
+        "--",
+        "README.md",
+    ];
+    for flags in [&[][..], &["--quiet"]] {
+        let text = project.run(&[flags, &args].concat());
+        assert_eq!(text.code, Some(0), "{}", text.stderr);
+        assert_eq!(text.stderr.matches("baseline unassessed").count(), 1);
+        assert!(
+            text.stderr.contains("3 entries on unchecked paths"),
+            "{}",
+            text.stderr
+        );
+    }
+    let verbose = project.run(&[&["--verbose"][..], &args].concat());
+    assert_eq!(
+        verbose.stderr.matches("path unchecked in this run").count(),
+        3
+    );
+    let saved = project.run(&[&["--save-run", "saved.json"][..], &args].concat());
+    assert_eq!(saved.code, Some(0), "{}", saved.stderr);
+    let stored: Value =
+        serde_json::from_slice(&fs::read(project.0.path().join("saved.json")).unwrap()).unwrap();
+    let checked = project.json(&args);
+    assert_eq!(checked.code, Some(0));
+    assert!(!checked.stderr.contains("baseline unassessed"));
+    let report = checked.report();
+    let rows = &report["baseline_usage"];
+    assert_eq!(stored["baseline_usage"], *rows);
+    assert_eq!(rows.as_array().unwrap().len(), 3);
+    assert!(
+        rows.as_array().unwrap().iter().all(
+            |row| row["state"] == "unassessed" && row["reason"] == "path unchecked in this run"
+        )
+    );
+
+    project.write("package.json", "{}");
+    let warning = project.run(&["--baseline", "baseline.json", "README.md", "package.json"]);
+    assert!(
+        warning
+            .stderr
+            .contains("package.json: no content rule applies"),
+        "{}",
+        warning.stderr
+    );
+    assert!(warning.stderr.contains("3 entries on unchecked paths"));
+
+    fs::remove_file(project.0.path().join("b.md")).unwrap();
+    let full = project.run(&["--baseline", "baseline.json", "."]);
+    assert_eq!(full.code, Some(0), "{}", full.stderr);
+    assert!(full.stderr.contains("baseline unassessed: b.md"));
+    assert!(full.stderr.contains("path unchecked in this run"));
+    let full = project.json(&["--baseline", "baseline.json", "."]);
+    assert_eq!(full.report()["baseline_usage"], json!([rows[2]]));
 }
 
 #[test]
@@ -4499,5 +4925,28 @@ if not pathlib.Path('changed').exists():
     assert_eq!(
         report["baseline_usage"][0]["reason"], "model judgments can vary",
         "{report}"
+    );
+}
+
+#[test]
+fn project_policy_runs_one_comparison_for_multiple_checked_members() {
+    let project = moto();
+    project.write("starts", "");
+    let files: Vec<_> = PINS.iter().enumerate().map(|(i,path)| {
+        json!({"path":path,"text":if i == 1 { "moto: 5.2.4" } else { "moto: 5.2.7" }})
+    }).collect();
+    project.write(
+        "suite.json",
+        json!({"config":"omnicaliber.json","cases":[{
+            "name":"pins","check":[PINS[0],PINS[1]],"files":files,
+            "expect":[{"path":PINS[0],"rule":"project/check","lines":[1]}]
+        }]})
+        .to_string(),
+    );
+    let outcome = project.invoke_with_timeout(&["test", "suite.json"]);
+    assert_eq!(outcome.code, Some(0), "{}", outcome.stderr);
+    assert_eq!(
+        fs::read_to_string(project.0.path().join("starts")).unwrap(),
+        "compare\n"
     );
 }

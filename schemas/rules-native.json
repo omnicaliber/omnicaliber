@@ -3885,7 +3885,8 @@
     "fix_safety": null,
     "id": "omnicaliber/workflow-pins",
     "limitations": [
-      "Checks explicit inputs in YAML steps and jobs.*.steps. A step without the input makes no declaration.",
+      "Each matching YAML step needs the input. For actions/setup-node, node-version-file can name the configured single-version file.",
+      "Each action must appear across the selected YAML files. Set require_match to false for partial runs that may omit it.",
       "Omit tool for a file containing just one X.Y.Z release. Expressions and version ranges leave the check incomplete."
     ],
     "locality": "project",
@@ -3908,6 +3909,11 @@
             "input": {
               "description": "Input name under the step's with mapping.",
               "type": "string"
+            },
+            "require_match": {
+              "default": true,
+              "description": "Require at least one matching action across selected YAML files.",
+              "type": "boolean"
             },
             "tool": {
               "description": "Select a tool from a .tool-versions file instead of reading the entire value.",
@@ -3943,7 +3949,7 @@
       "type": "object"
     },
     "rationale": "One job can run an older runtime even when every other job agrees.",
-    "semantics": "1",
+    "semantics": "2",
     "services": [],
     "severity": "error",
     "suite": "engineering",

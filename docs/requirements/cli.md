@@ -936,6 +936,8 @@ Use the first applicable status for a rule on individual files.
 
 - `incomplete` if any intended check failed or lacks a result, including
   unreadable inputs. Retain counts for other files.
+- `unstarted` if no effective name comparison started, or `partial` if
+  some started and others did not. Keep the empty path count in either case.
 - `unknown` if a worker completed. The host counts completed requests per
   artifact but can't certify which targets the worker examined.
 - `checked` if a built-in completed on a document, a selected record or
@@ -995,6 +997,9 @@ work fails.
 - For [name comparisons](rules.md#scope-and-evidence), show the file or pattern and
   count distinct names across all members on each side. Count the pair
   once even when several files trigger it. The comparison can finish with zero names.
+- For workflow pins, count matching action steps per pin across YAML
+  inputs with the same options. A missing input fails its step even
+  when the action count is positive.
 - For [sentence filters](decisions.md#sentence-selection-across-files), show
   selected, excluded and suppressed sentences for each configuration and
   each enabled detector. Count the artifact as `empty` when no sentence
@@ -1015,8 +1020,21 @@ configuration digest against both selection counts and extraction
 failures. List each pair without either kind of evidence as `unstarted`
 with both paths or patterns. JSON and saved coverage put these entries
 in `unstarted_comparisons` with `index`, `configuration`, `left` and `right`.
-Omit the field when empty. These entries leave path counts and exit
-status unchanged. A staged check may intentionally cover only one pair.
+Omit the field when empty. Label execution completion separately from
+the count of unstarted comparisons in the text header. A staged check
+may intentionally cover only one pair. Leave the exit status unchanged
+unless the caller passes `--error-on unstarted-comparison`. Then report
+each gap as a discovery error, retain findings and exit 2. Reject this
+audit in watch mode, where each update may select only changed files.
+A failed extraction counts as an attempt and already fails the check.
+
+Like [coverage.py](https://coverage.readthedocs.io/en/latest/config.html#report-fail-under),
+let CI set a gate independently of reporting. Skip the small-change
+exemption that [SonarQube Cloud](https://docs.sonarsource.com/sonarqube-cloud/managing-your-projects/project-analysis/changing-quality-gate)
+offers for coverage. A single line can change the runtime. Research on
+[vacuous satisfaction](https://www.cs.toronto.edu/~chechik/pubs/acl11.pdf)
+explains why a property can hold when its trigger never occurs. It cannot
+tell whether a developer intended to omit a particular file.
 
 [JaCoCo](https://www.jacoco.org/jacoco/trunk/doc/counters.html) reports
 missed branches even on a line that ran. Likewise, show which comparisons
@@ -2937,7 +2955,8 @@ by default, including for local rules. Use the cache directory, namespace and
 TTL above. Planning and `--no-cache` bypass view storage.
 Report view hits, misses and skipped operations under `view_cache` in the
 accounting ledger. With `--verbose`, print a summary when a view lookup occurs,
-unless the ledger goes to stderr. Verbose watch mode shall print the counts for each
+unless the ledger goes to stderr. Use the singular for one hit or one miss,
+as in `View cache: 1 hit, 1 miss, 0 skipped`. Verbose watch mode shall print the counts for each
 cycle it reports. An unchanged idle refresh stays silent.
 
 When `check` opens the decision cache, it shall report hits, misses,
@@ -3036,7 +3055,13 @@ that a cache entry survived or that the two requests target the same passage.
 Record each selected artifact rule with fingerprints for available source
 bytes, evaluation identity, named inputs and returned findings. Record
 local link lookups and their answers, including missing destinations.
-Record file set membership separately. Report changes in these observations
+Record file set membership separately. For [plugin collections](prose.md#plugin-collections),
+accept `unverified_dependencies` and `implementation_changed` as reasons
+to bypass a stored response or skip a write. In the comparison report,
+`observed.view_hits` counts view hits in the second run. Keep these separate
+from decision hits in `observed.cache_hits` and from estimated savings.
+
+Report changes in these observations
 even when the host cannot establish the full dependency scope.
 
 Only count completed synchronous prose and Markdown checks on Markdown
@@ -3265,6 +3290,15 @@ still covers any decisions.
   [summary](#choosing-a-preview-for-an-agent). Neither inspection nor preview
   writes project files or loads the checkout's policy. Preview uses temporary
   project inputs, bypasses caches and skips dotenv loading.
+- `try --text` shall print normal text findings with locations and send rule
+  coverage, failures and instructions for inspecting settings to stderr.
+  Keep the check exit status. Reject combining this mode with `--summary`.
+  Like [WebStorm's Problems window](https://www.jetbrains.com/help/webstorm/problems-tool-window.html),
+  pair a problem with its source and let the author rerun the inspection.
+  Adapt its source preview to a path and line. Omit decision excerpts so
+  clean records cost no lines of body text. Use `pack inspect` to review
+  settings or omit `--text` for JSON. A rerun reads current files and can
+  see different evidence.
 - `init` checks discovery and writes editable `omnicaliber-project.json`
   followed by `omnicaliber.json`. It prints their names as JSON. It refuses
   an existing discoverable configuration (including JSON5 or an ancestor)
@@ -4335,7 +4369,10 @@ By default, each case starts fresh processes. A suite can put
 Validate all names before running any case. Report the offending ID and
 exit 2 if it does not name a configured process plugin.
 
-Report each case name and fixture path. On failure show the expected and
+Report each case name and all checked paths. For
+[isolated cases](rules.md#check-several-files-together), validate `check`
+and expectation paths during listing. Reject `--fresh-trials` if any
+selected case checks multiple paths. On failure show the expected and
 actual lines and any asserted levels by rule or explain why the check failed. Continue with later
 cases. Exit 0 when all pass, 1 for unmet expectations and 2 for invalid input
 or an unexpected incomplete run. Exit 2 takes precedence. Both suite commands
@@ -4409,6 +4446,42 @@ Compare the total with one suite cap. A failed fixture shall leave successful
 estimates visible and exit 2. Follow the dry run comparison
 for Spec Studio's repeated judgments. Multiplying a check on copied text
 would lose fixture selection and preparation errors.
+
+With `test --plan --summary`, write one JSON object on stdout. Both plans
+list the selected `cases` by exact name in suite order, including cases that
+failed preparation. Keep `rounds` and the same base cost, budget, missing
+prices, unpriced workers and conditional stages as
+[`check --plan --summary`](#choosing-a-preview-for-an-agent). Omit the request
+entries. Round offsets refer to the full ledger. Failures still go to stderr
+and keep their exit status. An invalid suite can fail before any ledger exists.
+Planning can run trusted local code under [ADR 0085](../decisions/0085-worker-trust-in-plans.md).
+
+#### From a preview to a verified correction
+
+[pytest](https://docs.pytest.org/en/latest/example/parametrize.html) identifies
+a failing parameter set by its test ID. We follow that link between displayed
+ID and rerun. Copy the name into `--case` and drop `--plan --summary` to run
+assertions. We reject [Cargo's substring filter](https://doc.rust-lang.org/cargo/commands/cargo-test.html)
+for this step. A partial match could add paid cases. None of these examples
+establishes how to price a conditional call, so the summary keeps the ledger's
+unknowns even when every priced request fits the cap.
+
+[ESLint RuleTester](https://eslint.org/blog/2026/02/eslint-v10.0.0-released/)
+can require expected locations. [Semgrep](https://docs.semgrep.dev/writing-rules/testing-rules)
+puts rule IDs next to example lines. We follow both in tying the assertion
+to a rule and occurrence, but keep expectations outside the input so a test
+can check JSON or a missing peer without adding comments. When an
+`out_of_scope` assertion encounters an explicitly disabled rule, identify
+the rule and path and suggest replacing that field with `"disabled": true`.
+With incomplete evidence, report the cause and withhold that advice.
+
+[Denny, Luxton-Reilly and Carpenter](https://doi.org/10.1145/2591708.2591748)
+found no significant benefit from adding examples to compiler errors in
+their novice programming study. We give a correction only where the check
+can identify one. Their study did not test policy authors. Neither a shorter
+report nor a passing rerun measures time saved.
+
+#### Repeated trials
 
 Run `omnicaliber test suite.json --budget prices.json5 --fresh-trials 3`
 only with approval for repeated calls. Require 1 to 100 rounds and an
@@ -4603,20 +4676,46 @@ and set. Preserve individual member errors in JSON and keep exit 2.
 reduce the detail per failure. We group identical setup failures instead.
 One missing program needs one repair, and each affected set still matters.
 
-- `plugin test-suite [--list | --case NAME] SUITE...` shall load
-  [rule-test suites](rules.md#rule-testing-harness-for-plugin-authors).
-  With no selector, run all cases. List the suite path, rule and case name
-  in input order with `--list`. Validate suite structure without reading
-  fixture contents or starting workers. Match `--case`
-  exactly, including case, across all supplied files. Exit 2 before running
-  any case if the name is missing or ambiguous. Suggest listing the names
-  or identify the matches so the author can narrow the file list.
-  We follow [pytest's file and test IDs](https://docs.pytest.org/en/stable/how-to/usage.html)
-  and adapt [Jest's test collection](https://jestjs.io/docs/cli#--collecttests)
-  to data files. We reject [Jest's regular expression selector](https://jestjs.io/docs/cli#--testnamepatternregex).
-  A name such as `stop [1]` must select itself even when copied literally.
+- `plugin test-suite [--list | --case SELECTOR] SUITE...` shall load all
+  [rule-test suites](rules.md#rule-testing-harness-for-plugin-authors)
+  before selection. With no selector, run all cases. As in
+  [Jest collection](https://jestjs.io/docs/next/cli#--collecttests),
+  separate discovery from execution. Validate suite structure on `--list`
+  without reading fixtures or starting workers.
+
+  Print one selector per line in input order. Follow
+  [pytest node IDs](https://docs.pytest.org/en/stable/how-to/usage.html)
+  by including the path and test hierarchy. Use
+  `@SUITE.CASE::PATH::RULE::NAME` with one-based positions in the argument
+  list and case array. [ReSharper groups duplicate IDs](https://www.jetbrains.com/help/resharper/Reference__Windows__Unit_Test_Sessions.html)
+  and runs only one test. Positions keep even identical entries selectable.
+  Copy the whole line with the same suite arguments. List again after
+  reordering. A position alone could silently select an unrelated name.
+
+  In each field keep ASCII letters, digits and `._-/`. Encode every other
+  UTF-8 byte as `%HH` with uppercase hex digits. This costs space for
+  non-ASCII names but keeps separators distinct and makes each line a
+  single shell word even with quotes or newlines. To stay within command
+  argument limits, stop after the first complete byte that brings the
+  encoded field to at least 256 characters. If bytes remain, append `~`
+  and the lowercase SHA-256 hex digest of the full original field.
+  Match an argument starting
+  with `@` against the entire line so a name resembling an ID cannot shadow
+  it. Otherwise match the exact case-sensitive name across all suites.
+  Reject [Jest's regex matching](https://jestjs.io/docs/next/cli#--testnamepatternregex)
+  because `stop [1]` should select itself.
+
+  On zero or multiple matches, exit 2 before starting workers. Point
+  unknown selectors to `--list`. For ambiguity print every matching line
+  and tell the author to pass one to `--case`. Showing the available
+  actions draws on [CommunityCommands](https://www.research.autodesk.com/publications/communitycommands-command-recommendations-for-software-applications/)
+  and [Becker et al.'s review of error messages](https://doi.org/10.1145/3344429.3372508).
+  Those studies cover command recommendations and compiler diagnostics.
+  Neither tests whether authors can discover and copy these selectors.
+
   The sandbox-only policy shall reject suites and browser plans. It shall
   allow `plugin test-component` on named fixtures.
+
 - `plugin preview-view BINDING ROLE [--config FILE] [--summary]` shall collect only
   the named [semantic view](rules.md#semantic-views) role. Validate the
   configuration, discover members and run the configured provider with
@@ -4629,6 +4728,7 @@ One missing program needs one repair, and each affected set still matters.
   Exit 2 for incomplete coverage and keep valid siblings. Invalid
   configuration, unknown bindings or roles and oversized inventories
   fail with exit 2 before collection.
+
 - `plugin preview-declarations FILE [--config FILE]` shall print JSON
   with the member's `facts` and a `locations` map from evidence ID to
   half-open UTF-8 byte ranges (`start`, `end`). Use the configured provider
@@ -4638,6 +4738,7 @@ One missing program needs one repair, and each affected set still matters.
   We follow [ESLint's opt-in debugging](https://eslint.org/docs/latest/use/command-line-interface#--debug)
   but choose a separate command like `reference preview`. Authors can inspect
   a passing input without adding source values to normal logs.
+
 - `plugin read-source --config FILE PLUGIN/FETCHER URL` shall invoke the
   selected [source worker](rules.md#source-workers) and print its result
   as JSON. Exit 0 for complete coverage. Exit 2 for a partial result or a
@@ -4646,6 +4747,7 @@ One missing program needs one repair, and each affected set still matters.
   With `--enumerate`, print the selected fetcher's collection response
   without fetching deferred resources. Exit 2 on discovery errors. The
   batch host checks the coverage of individual captures separately.
+
 - `plugin browser-plan --config FILE [--rule ID]... CAPTURE.html` shall print the
   [live-page plan](rules.md#live-page-scanner-providers).
 

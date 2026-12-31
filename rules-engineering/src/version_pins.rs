@@ -12,6 +12,7 @@ use omnicaliber_core::{
 use regex::Regex;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt::Write,
     ops::Range,
     sync::{Arc, LazyLock},
 };
@@ -548,12 +549,31 @@ impl Options {
                 .map(|(version, paths)| format!("{version} at {}", paths.join(", ")))
                 .collect::<Vec<_>>()
                 .join("; ");
+            let mut refresh = String::new();
+            for path in group {
+                if let Some(script) = path.strip_suffix(".lock").filter(|s| {
+                    std::path::Path::new(s)
+                        .extension()
+                        .is_some_and(|ext| ext == "py")
+                }) {
+                    let argument = if !script.starts_with('-')
+                        && script
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"./_-".contains(&b))
+                    {
+                        script.to_owned()
+                    } else {
+                        format!("'./{}'", script.replace('\'', "'\\''"))
+                    };
+                    let _ = write!(refresh, " Run uv lock --script {argument}.");
+                }
+            }
             report.findings.push(Finding {
                 rule_id: omnicaliber_core::rule_id::RuleId::from_static(RULE),
                 finding_code: Some("mismatch".into()),
                 reference_type: None,
                 structured: None,
-                message: format!("OmniCaliber pins disagree: {versions}. Choose one release, align the installer and worker pins, and refresh affected locks."),
+                message: format!("OmniCaliber pins disagree: {versions}. Choose one release, align the installer and worker pins, and refresh affected locks.{refresh}"),
                 span: primary.unwrap_or(0..0),
                 related,
                 frequency: None,

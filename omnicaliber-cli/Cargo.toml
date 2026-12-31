@@ -36,7 +36,7 @@ tokio = { version = "1.48", features = ["rt", "macros", "sync", "time", "process
 futures-util = "0.3"
 dotenvy = "0.15"
 globset = "0.4.22"
-ignore = "0.4.23"
+ignore = "0.4.35"
 same-file = "1.0.6"
 tempfile = "3.27.0"
 csv = "1.4.0"

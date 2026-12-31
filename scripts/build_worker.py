@@ -34,6 +34,7 @@ def build(tag: str | None) -> None:
             stage / "src/omnicaliber_worker",
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
         )
+        (stage / "src/omnicaliber_worker/VERSION").write_text(version, encoding="ascii")
         shutil.copyfile(ROOT / "python/README.worker.md", stage / "README.md")
         for name in ("LICENSE", "NOTICE"):
             shutil.copyfile(ROOT / name, stage / name)
@@ -70,6 +71,8 @@ Repository = "https://github.com/omnicaliber/omnicaliber"
         zipfile.ZipFile(DIST / f"{stem}-py3-none-any.whl") as wheel,
         tarfile.open(DIST / f"{stem}.tar.gz") as source,
     ):
+        if wheel.read("omnicaliber_worker/VERSION") != version.encode("ascii"):
+            raise ValueError("wheel has a different worker version")
         for name in ("LICENSE", "NOTICE"):
             expected = (ROOT / name).read_bytes()
             member = source.extractfile(f"{stem}/{name}")

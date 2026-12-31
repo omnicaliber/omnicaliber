@@ -624,7 +624,22 @@ fn diagnostic(index: &LineIndex, finding: &crate::server_context::LspFinding) ->
             .map(|href| CodeDescription { href }),
         source: Some(SERVER_NAME.to_owned()),
         message,
-        related_information: None,
+        related_information: finding.peer.as_ref().and_then(|(path, fragment)| {
+            let uri = reqwest::Url::from_file_path(path)
+                .ok()?
+                .as_str()
+                .parse()
+                .ok()?;
+            let mut range =
+                LineIndex::new(&fragment.context, index.encoding).range(&fragment.context_span);
+            let offset = as_u32(fragment.line.saturating_sub(1));
+            range.start.line += offset;
+            range.end.line += offset;
+            Some(vec![lsp_types::DiagnosticRelatedInformation {
+                location: lsp_types::Location { uri, range },
+                message: finding.message.clone(),
+            }])
+        }),
         tags: None,
         data: None,
     }

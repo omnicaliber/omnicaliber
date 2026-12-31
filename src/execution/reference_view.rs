@@ -231,6 +231,8 @@ mod native {
             return Err(error.into());
         }
         let input = CollectInput {
+            markdown_tree: None,
+            cache_source: None,
             native_reference: true,
             view: Some(view),
             set: "reference",

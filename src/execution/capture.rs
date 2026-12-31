@@ -385,7 +385,7 @@ pub(super) fn append(
     unread(artifact, document.source(), &report.unread);
     let fragments = Fragments::new(document.source());
     errors_in(artifact, &fragments, report.errors);
-    capture_findings(artifact, &fragments, document, report.findings);
+    capture_findings(artifact, &fragments, document, report.findings, None);
 }
 
 fn capture_findings(
@@ -393,11 +393,20 @@ fn capture_findings(
     fragments: &Fragments<'_>,
     document: &(impl TextSource + ?Sized),
     findings: impl IntoIterator<Item = Finding>,
+    peer: Option<(&str, &str)>,
 ) {
     for finding in findings {
         let severity = artifact.finding_policy().severity(&finding.rule_id);
         match diagnostic_from(fragments, document, &finding, severity) {
-            Ok(diagnostic) => artifact.push_finding(&finding.rule_id, diagnostic),
+            Ok(mut diagnostic) => {
+                if let Some((path, source)) = peer {
+                    for fragment in diagnostic.fragments_mut() {
+                        fragment.path = Some(path.to_owned());
+                        source.clone_into(&mut fragment.source);
+                    }
+                }
+                artifact.push_finding(&finding.rule_id, diagnostic);
+            }
             Err(message) => artifact.fail(super::run_results::Failure::rule(
                 finding.rule_id.clone(),
                 message,
@@ -572,6 +581,36 @@ impl<'a> CheckSink<'a> {
         true
     }
 
+    pub(super) fn peer_findings(
+        &mut self,
+        rule: &str,
+        peer: &super::linked_source::LinkedFile,
+        display: &str,
+        findings: Vec<Finding>,
+    ) -> bool {
+        let failures = self.artifact.failures().len();
+        let batch = super::rule_executor::bind_identity(
+            crate::rules::CheckResult {
+                findings,
+                ..Default::default()
+            },
+            rule,
+        );
+        for error in batch.errors {
+            self.error(error);
+        }
+        let document = super::linked_source::Text::new(&peer.text);
+        let fragments = Fragments::new(&peer.text);
+        capture_findings(
+            self.artifact,
+            &fragments,
+            &document,
+            batch.findings,
+            Some((display, &peer.path)),
+        );
+        self.artifact.failures().len() == failures
+    }
+
     pub(crate) fn findings(&mut self, findings: impl IntoIterator<Item = Finding>) {
         let findings = findings.into_iter().map(|mut finding| {
             if let Some(address) = self.address {
@@ -579,7 +618,13 @@ impl<'a> CheckSink<'a> {
             }
             finding
         });
-        capture_findings(self.artifact, &self.fragments, self.document, findings);
+        capture_findings(
+            self.artifact,
+            &self.fragments,
+            self.document,
+            findings,
+            None,
+        );
     }
     pub(crate) fn error(&mut self, mut error: super::ExecutionError) {
         if error.context.is_none()

@@ -7,7 +7,7 @@ description: Write a project rule as a JavaScript worker and run it with the CLI
 The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
 [Install the CLI](/how-to/install/) shows how to
 install it.
-Rust and Node 24.12 or later are also necessary.
+Use Node.js 24.12 or later and npm. Only the source build needs Rust.
 
 Version 0.8.0 supports the optional `guidance` field in worker manifests.
 Version 0.7.0 rejects the manifest if it contains this field.
@@ -22,6 +22,28 @@ package reads the requests and writes the findings. This example rule finds each
 `TODO` in the prose of a document.
 
 You can also [create a TypeScript plugin with Cookiecutter](/how-to/plugin-template/).
+
+## Install the worker without a clone
+
+From your project directory, install the archive for the installed CLI.
+
+```sh
+version=$(omnicaliber --version | cut -d' ' -f2)
+npm install "https://github.com/omnicaliber/omnicaliber/releases/download/v$version/omnicaliber-worker-$version.tgz"
+npm ls omnicaliber-worker
+```
+
+Compare the installed version with `omnicaliber --version`.
+Skip step 1 below. In each example, replace `'omnicaliber-javascript/worker'` with `'omnicaliber-worker'`.
+For example, start `no-todo.mjs` with this import.
+
+```js
+import { documentRule, Worker } from 'omnicaliber-worker';
+```
+
+The CLI starts Node with the manifest command.
+[Run the rule](#run-the-rule) through the CLI so the worker receives a document.
+For a TypeScript example, [test the owner rule](https://github.com/omnicaliber/omnicaliber/blob/main/javascript/README.md#install-a-process-worker).
 
 ## Write the rule
 
@@ -220,6 +242,36 @@ Each range includes the comment delimiters. Count positions in UTF-16 code units
 A value of `undefined` means the parser does not support the format.
 Check `document.commentErrors` before you assume the parser found every comment.
 
+### Check Markdown headings
+
+Set `"requires": ["source", "markdown_tree@1"]` in the rule manifest.
+Replace `noTodo` in the first example with this function.
+It reports the first `TODO` in each heading directly under the document root.
+
+```js
+function* noTodo(document) {
+  for (const node of document.markdownTree) {
+    if (node.kind !== 'heading' || node.parent !== 0) continue;
+    const heading = document.source.slice(node.start, node.end);
+    const offset = heading.indexOf('TODO');
+    if (offset >= 0) {
+      const start = node.start + offset;
+      yield document.sourceFinding(start, start + 4, 'Resolve the TODO.');
+    }
+  }
+}
+```
+
+The first node in `document.markdownTree` is the document root.
+Each other node has a `parent` index into the same sequence.
+For example, `# TODO` has parent index zero.
+The heading in `> # TODO` has a block quote as its parent, so the rule skips it.
+
+The range starts at `start` and excludes `end`.
+Both positions count UTF-16 code units in `document.source`.
+For a file-set rule, put the same requirements on the set.
+Read `member.markdownTree` when you collect facts.
+
 ## Convert a regex match to bytes
 
 If you build a protocol message yourself, use `LocatedText` on the exact string
@@ -383,9 +435,16 @@ Each rule selects `"sets": {"manifests": {"view": "tools"}}`.
 Run `omnicaliber plugin preview-view tools manifests` to inspect dependency values and byte ranges before writing a comparison.
 See the [three-role example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#inspect-a-collector-before-writing-a-comparison) for different file lists.
 
+To use the same collection in a later check, call `declareDependencies({})` in the collector.
+Do this only if the collector reads no external inputs.
+Include helper files in `implementation_files` for the provider.
+If the collector reads a registry, give its revision instead.
+The CLI calls the collector again for each check in that case.
+See [semantic view cache results](/reference/command-line/#semantic-view-cache-results).
+
 ### Compare values in declarations
 
-Use CLI 0.23.0 and the matching worker package.
+Use CLI 0.24.0 and the matching worker package.
 Set `"requires": ["declarations"]` on each file set that needs declarations.
 Read `member.declarations` during `collect`.
 Use `member.declarationFact(part.evidence, value)` to attach the location of a literal to a fact.
@@ -394,8 +453,31 @@ The [array and tuple example](https://github.com/omnicaliber/omnicaliber/blob/ma
 compares TypeScript and Python labels.
 Change only the Python label. The finding points to the TypeScript label and quotes the Python label.
 
-A single declaration does not guarantee that a collection keeps its original contents.
-See [changes after initialization](/how-to/sync-values/#check-for-changes-after-initialization) for writes the linter can miss.
+### Check for changes to a collection
+
+Read all declarations for the name in source order.
+In JavaScript, TypeScript and TSX, this module gives you two declarations for `MENU`.
+
+```js
+const MENU = ["Home"];
+const menu = MENU;
+menu.push("News");
+```
+
+In TypeScript and TSX, the initializer gives you `"Home"` as a literal part.
+In plain JavaScript, the array is `not-evaluable` and has no literal parts.
+
+In all three languages, the second value is `not-evaluable` with reason `possible mutating call`.
+Keep findings from the initializer and report an incomplete check if you need the final menu.
+A copy such as `const menu = [...MENU]` breaks the link.
+
+Replace the second line with `const [menu] = [MENU]`.
+The reader misses the alias and gives you only the initializer for `MENU`.
+It also skips writes inside functions, even when the module calls them directly.
+
+A passing check can miss entries the program adds later.
+Test the assembled menu after setup if you need every entry.
+See [changes after initialization](/how-to/sync-values/#check-for-changes-after-initialization) for registry examples.
 
 ## Read shared data one time
 

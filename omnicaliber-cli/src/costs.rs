@@ -9,13 +9,20 @@ use std::{collections::BTreeMap, fmt::Write};
 
 #[derive(Default)]
 pub(super) struct SuitePlan {
+    pub cases: Vec<String>,
     pub workers: BTreeMap<String, usize>,
     pub rounds: Vec<(usize, bool)>,
     pub failed: bool,
 }
 
 impl SuitePlan {
-    pub(super) fn round_estimates(&self, report: &Report) -> Value {
+    pub(super) fn write_estimates(&self, output: &mut Value, report: &Report) -> bool {
+        output["cases"] = json!(self.cases);
+        output["rounds"] = self.round_estimates(report);
+        plan(output, report, &self.workers, self.failed)
+    }
+
+    fn round_estimates(&self, report: &Report) -> Value {
         let mut start = 0;
         let mut rows = Vec::new();
         for (index, &(end, failed)) in self.rounds.iter().enumerate() {

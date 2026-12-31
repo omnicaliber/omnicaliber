@@ -183,6 +183,22 @@ model CacheReply {
   result: CacheResult;
 }
 
+/** Complete preorder for `markdown_tree@1`. Indexes belong to the request snapshot. */
+model MarkdownNode {
+  kind: "document" | "table" | "table_head" | "table_row" | "table_cell"
+      | "paragraph" | "heading" | "block_quote" | "list" | "item"
+      | "fenced_code" | "indented_code" | "html_block" | "footnote_definition"
+      | "emphasis" | "strong" | "link" | "image" | "text" | "inline_code"
+      | "html" | "inline_html" | "footnote_reference" | "soft_break"
+      | "hard_break" | "thematic_break";
+  span: Span;
+  @minValue(0)
+  parent?: integer;
+  @minValue(1)
+  @maxValue(6)
+  level?: integer;
+}
+
 /**
  * Run rules on one document. The worker writes one response for each entry of
  * `checks`, in order, as soon as that rule finishes. The host can then keep the
@@ -204,6 +220,9 @@ model CheckRequest extends Request {
    * names the file. Symbolic links aren't resolved. Absent for standard input.
    */
   path?: string;
+
+  /** Present with source when the manifest requests `markdown_tree@1`. */
+  markdown_tree?: MarkdownNode[];
 
   snapshot: Snapshot;
 
@@ -240,6 +259,9 @@ model CollectRequest extends ExportRequest {
 
   /** The file's path, relative to `root` and separated by `/`. */
   path: string;
+
+  /** Present with source when the manifest requests `markdown_tree@1`. */
+  markdown_tree?: MarkdownNode[];
 
   snapshot: Snapshot;
 

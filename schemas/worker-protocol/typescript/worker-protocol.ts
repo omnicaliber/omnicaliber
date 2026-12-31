@@ -37,6 +37,10 @@ export type CheckRequest = Request & {
    * names the file. Symbolic links aren't resolved. Absent for standard input.
    */
   path?: string;
+  /**
+   * Present with source when the manifest requests `markdown_tree@1`.
+   */
+  markdown_tree?: MarkdownNode[];
   snapshot: Snapshot;
   prose?: Prose;
   /**
@@ -67,6 +71,10 @@ export type CollectRequest = ExportRequest & {
    * The file's path, relative to `root` and separated by `/`.
    */
   path: string;
+  /**
+   * Present with source when the manifest requests `markdown_tree@1`.
+   */
+  markdown_tree?: MarkdownNode[];
   snapshot: Snapshot;
   prose?: Prose;
   /**
@@ -302,6 +310,38 @@ export interface CacheResult {
 export interface CacheReply {
   id: string;
   result: CacheResult;
+}
+export interface MarkdownNode {
+  kind:
+    | 'document'
+    | 'table'
+    | 'table_head'
+    | 'table_row'
+    | 'table_cell'
+    | 'paragraph'
+    | 'heading'
+    | 'block_quote'
+    | 'list'
+    | 'item'
+    | 'fenced_code'
+    | 'indented_code'
+    | 'html_block'
+    | 'footnote_definition'
+    | 'emphasis'
+    | 'strong'
+    | 'link'
+    | 'image'
+    | 'text'
+    | 'inline_code'
+    | 'html'
+    | 'inline_html'
+    | 'footnote_reference'
+    | 'soft_break'
+    | 'hard_break'
+    | 'thematic_break';
+  span: Span;
+  parent?: number;
+  level?: number;
 }
 export interface DocumentComments {
   supported: boolean;

@@ -194,6 +194,12 @@ mod tests {
         );
         check(
             CheckRequest {
+                markdown_tree: vec![MarkdownNode {
+                    kind: MarkdownNodeKind::Document,
+                    span: Span { start: 0, end: 5 },
+                    parent: None,
+                    level: None,
+                }],
                 comment_spans: None,
                 cache_enabled: None,
                 cache_reply: None,
@@ -326,6 +332,12 @@ mod tests {
         let snapshot: Snapshot = (&crate::artifacts::evidence::Snapshot::new(b"hello")).into();
         check(
             CollectRequest {
+                markdown_tree: vec![MarkdownNode {
+                    kind: MarkdownNodeKind::Document,
+                    span: Span { start: 0, end: 5 },
+                    parent: None,
+                    level: None,
+                }],
                 export: "example".into(),
                 operation: CollectRequestOperation::Collect,
                 options: options.clone(),

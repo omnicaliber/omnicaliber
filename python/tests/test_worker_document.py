@@ -54,6 +54,28 @@ def unframe(data):
 
 
 class DocumentTests(unittest.TestCase):
+    def test_markdown_tree(self):
+        root = {"kind": "document", "span": {"start": 0, "end": 7}}
+        text = {"kind": "text", "parent": 0, "span": {"start": 4, "end": 7}}
+        document = Document({"source": "🐝bad", "markdown_tree": [root, text]})
+        node = document.markdown_tree[1]
+        self.assertEqual(document.source[node.start : node.end], "bad")
+        self.assertEqual(
+            document.source_finding(node.start, node.end, "bad").location["span"],
+            text["span"],
+        )
+        self.assertIs(document.markdown_tree, document.markdown_tree)
+        with self.assertRaises(ValueError):
+            _ = Document({"source": ""}).markdown_tree
+        for nodes in (
+            [],
+            [text],
+            [root, dict(text, parent=1)],
+            [root, dict(text, span={"start": 1, "end": 7})],
+        ):
+            with self.assertRaises(ValueError):
+                _ = Document({"source": "🐝bad", "markdown_tree": nodes}).markdown_tree
+
     def test_comment_spans(self):
         source = "😀 /** x */ y"
         inputs = {
@@ -515,9 +537,9 @@ Worker("test", "1", {}).serve()
             worker.serve()
         self.assertEqual(json.loads(stdout.getvalue())["result"], {"findings": []})
 
-    def test_workers_run_on_python_3_10(self):
+    def test_worker_syntax_supports_python_3_10(self):
         # A project starts its workers with its own Python, which can be older than
-        # the one that the native package needs. The formatter targets the newer one.
+        # the one that the native package needs.
         for path in (PYTHON / "omnicaliber_worker").glob("*.py"):
             with self.subTest(path.name):
                 ast.parse(path.read_text(), feature_version=(3, 10))

@@ -1,5 +1,39 @@
 # JavaScript and TypeScript rule authoring
 
+## Install a process worker
+
+Use Node.js 24.12.0 or later and npm. Check `omnicaliber --version`.
+For a release that lists the worker archive, install it from GitHub.
+
+```sh
+version=$(omnicaliber --version | cut -d' ' -f2)
+npm install "https://github.com/omnicaliber/omnicaliber/releases/download/v$version/omnicaliber-worker-$version.tgz"
+```
+
+To test a worker, save these files from the matching tag in your project directory.
+
+- Save [owner.ts](examples/owner.ts) as `owner.mts` for TypeScript module support.
+  Replace `'../src/worker.ts'` with `'omnicaliber-worker'` in its import.
+- In [typescript-owner.json](../examples/plugins/typescript-owner.json),
+  set `command` to `["node", "./owner.mts"]`.
+- Keep the filenames of [typescript-owner-policy.json](../examples/plugins/typescript-owner-policy.json)
+  and [typescript-owner.cases.json](../examples/plugins/typescript-owner.cases.json).
+
+```sh
+omnicaliber plugin test-suite typescript-owner.cases.json
+```
+
+The CLI sends YAML and JSON documents to the worker. Check for an `ok` line
+for each case. If a method is missing, compare `npm ls omnicaliber-worker`
+with `omnicaliber --version`. Install the archive from the same release.
+Older releases may lack this asset.
+
+For Python 3.14 or later, use the [standalone Python package](../python/README.worker.md).
+Check `python -m pip show omnicaliber-worker` in the worker environment.
+For a uv script, align its dependency and run `uv lock --script worker.py`.
+
+## Work from source
+
 Use `src/index.ts` for synchronous rules over a native Markdown `Document`.
 Use `src/worker.ts` for process workers over a document's path, source, and prose, or
 over host-extracted facts. The worker

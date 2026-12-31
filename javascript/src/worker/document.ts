@@ -58,6 +58,14 @@ export interface CommentSpan {
   readonly contextComplete: boolean;
 }
 
+export interface MarkdownNode {
+  readonly kind: NonNullable<CheckRequest['markdown_tree']>[number]['kind'];
+  readonly start: number;
+  readonly end: number;
+  readonly parent: number | undefined;
+  readonly level: number | undefined;
+}
+
 /**
 The parts of a request that describe one file.
 */
@@ -68,6 +76,7 @@ export type DocumentInputs = Pick<
   | 'prose'
   | 'source'
   | 'comment_spans'
+  | 'markdown_tree'
   | 'front_matter'
   | 'data'
 >;
@@ -79,6 +88,7 @@ export class Document {
   readonly #request: DocumentInputs;
   readonly #located = new Map<'prose' | 'source', LocatedText>();
 
+  #tree: readonly MarkdownNode[] | undefined;
   #comments: readonly CommentSpan[] | undefined;
   #byPointer: Map<string, DataLocation> | undefined;
 
@@ -193,6 +203,38 @@ export class Document {
   */
   get source(): string {
     return required('source', this.#request.source);
+  }
+
+  /**
+  Nodes in preorder with UTF-16 source indexes.
+  */
+  get markdownTree(): readonly MarkdownNode[] {
+    const tree = required('markdown_tree@1', this.#request.markdown_tree);
+    if (tree[0]?.kind !== 'document' || tree[0].parent !== undefined) {
+      throw new Error('Expected a Markdown document root');
+    }
+    const text = this.#text('source');
+    this.#tree ??= Object.freeze(
+      tree.map(({ kind, span, parent, level }, index) => {
+        if (
+          index > 0 &&
+          (parent === undefined ||
+            !Number.isSafeInteger(parent) ||
+            parent < 0 ||
+            parent >= index)
+        ) {
+          throw new Error('Invalid Markdown parent');
+        }
+        return Object.freeze({
+          kind,
+          start: text.stringIndex(span.start),
+          end: text.stringIndex(span.end),
+          parent,
+          level,
+        });
+      }),
+    );
+    return this.#tree;
   }
 
   /**

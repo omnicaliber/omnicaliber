@@ -541,6 +541,10 @@ state. They shall group what happened under separate headings, in this order:
 - Not run: AI checks without a provider, files that no enabled check applies to,
   and files left unchecked by a cancelled run.
 
+For a browser finding, `path` names the file that supplies `span`, `utf16`,
+`line` and `column`. A comparison can cite a loaded peer even when the
+host checks only the active file.
+
 Each entry shall name its check when one is known, and its source line when the
 engine reports one. Selecting an entry with a location shall highlight its
 source. An entry that cites text in another loaded file shall show that text, up
@@ -802,6 +806,12 @@ be asynchronous in TypeScript.
 - `Document` shall have the path, root, prose, source, and frontmatter of the
   [request](rules.md#document-rules). Reading an input that the manifest doesn't
   require shall raise an error that names the missing requirement.
+- With `source` and `markdown_tree@1`, documents and file-set members shall
+  expose the [Markdown tree](rules.md#markdown-tree-input) as
+  `markdown_tree` in Python and `markdownTree` in TypeScript. Each immutable
+  node has `kind`, `parent`, `level`, `start` and `end`. Missing parent or level
+  is `None` or `undefined`. The SDK shall convert byte offsets to Python
+  character indexes or UTF-16 indexes once per document on first access.
 - With `source` and `comment_spans`, Python's `document.comment_spans` and
   TypeScript's `document.commentSpans` shall give ordered, immutable comment
   ranges. Unsupported formats return `None` or `undefined`. Each range has

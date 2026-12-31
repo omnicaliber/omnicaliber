@@ -1,0 +1,19 @@
+{
+  "rules": {
+    "omnicaliber/name-sets": {
+      "severity": "warning",
+      "options": {
+        "comparisons": [
+          {
+            "left": { "file": "examples/api-policy/api.md", "select": { "pattern": "GET (/[a-z]+)" } },
+            "relation": "equal",
+            "right": { "file": "examples/api-policy/app.ts", "select": { "pattern": "get\\('(/[a-z]+)'" } }
+          }
+        ]
+      }
+    }
+  },
+  "overrides": [
+    { "files": ["*.ts"], "rules": { "omnicaliber/name-sets": { "severity": "error" } } }
+  ]
+}

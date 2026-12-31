@@ -75,9 +75,13 @@ fn loaded_name_sets_only_defer_to_explicitly_checked_peers() -> Result<(), Strin
         "relation":"equal",
         "right":{"file":"r.py","select":{"pattern":"(beta)"}}
     }]}}}}"#;
-    let mut input = options("r.md", &[("r.py", "beta = 1")]);
+    let mut input = options("r.md", &[("r.py", "# 😀\nbeta = 1")]);
     let single = lint_json("", config, &input)?;
     assert_eq!(checks(&single), ["missing-name"], "{single}");
+    let finding = &single["findings"][0];
+    assert_eq!(finding["path"], "r.py");
+    assert_eq!(finding["line"], 2);
+    assert_eq!(finding["utf16"], serde_json::json!({"start":5,"end":9}));
     input.checked_peers.insert("r.py".into());
     let paired = lint_json("", config, &input)?;
     assert!(checks(&paired).is_empty(), "{paired}");

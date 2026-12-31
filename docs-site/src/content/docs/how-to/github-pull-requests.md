@@ -7,7 +7,7 @@ description: Run OmniCaliber on each pull request and show the findings as revie
 Use GitHub Actions to run the OmniCaliber command-line interface (CLI) on each pull request.
 You must have permission to add workflows to the repository.
 
-The examples can use an earlier version.
+Wait for publication before you use the version in a new tag.
 For your tag, use the [release notes](https://github.com/omnicaliber/omnicaliber/releases)
 to set `version` in both workflows.
 
@@ -31,7 +31,7 @@ jobs:
           persist-credentials: false
       - uses: omnicaliber/omnicaliber/github/setup@COMMIT
         with:
-          version: "0.23.0"
+          version: "0.24.0"
       - run: omnicaliber check .
 ```
 
@@ -81,7 +81,7 @@ The reporting action reads the CLI report and adds comments to new lines.
              persist-credentials: false
          - uses: omnicaliber/omnicaliber/github/setup@COMMIT
            with:
-             version: "0.23.0"
+             version: "0.24.0"
          - name: Check the files
            id: check
            run: |

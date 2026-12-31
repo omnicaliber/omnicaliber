@@ -195,6 +195,10 @@ Architecture: [ADR 0058](../decisions/0058-worker-plugins-in-the-main-run.md).
   named source shall send the same refresh as a change to a linked file.
 - A finding whose position is in a named source shall appear at the start of the
   checked document, with that file, line, and column in its message.
+  For a linked comparison, include the occurrence URI and range in
+  `relatedInformation`. Encode the range from the peer text the rule read,
+  including unsaved changes. A document diagnostic can only underline
+  text in the requested buffer.
 - Each check starts the [worker processes](rules.md#worker-processes) that it needs
   and ends them when it finishes. The server shall check at most four documents at
   once.

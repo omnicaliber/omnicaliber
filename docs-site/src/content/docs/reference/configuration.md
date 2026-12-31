@@ -207,6 +207,11 @@ To check runtime versions, configure [workflow pins](/reference/rules/#omnicalib
 Run `omnicaliber check .github/workflows` after you change a runtime version.
 Checking only the version file does not check the workflows.
 
+Each configured action must appear at least once across the YAML files you check.
+Set `"require_match": false` on a pin to allow a subset without that action.
+Each matching step still needs its input.
+For `actions/setup-node`, use `node-version` or point `node-version-file` at the configured single-version file.
+
 ## Excluded files
 
 The `exclude` array contains patterns for files and directories. The CLI does not

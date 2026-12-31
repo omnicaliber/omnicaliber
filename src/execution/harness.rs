@@ -57,6 +57,15 @@ fn member_errors(record: &FileSetRecord) -> impl Iterator<Item = (&str, &FileSet
     })
 }
 
+/// Stop assertions and the rules whose surviving findings can be assessed.
+#[derive(Default)]
+pub struct StopComparison {
+    /// Differences between expected and observed stops.
+    pub errors: Vec<String>,
+    /// Rules with a complete pairing, even if another rule failed.
+    pub matched_rules: BTreeSet<String>,
+}
+
 impl ExpectedStop {
     /// Check the scope before starting any workers.
     ///
@@ -118,64 +127,32 @@ impl ExpectedStop {
 
     /// Report unmatched expectations and interruptions, including errors outside the fixture.
     #[must_use]
-    pub fn compare(expected: &[Self], report: &RunReport, fixture: Option<&Path>) -> Vec<String> {
+    pub fn compare(
+        expected: &[Self],
+        report: &RunReport,
+        fixture: Option<&Path>,
+    ) -> StopComparison {
         if expected.is_empty() {
-            return Vec::new();
+            return StopComparison::default();
         }
         let mut errors = Vec::new();
         let mut actual = Vec::new();
-        for record in report.file_sets().iter().filter(|r| !r.failures.is_empty()) {
-            let rule = record.rule.as_str();
-            let mut collection = false;
-            for (name, member, reason) in member_errors(record) {
-                collection = true;
-                if member.collection_errors.is_empty() {
-                    errors.push(format!(
-                        "unexpected {rule} set {name} member {}: {reason}",
-                        member.path
-                    ));
-                }
-                for reason in &member.collection_errors {
-                    actual.push(Interruption {
-                        rule,
-                        status: StopStatus::Incomplete,
-                        reason,
-                        member: Some((name, member_path(Path::new(&member.path)))),
-                        target: None,
-                    });
-                }
-            }
-            // The report summarizes all collection gaps in one failure.
-            if record.failures.len() != usize::from(collection) + record.comparison_errors.len()
-                || (!collection && record.sets.values().any(|set| !set.complete))
-            {
-                errors.push(format!(
-                    "unexpected {rule} failures: {}",
-                    record.failures.join("; ")
-                ));
-            }
-            for reason in &record.comparison_errors {
-                actual.push(Interruption {
-                    rule,
-                    status: StopStatus::Incomplete,
-                    reason,
-                    member: None,
-                    target: None,
-                });
-            }
-        }
+        let mut matched_rules: BTreeSet<_> =
+            expected.iter().map(|stop| stop.rule.clone()).collect();
+        collect_sets(report, &mut actual, &mut errors, &mut matched_rules);
         for file in report.artifacts().iter().filter(|f| !f.is_complete()) {
             let start = actual.len();
             if fixture == Some(Path::new(file.path())) {
-                collect_file(file, &mut actual, &mut errors);
+                collect_file(file, &mut actual, &mut errors, &mut matched_rules);
             } else if !file.failures().is_empty() || !file.outcomes().is_empty() {
                 errors.push(format!(
                     "unexpected failure outside fixture: {}",
                     file.path()
                 ));
             }
-            for input in file.inputs().values().flat_map(|m| m.values()) {
-                if let Some(reason) = &input.error {
+            for (rule, inputs) in file.inputs() {
+                for reason in inputs.values().filter_map(|input| input.error.as_ref()) {
+                    matched_rules.remove(rule);
                     errors.push(format!("unexpected input error: {reason}"));
                 }
             }
@@ -190,6 +167,7 @@ impl ExpectedStop {
                         .iter()
                         .any(|r| &r.rule == id && !r.failures.is_empty())
                 {
+                    matched_rules.remove(id.as_str());
                     errors.push(format!("unexpected unfinished {id} on {}", file.path()));
                 }
             }
@@ -197,20 +175,25 @@ impl ExpectedStop {
         let mut owners = vec![None; actual.len()];
         for (index, stop) in expected.iter().enumerate() {
             if !assign(index, &mut owners, |i, j| expected[i].accepts(&actual[j])) {
+                matched_rules.remove(&stop.rule);
                 errors.push(stop.description());
             }
         }
         if !errors.is_empty() || owners.contains(&None) {
             for (stop, owner) in actual.iter().zip(owners) {
                 if owner.is_none() {
+                    matched_rules.remove(stop.rule);
                     errors.push(format!("unexpected stop: {stop}"));
-                } else if stop.status == StopStatus::Incomplete {
-                    errors.push(stop.to_string());
+                } else {
+                    errors.push(format!("matched stop: {stop}"));
                 }
             }
             errors.push(format!("run completion: {:?}", report.completion()));
         }
-        errors
+        StopComparison {
+            errors,
+            matched_rules,
+        }
     }
 }
 
@@ -236,10 +219,61 @@ impl std::fmt::Display for Interruption<'_> {
     }
 }
 
+fn collect_sets<'a>(
+    report: &'a RunReport,
+    actual: &mut Vec<Interruption<'a>>,
+    errors: &mut Vec<String>,
+    matched_rules: &mut BTreeSet<String>,
+) {
+    for record in report.file_sets().iter().filter(|r| !r.failures.is_empty()) {
+        let rule = record.rule.as_str();
+        let mut collection = false;
+        for (name, member, reason) in member_errors(record) {
+            collection = true;
+            if member.collection_errors.is_empty() {
+                matched_rules.remove(rule);
+                errors.push(format!(
+                    "unexpected {rule} set {name} member {}: {reason}",
+                    member.path
+                ));
+            }
+            for reason in &member.collection_errors {
+                actual.push(Interruption {
+                    rule,
+                    status: StopStatus::Incomplete,
+                    reason,
+                    member: Some((name, member_path(Path::new(&member.path)))),
+                    target: None,
+                });
+            }
+        }
+        // The report summarizes all collection gaps in one failure.
+        if record.failures.len() != usize::from(collection) + record.comparison_errors.len()
+            || (!collection && record.sets.values().any(|set| !set.complete))
+        {
+            matched_rules.remove(rule);
+            errors.push(format!(
+                "unexpected {rule} failures: {}",
+                record.failures.join("; ")
+            ));
+        }
+        for reason in &record.comparison_errors {
+            actual.push(Interruption {
+                rule,
+                status: StopStatus::Incomplete,
+                reason,
+                member: None,
+                target: None,
+            });
+        }
+    }
+}
+
 fn collect_file<'a>(
     file: &'a ArtifactReport,
     actual: &mut Vec<Interruption<'a>>,
     errors: &mut Vec<String>,
+    matched_rules: &mut BTreeSet<String>,
 ) {
     let status = |value| match value {
         OutcomeStatus::Failed => StopStatus::Failed,
@@ -277,6 +311,9 @@ fn collect_file<'a>(
                 target: None,
             });
         } else {
+            if let Some(rule) = failure.rule_id() {
+                matched_rules.remove(rule.as_str());
+            }
             errors.push(format!(
                 "unexpected {}: {}",
                 failure.subject, failure.message
@@ -997,13 +1034,13 @@ impl Suite {
         let outcome = run.check(|_, _| Ok(())).await?;
         *evaluation = require_complete(&outcome.report).err();
         if let Some(stop) = &case.stop {
-            let errors = ExpectedStop::compare(
+            let comparison = ExpectedStop::compare(
                 std::slice::from_ref(stop),
                 &outcome.report,
                 case.files.is_none().then_some(fixtures[0].path.as_path()),
             );
-            if !errors.is_empty() {
-                return Err(errors.join("; "));
+            if !comparison.errors.is_empty() {
+                return Err(comparison.errors.join("; "));
             }
             if let Some(detail) = evaluation {
                 *detail = format!("expected stop: {detail}");
@@ -1416,4 +1453,62 @@ async fn local_cases_read_the_inventory_once_per_suite_run() -> Result<(), Strin
         assert_eq!(INVENTORY_READS.get() - before, 1, "{root}");
     }
     Ok(())
+}
+
+#[test]
+fn an_unread_member_prevents_assessing_a_matched_collection_stop() {
+    use crate::execution::run_results::FileSetMembers;
+    let rule = crate::rule_id::RuleId::from_static("test/actions");
+    let stop = ExpectedStop {
+        rule: rule.to_string(),
+        status: StopStatus::Incomplete,
+        set: Some("jobs".into()),
+        member: Some("a.yml".into()),
+        reason_contains: "no version".into(),
+        input: None,
+        target: None,
+    };
+    let member = |path: &str, error: &str, returned: bool| FileSetMember {
+        collection: None,
+        path: path.into(),
+        snapshot: None,
+        error: Some(error.into()),
+        collection_errors: if returned {
+            vec![error.into()]
+        } else {
+            Vec::new()
+        },
+    };
+    let jobs = FileSetMembers {
+        files: vec!["*.yml".into()],
+        exclude: vec![],
+        complete: false,
+        members: vec![
+            member("a.yml", "no version", true),
+            member("b.yml", "unreadable", false),
+        ],
+        unlisted: vec![],
+    };
+    let report = RunReport::of_file_sets(
+        vec![FileSetRecord {
+            rule,
+            identity: "actions".into(),
+            comparison: None,
+            comparison_errors: vec![],
+            withheld: 0,
+            suppressed: 0,
+            worker_targets: None,
+            sets: [("jobs".into(), jobs)].into(),
+            failures: vec!["incomplete collection".into()],
+        }],
+        false,
+    );
+    let comparison = ExpectedStop::compare(&[stop], &report, None);
+    assert!(
+        comparison
+            .errors
+            .iter()
+            .any(|error| error.contains("unreadable"))
+    );
+    assert!(comparison.matched_rules.is_empty());
 }

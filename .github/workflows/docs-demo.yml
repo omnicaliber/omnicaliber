@@ -22,6 +22,8 @@ jobs:
   docs-demo:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      verified: ${{ steps.guides.outputs.verified }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,6 +71,28 @@ jobs:
           cp -R playground/dist docs-site/dist/playground
           mkdir docs-site/dist/schemas
           cp schemas/omnicaliber.schema.json docs-site/dist/schemas/
+      - name: Check published examples before deployment
+        id: guides
+        if: >-
+          github.event_name != 'pull_request' &&
+          github.ref == 'refs/heads/main' &&
+          github.repository == 'omnicaliber/omnicaliber' &&
+          !github.event.repository.private
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "Skipping deployment from an older revision."
+            exit 0
+          fi
+          result=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | @json' |
+            python3 scripts/check_release_docs.py)
+          echo "$result"
+          if [[ "$result" == verified ]]; then
+            echo "verified=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
@@ -79,6 +103,7 @@ jobs:
   # while it is still private skip deployment.
   deploy:
     if: >-
+      needs.docs-demo.outputs.verified == 'true' &&
       github.event_name != 'pull_request' &&
       github.ref == 'refs/heads/main' &&
       github.repository == 'omnicaliber/omnicaliber' &&

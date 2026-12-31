@@ -204,7 +204,7 @@ async fn rounds_keep_only_priced_subtotals_when_localization_is_unpriced() {
     fs::write(
         root.join("suite.json"),
         json!({"config":"policy.json","cases":[{
-            "name":"phone","path":"offer.md","files":[
+            "name":"phone","check":["offer.md"],"files":[
                 {"path":"offer.md","text":"Phone support runs all day."},
                 {"path":"support.txt","text":"Phone lines are open 24/7."}],
             "rules":[ID],"expect":[{"rule":ID,"lines":[]}]

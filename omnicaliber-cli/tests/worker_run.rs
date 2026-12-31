@@ -67,6 +67,9 @@ impl Project {
                 "protocol": 2, "id": "team", "version": "1.0.0",
                 "command": ["python3", "./worker.py"],
                 "rules": {
+                    "tree": {"requires": ["source", "markdown_tree@1"], "options_schema": options},
+                    "outline": {"requires": ["source", "markdown_tree@1"], "options_schema": options},
+                    "pages": {"sets":{"pages":{"requires":["source","markdown_tree@1"]}}, "options_schema":options},
                     "vendor": {"requires": ["source", "comment_spans"], "options_schema": options},
                     "code": {"requires": ["source"], "options_schema": options},
                     "count": {"requires": ["source"], "options_schema": options},
@@ -1885,7 +1888,7 @@ async fn project_policy_compares_a_new_fixture_with_existing_files() {
         })
         .to_string(),
     );
-    let mut cases = json!([{"name":"dash","path":"a.md","files":[{"path":"a.md","text":"a — b"}],
+    let mut cases = json!([{"name":"dash","check":["a.md"],"files":[{"path":"a.md","text":"a — b"}],
         "expect":[{"rule":dash,"lines":[1]}]}]);
     assert!(
         project
@@ -1900,7 +1903,7 @@ async fn project_policy_compares_a_new_fixture_with_existing_files() {
 
     let mut config: Value = serde_json::from_str(&project.read("omnicaliber.json")).unwrap();
     config["overrides"] = json!([{"files":["a.md"],"rules":{(rule):{"enabled":false}}}]);
-    let scoped = json!([{"name":"off","path":"a.md","rules":[rule],
+    let scoped = json!([{"name":"off","check":["a.md"],"rules":[rule],
         "files":[{"path":"a.md","text":"ok"},{"path":"other/b.md","text":"ok"}],
         "expect":[{"rule":rule,"disabled":true}]}]);
     for base_enabled in [true, false] {
@@ -1937,7 +1940,18 @@ async fn project_policy_reports_one_budget_even_after_worker_failure() {
                 &["--budget", "budget.json5", "--plan"],
             )
             .await;
+        let short = project
+            .policy_with_args(
+                cases.clone(),
+                status,
+                &["--budget", "budget.json5", "--plan", "--summary"],
+            )
+            .await;
         if status == 2 {
+            assert!(
+                short.contains("requests and cost unknown") && short.contains("INCOMPLETE"),
+                "{short}"
+            );
             assert!(preview.contains("requests and cost unknown"), "{preview}");
         } else {
             assert!(preview.contains("0 requests estimated at $0"), "{preview}");
@@ -2110,7 +2124,7 @@ async fn saved_document_checks_follow_baseline_paths() {
 }
 
 #[tokio::test]
-async fn project_policy_reports_names_at_the_same_anchor() {
+async fn project_policy_reports_names_at_their_occurrences() {
     let rule = "omnicaliber/name-sets";
     let project = Project::new(
         &json!({"rules":{(rule):{"options":{"comparisons":[{
@@ -2128,7 +2142,7 @@ async fn project_policy_reports_names_at_the_same_anchor() {
         "expect":[{"rule":rule,"lines":[3]}]}]);
     let errors = project.policy(cases.clone(), 1).await;
     for detail in [
-        "expected lines [3], actual [1, 1, 3]",
+        "expected lines [3], actual [3, 3, 4]",
         "\"extra\" is missing",
         "registry.py:3:",
         "\"other\" is missing",
@@ -2136,7 +2150,7 @@ async fn project_policy_reports_names_at_the_same_anchor() {
     ] {
         assert!(errors.contains(detail), "{errors}");
     }
-    cases[0]["expect"][0]["lines"] = json!([1, 1, 3]);
+    cases[0]["expect"][0]["lines"] = json!([3, 3, 4]);
     assert_eq!(project.policy(cases, 0).await, "");
 }
 
@@ -2260,6 +2274,7 @@ async fn project_policy_rejects_disabled_skipped_and_unknown_scope_claims() {
     let errors = project
         .policy(json!([case("off.md", dash), case("skip.json", dash)]), 1)
         .await;
+    assert_eq!(errors.matches(r#""disabled": true"#).count(), 1, "{errors}");
     for path in ["off.md", "skip.json"] {
         assert!(
             errors.contains(&format!("expected out of scope for {path}")),
@@ -2431,6 +2446,104 @@ result['outcomes'] = [dict(input='terms',identity=f['identity'],target=f['headin
 }
 
 #[tokio::test]
+async fn project_policy_distinguishes_missing_peers_from_empty_results() {
+    let rule = "omnicaliber/name-sets";
+    let dash = "omnicaliber/no-em-dash";
+    let side = |file: &str| json!({"file":file,"select":{"pattern":"GET (/[ab])"}});
+    let project = Project::new(
+        &json!({"rules":{(dash):{},(rule):{"options":{"comparisons":[{
+            "left":side("specs/*.md"),"relation":"equal","right":side("app.ts")
+        }]}}}}),
+        FIND_NOTHING,
+    );
+    fs::create_dir(project.path().join("specs")).unwrap();
+    let mut cases = json!([{"name":"missing peer","path":"specs/a.md","text":"GET /a —",
+        "rules":[rule,dash],"expect":[{"rule":rule,"lines":[5]}]}]);
+    let log = project.policy(cases.clone(), 2).await;
+    assert_eq!(log.matches("INCOMPLETE ").count(), 1, "{log}");
+    assert!(
+        log.contains("app.ts")
+            && log.contains("UNASSESSED missing peer (specs/a.md): omnicaliber/name-sets"),
+        "{log}"
+    );
+    assert!(
+        !log.contains("FAIL ") && !log.contains("actual []"),
+        "{log}"
+    );
+
+    cases[0]["expect"] = json!([{"rule":rule,"lines":[5]}, {"rule":dash,"lines":[2]}]);
+    let log = project.policy(cases.clone(), 2).await;
+    assert_eq!(log.matches("FAIL ").count(), 1, "{log}");
+    assert!(
+        log.contains("expected lines [2], actual [1]") && log.contains("UNASSESSED"),
+        "{log}"
+    );
+    cases[0]["expect"] = json!([{"rule":dash,"lines":[1]}]);
+    cases[0]["stop"] = json!({"rule":rule,"status":"failed","reason_contains":"app.ts"});
+    assert!(
+        project
+            .policy(cases.clone(), 0)
+            .await
+            .contains("EXPECTED STOP")
+    );
+    cases[0]["stop"]["reason_contains"] = json!("wrong cause");
+    let log = project.policy(cases.clone(), 2).await;
+    assert!(
+        log.contains("wrong cause") && log.contains("INCOMPLETE"),
+        "{log}"
+    );
+
+    assert_eq!(log.matches("file does not exist").count(), 1, "{log}");
+    cases[0].as_object_mut().unwrap().remove("stop");
+    cases[0]["expect"] = json!([{"rule":rule,"lines":[5]}]);
+    project.write("app.ts", "GET /a");
+    let log = project.policy(cases.clone(), 1).await;
+    assert!(
+        log.contains("expected lines [5], actual []") && !log.contains("UNASSESSED"),
+        "{log}"
+    );
+
+    let partial = Project::new(
+        &json!({"rules":{(dash):{},(rule):{"options":{"comparisons":[
+            {"left":side("specs/*.md"),"relation":"equal","right":side("app.ts")},
+            {"left":side("specs/*.md"),"relation":"equal","right":side("other.ts")}
+        ]}}}}),
+        FIND_NOTHING,
+    );
+    fs::create_dir(partial.path().join("specs")).unwrap();
+    partial.write("other.ts", "no routes");
+    let log = partial.policy(cases, 2).await;
+    assert!(
+        log.contains("UNASSESSED") && log.contains("/a") && log.contains("other.ts"),
+        "{log}"
+    );
+}
+
+#[tokio::test]
+async fn project_policy_checks_survivors_of_a_matched_stop_beside_an_unexpected_stop() {
+    let rule = "omnicaliber/name-sets";
+    let project = Project::new(
+        &json!({"rules":{"team/check":{}, (rule):{"options":{"comparisons":[{
+            "left":{"file":"a.md","select":{"pattern":"(bad)"}}, "relation":"equal",
+            "right":{"file":"app.ts","select":{"pattern":"(bad)"}}
+        }]}}}}),
+        &format!("{FLAG_BAD}\nresult['errors'] = ['bad-header']"),
+    );
+    let cases = json!([{"name":"mixed","path":"a.md","text":"bad",
+        "stop":{"rule":"team/check","status":"failed","reason_contains":"bad-header"},
+        "expect":[{"rule":"team/check","lines":[2]},{"rule":rule,"lines":[5]}]}]);
+    let log = project.policy(cases, 2).await;
+    assert!(
+        log.contains("team/check: expected lines [2], actual [1]") && log.contains("bad word"),
+        "{log}"
+    );
+    assert!(
+        log.contains("UNASSESSED mixed (a.md): omnicaliber/name-sets"),
+        "{log}"
+    );
+}
+
+#[tokio::test]
 async fn project_policy_matches_both_empty_selectors() {
     let rule = "omnicaliber/name-sets";
     let side =
@@ -2442,7 +2555,7 @@ async fn project_policy_matches_both_empty_selectors() {
         FIND_NOTHING,
     );
     let stop = |reason: &str| json!({"rule":rule,"status":"failed","reason_contains":reason});
-    let cases = json!([{"name":"empty","path":"a.md","rules":[rule],
+    let cases = json!([{"name":"empty","check":["a.md"],"rules":[rule],
         "files":[{"path":"a.md","text":"other-hook"},{"path":"b.md","text":"other-hook"}],
         "stop":[stop("comparisons[0].right"),stop("comparisons[0].left")]}]);
     assert!(
@@ -2475,7 +2588,8 @@ async fn project_policy_matches_both_empty_selectors() {
     unexpected[0]["stop"].as_array_mut().unwrap().pop();
     let log = project.policy(unexpected, 2).await;
     assert!(
-        log.contains("INCOMPLETE") && log.contains(r#"stop.status = "failed""#),
+        log.contains("INCOMPLETE")
+            && log.contains("unexpected stop: actual omnicaliber/name-sets Failed"),
         "{log}"
     );
     let mut overlap = cases;
@@ -2518,4 +2632,93 @@ async fn project_policy_counts_worker_errors_and_still_checks_findings() {
             .await
             .contains("at least one assertion")
     );
+}
+
+#[test]
+fn markdown_tree_groups_only_requesting_rules() {
+    let project = Project::new(
+        &json!({"rules":{"team/tree":{}, "team/outline":{}, "team/code":{}}}),
+        r"
+source = r['source'].encode()
+if r['export'] == 'code':
+    assert 'markdown_tree' not in r
+    start = source.rindex(b'bad')
+    result = {'findings':[{'message':'plain','location':{'kind':'source','span':{'start':start,'end':start+3}}}]}
+else:
+    assert len(r['checks']) == 2
+    nodes = r['markdown_tree']
+    assert nodes[0]['kind'] == 'document' and nodes[1]['level'] == 2
+    assert {'item','inline_code','fenced_code','table_cell'} <= {n['kind'] for n in nodes}
+    excluded = []
+    found = []
+    for node in nodes:
+        skip = node['kind'] in ('block_quote','fenced_code','indented_code')
+        excluded.append(skip or ('parent' in node and excluded[node['parent']]))
+        span = node['span']
+        if not excluded[-1] and node['kind']=='text' and source[span['start']:span['end']] == b'bad':
+            found.append({'message':'outside','location':{'kind':'source','span':span}})
+    assert len(found)==1 and found[0]['location']['span']['start']==source.rindex(b'bad')
+    result = {'findings':found}
+",
+    );
+    project.write("page.md", "## 🐝\r\n\r\n> wrapped\r\nbad\r\n\r\n- ⛄ \x60bad\x60\r\n\r\n~~~\r\nbad\r\n~~~\r\n\r\n| A |\r\n|---|\r\n| bad |\r\n");
+    let run = project.json(&["page.md"]);
+    assert_eq!(run.code, Some(1), "{} {}", run.stderr, run.stdout);
+    assert_eq!(run.rules().len(), 3);
+    for (file, text) in [("broken.md", "---\n[bad\n---\nbad"), ("other.txt", "bad")] {
+        project.write(file, text);
+        let failed = project.json(&[file]);
+        assert_eq!(failed.code, Some(2), "{}", failed.stdout);
+        assert_eq!(failed.rules(), ["team/code"]);
+    }
+}
+
+#[test]
+fn markdown_tree_collection_marks_unavailable_members_incomplete() {
+    let project = Project::new(
+        &json!({"rules":{"team/pages":{"sets":{"pages":{"files":["*.md"]}}}}}),
+        r"
+if r['operation'] == 'collect':
+    assert r['markdown_tree'][1]['kind'] == 'heading'
+    result = {'facts':[]}
+else:
+    result = {'findings':[]}
+",
+    );
+    project.write("page.md", "# A");
+    let run = project.json(&["page.md"]);
+    assert_eq!(run.code, Some(0), "{} {}", run.stderr, run.stdout);
+    project.write("broken.md", "---\na: [");
+    let failed = project.json(&["page.md"]);
+    assert_eq!(failed.code, Some(2), "{}", failed.stdout);
+}
+
+#[test]
+fn markdown_tree_negotiation_requires_source_and_a_known_version() {
+    let project = Project::new(&json!({"rules":{"team/tree":{}}}), FIND_NOTHING);
+    project.write("page.md", "# Team");
+    let mut manifest: Value = serde_json::from_str(&project.read("plugin.json")).unwrap();
+    for requires in [
+        json!(["markdown_tree@1"]),
+        json!(["source", "markdown_tree@1", "data"]),
+        json!(["source", "markdown_tree@2"]),
+        json!(["source", "markdown_tree@1", "markdown_tree@1"]),
+    ] {
+        manifest["rules"]["tree"]["requires"] = requires;
+        project.write("plugin.json", &manifest.to_string());
+        let run = project.json(&["page.md"]);
+        assert_eq!(run.code, Some(2), "{}", run.stdout);
+        assert!(
+            run.stderr.contains("unsupported capability requirements"),
+            "{}",
+            run.stderr
+        );
+    }
+    manifest["rules"]["tree"]["requires"] = json!(["source", "markdown_tree@1"]);
+    manifest["rules"]["pages"]["sets"]["pages"]["requires"] =
+        json!(["source", "markdown_tree@1", "data"]);
+    project.write("plugin.json", &manifest.to_string());
+    let run = project.json(&["page.md"]);
+    assert_eq!(run.code, Some(2), "{}", run.stdout);
+    assert!(run.stderr.contains("sets.pages"), "{}", run.stderr);
 }

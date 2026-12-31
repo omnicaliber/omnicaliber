@@ -669,9 +669,13 @@ impl Host {
         // A set doesn't depend on the command's arguments, so each member keeps the
         // reader of its own extension.
         if self.named_format.is_some() {
-            let host = Self::new(self.configuration().clone(), self.programs())?
+            let mut host = Self::new(self.configuration().clone(), self.programs())?
                 .with_jobs(self.jobs)
                 .with_texts(self.texts());
+            host.extractors.views.clone_from(&self.extractors.views);
+            host.extractors
+                .diagnostics
+                .clone_from(&self.extractors.diagnostics);
             return Box::pin(host.run_file_sets(rules, options, cancel)).await;
         }
         let mut evaluations: Vec<_> = rules
@@ -978,8 +982,13 @@ impl Host {
             Some(Ok((view, errors))) => (Some(view), errors.as_slice()),
             Some(Err(error)) => return Err(error.clone()),
         };
-        let (fields, data) = parsed.get(self, inputs, path, source)?;
+        let (fields, data, markdown_tree) = parsed.get(self, inputs, path, source)?;
         let input = CollectInput {
+            markdown_tree,
+            cache_source: (unread.is_empty()
+                && failures.is_empty()
+                && projection.is_none_or(|(_, view)| view.errors.is_empty()))
+            .then_some(bytes),
             native_reference: false,
             view: job.view,
             declarations: projection.map(|(_, view)| view),
@@ -1011,7 +1020,7 @@ impl Host {
             evidence: serde_json::json!({
                 "dependencies": dependencies,
                 "views": {"source":inputs.source, "prose":inputs.prose, "data":inputs.data,
-                    "front_matter":inputs.front_matter,"references":inputs.references,"declarations":inputs.declarations},
+                    "markdown_tree":inputs.markdown_tree,"front_matter":inputs.front_matter,"references":inputs.references,"declarations":inputs.declarations},
                 "references": references.map(|r| crate::execution::identity::digest("reference-lookups", &serde_json::json!(r))),
                 "adapter": adapter,
                 "adapter_dependencies": if adapter && !inputs.declarations { facts.adapter_dependencies.as_ref() } else { None },

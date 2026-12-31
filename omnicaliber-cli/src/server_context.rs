@@ -217,6 +217,11 @@ pub(crate) struct LspFinding {
     pub(crate) message: String,
     /// Primary half-open UTF-8 byte span of the finding's evidence.
     pub(crate) span: std::ops::Range<usize>,
+    /// The occurrence and its original line context for navigation across files.
+    pub(crate) peer: Option<(
+        PathBuf,
+        Box<omnicaliber_core::execution::run_results::Fragment>,
+    )>,
     /// Model probability in `0.0..=1.0` for model-backed findings; `None` for
     /// deterministic checks. The server runs deterministic rules only, so this
     /// is `None` today; the field is kept for when the paid path is wired.
@@ -229,10 +234,19 @@ impl LspFinding {
     fn capture(
         finding: &omnicaliber_core::execution::run_results::Diagnostic,
         registry: &omnicaliber_core::rule_definition::Registry,
+        root: &std::path::Path,
     ) -> Self {
         let primary = finding.primary();
-        // A plugin rule can report a position in one of its named sources. The
-        // buffer has no such position, so name it in the message instead.
+        let peer = primary
+            .path
+            .as_ref()
+            .filter(|_| {
+                matches!(
+                    finding.producer,
+                    omnicaliber_core::execution::run_results::Producer::Builtin
+                )
+            })
+            .map(|path| (root.join(path), Box::new(primary.clone())));
         let (message, span) = match &primary.path {
             Some(path) => (
                 format!(
@@ -250,6 +264,7 @@ impl LspFinding {
                 .get(finding.rule_id.as_str())
                 .and_then(|rule| rule.metadata().documentation_url()),
             message,
+            peer,
             span,
             confidence: finding.confidence,
             fix: finding.fix.clone().map(|fix| LspFix {
@@ -430,7 +445,7 @@ pub(crate) async fn run_buffer_lint(request: BufferRequest<'_>) -> Result<Buffer
         .iter()
         .flat_map(ArtifactReport::findings)
         .filter(|finding| filter.includes(finding))
-        .map(|finding| LspFinding::capture(finding, &registry))
+        .map(|finding| LspFinding::capture(finding, &registry, workspace_root))
         .collect();
     Ok(BufferReport {
         findings,

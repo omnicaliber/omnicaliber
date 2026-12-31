@@ -1,0 +1,45 @@
+{
+  "config": "config.json",
+  "cases": [
+    {
+      "name": "matching routes",
+      "check": ["api.md", "app.ts"],
+      "files": [
+        { "path": "api.md", "text": "GET /users" },
+        { "path": "app.ts", "text": "app.get('/users', users);" }
+      ],
+      "expect": [
+        { "path": "api.md", "rule": "omnicaliber/name-sets", "lines": [] },
+        { "path": "app.ts", "rule": "omnicaliber/name-sets", "lines": [] }
+      ]
+    },
+    {
+      "name": "undocumented route",
+      "check": ["api.md", "app.ts"],
+      "files": [
+        { "path": "api.md", "text": "GET /users" },
+        { "path": "app.ts", "text": "app.get('/users', users);\napp.get('/teams', teams);" }
+      ],
+      "expect": [
+        { "path": "api.md", "rule": "omnicaliber/name-sets", "lines": [] },
+        {
+          "path": "app.ts",
+          "rule": "omnicaliber/name-sets",
+          "findings": [{ "line": 2, "severity": "error" }]
+        }
+      ]
+    },
+    {
+      "name": "document the route",
+      "check": ["api.md", "app.ts"],
+      "files": [
+        { "path": "api.md", "text": "GET /users\nGET /teams" },
+        { "path": "app.ts", "text": "app.get('/users', users);\napp.get('/teams', teams);" }
+      ],
+      "expect": [
+        { "path": "api.md", "rule": "omnicaliber/name-sets", "lines": [] },
+        { "path": "app.ts", "rule": "omnicaliber/name-sets", "lines": [] }
+      ]
+    }
+  ]
+}

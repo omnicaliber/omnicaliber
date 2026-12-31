@@ -121,6 +121,48 @@ are faster with JSON.
 A baseline recognizes a whole-file finding by its message. Leave out details that
 change with each edit, such as a line count.
 
+### Skip quoted Markdown
+
+Set `"requires": ["source", "markdown_tree@1"]` on a document rule or on
+one set of a file-set rule. This Python callback reports literal occurrences
+of `Graham` in text, including list items and table cells. It skips block
+quotes, fenced and indented code, and inline code. Each parent appears
+before its children, so one pass suffices.
+
+```python
+def check(document, options):
+    excluded = []
+    for node in document.markdown_tree:
+        inside = node.parent is not None and excluded[node.parent]
+        excluded.append(
+            inside or node.kind in {"block_quote", "fenced_code", "indented_code"}
+        )
+        if excluded[-1] or node.kind != "text":
+            continue
+        start = document.source.find("Graham", node.start, node.end)
+        while start != -1:
+            end = start + len("Graham")
+            yield document.source_finding(start, end, "Use the role instead of a name.")
+            start = document.source.find("Graham", end, node.end)
+```
+
+```markdown
+# Review
+
+> Ask
+Graham for help.
+
+- Ask `Graham` about the example.
+- Ask Graham for help.
+```
+
+Only the last item produces a finding. The line after `> Ask` continues the
+quote. Inline code has kind `inline_code`. For a table, follow `parent` to
+`table_cell` and then `table_head` or `table_row`. Track
+[heading ancestry](../../docs/requirements/rules.md#markdown-tree-input)
+separately. This check matches exact spelling within one text node.
+It misses names split by emphasis or written with character references.
+
 ### Skip comments when scanning source
 
 A rule can flag `Vendor` in a string or JSX text and allow it in a comment on
@@ -409,7 +451,8 @@ qualified identity is `plugin-id/export-name`.
 
 Document rules declare `options_schema` and list their inputs in `requires`.
 Choose from `prose`, `source`, `front_matter`, and `data`. With `source` you can
-also request [`comment_spans`](#skip-comments-when-scanning-source). Adapters declare
+also request [`comment_spans`](#skip-comments-when-scanning-source) or
+[`markdown_tree@1`](#skip-quoted-markdown). Adapters declare
 `provides: ["prose"]` and `options_schema`. Reporter entries are option schemas.
 Schemas use the host's JSON Schema validator; external references are not
 fetched. Unknown manifest fields and invalid schemas fail during loading.
@@ -525,11 +568,11 @@ A `check` request lists the rules to run in `checks: [{export, options}]`, and t
 worker writes one response for each, in order. Other requests have one `export` and
 its `options`.
 
-| Operation | Request data                                                                                                          | Result                                                       |
-| --------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `check`   | `root`, `path?`, `snapshot`, `prose?: {text, words}`, `source?`, `comment_spans?`, `front_matter?`, `data?`, `checks` | `findings: [{location, message, code?, fix?}]`               |
-| `adapt`   | original UTF-8 `source`, `snapshot`                                                                                   | echoed `snapshot`, `fragments: [{text, span: {start, end}}]` |
-| `report`  | completed `report`                                                                                                    | `text` string                                                |
+| Operation | Request data                                                                                                                            | Result                                                       |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `check`   | `root`, `path?`, `snapshot`, `prose?: {text, words}`, `source?`, `comment_spans?`, `markdown_tree?`, `front_matter?`, `data?`, `checks` | `findings: [{location, message, code?, fix?}]`               |
+| `adapt`   | original UTF-8 `source`, `snapshot`                                                                                                     | echoed `snapshot`, `fragments: [{text, span: {start, end}}]` |
+| `report`  | completed `report`                                                                                                                      | `text` string                                                |
 
 A `location` is `{"kind": "prose", "span": {start, end}}`, the same with `"source"`,
 or `{"kind": "file"}`. Spans are nonempty, half-open UTF-8 byte ranges. Python

@@ -14,6 +14,14 @@ use super::protocol::{Adapted, Checked, Finding};
 use serde_json::{Value, json};
 use std::path::Path;
 
+type DocumentViews<'a> = (
+    Option<&'a ProseView>,
+    Option<&'a protocol::FrontMatter>,
+    Option<&'a protocol::ParsedData>,
+    Option<&'a protocol::DocumentComments>,
+    Option<&'a [protocol::MarkdownNode]>,
+);
+
 pub(crate) struct WorkerResult<T> {
     pub findings: Vec<Result<T, String>>,
     pub dependencies: Option<protocol::DependencyDeclaration>,
@@ -241,21 +249,14 @@ impl Host {
         &self,
         rules: &[(&str, &Value)],
         (path, source): (&Path, &str),
-        (prose, front_matter, data, comments): (
-            Option<&ProseView>,
-            Option<&protocol::FrontMatter>,
-            Option<&protocol::ParsedData>,
-            Option<&protocol::DocumentComments>,
-        ),
+        inputs: DocumentViews<'_>,
         cancellation: &Cancellation,
         ground: impl Fn(&str, Finding) -> Result<T, String>,
     ) -> Vec<Result<WorkerResult<T>, String>> {
-        let results =
-            match self.document_request(rules, (path, source), prose, front_matter, data, comments)
-            {
-                Ok((worker, request)) => self.call_checks(worker, request, cancellation).await,
-                Err(error) => vec![Err(error); rules.len()],
-            };
+        let results = match self.document_request(rules, (path, source), inputs) {
+            Ok((worker, request)) => self.call_checks(worker, request, cancellation).await,
+            Err(error) => vec![Err(error); rules.len()],
+        };
         rules
             .iter()
             .zip(results)
@@ -303,10 +304,7 @@ impl Host {
         &self,
         rules: &[(&str, &Value)],
         (path, source): (&Path, &str),
-        prose: Option<&ProseView>,
-        front_matter: Option<&protocol::FrontMatter>,
-        data: Option<&protocol::ParsedData>,
-        comments: Option<&protocol::DocumentComments>,
+        (prose, front_matter, data, comments, tree): DocumentViews<'_>,
     ) -> Result<(&Worker, protocol::CheckRequest), String> {
         let (first, _) = rules.first().ok_or("no rules to check")?;
         let worker = self.plugins.rule_worker(first)?;
@@ -318,6 +316,7 @@ impl Host {
             worker,
             protocol::CheckRequest {
                 comment_spans: comments.cloned(),
+                markdown_tree: tree.unwrap_or_default().to_vec(),
                 cache_enabled: None,
                 cache_reply: None,
                 operation: protocol::CheckRequestOperation::Check,

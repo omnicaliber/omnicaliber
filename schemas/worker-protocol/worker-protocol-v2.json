@@ -473,6 +473,136 @@
         "result"
       ]
     },
+    "MarkdownNode": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "document"
+            },
+            {
+              "type": "string",
+              "const": "table"
+            },
+            {
+              "type": "string",
+              "const": "table_head"
+            },
+            {
+              "type": "string",
+              "const": "table_row"
+            },
+            {
+              "type": "string",
+              "const": "table_cell"
+            },
+            {
+              "type": "string",
+              "const": "paragraph"
+            },
+            {
+              "type": "string",
+              "const": "heading"
+            },
+            {
+              "type": "string",
+              "const": "block_quote"
+            },
+            {
+              "type": "string",
+              "const": "list"
+            },
+            {
+              "type": "string",
+              "const": "item"
+            },
+            {
+              "type": "string",
+              "const": "fenced_code"
+            },
+            {
+              "type": "string",
+              "const": "indented_code"
+            },
+            {
+              "type": "string",
+              "const": "html_block"
+            },
+            {
+              "type": "string",
+              "const": "footnote_definition"
+            },
+            {
+              "type": "string",
+              "const": "emphasis"
+            },
+            {
+              "type": "string",
+              "const": "strong"
+            },
+            {
+              "type": "string",
+              "const": "link"
+            },
+            {
+              "type": "string",
+              "const": "image"
+            },
+            {
+              "type": "string",
+              "const": "text"
+            },
+            {
+              "type": "string",
+              "const": "inline_code"
+            },
+            {
+              "type": "string",
+              "const": "html"
+            },
+            {
+              "type": "string",
+              "const": "inline_html"
+            },
+            {
+              "type": "string",
+              "const": "footnote_reference"
+            },
+            {
+              "type": "string",
+              "const": "soft_break"
+            },
+            {
+              "type": "string",
+              "const": "hard_break"
+            },
+            {
+              "type": "string",
+              "const": "thematic_break"
+            }
+          ]
+        },
+        "span": {
+          "$ref": "#/$defs/Span"
+        },
+        "parent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        }
+      },
+      "required": [
+        "kind",
+        "span"
+      ],
+      "description": "Complete preorder for `markdown_tree@1`. Indexes belong to the request snapshot."
+    },
     "CheckRequest": {
       "type": "object",
       "properties": {
@@ -495,6 +625,13 @@
         "path": {
           "type": "string",
           "description": "The checked file's path, relative to `root` and separated by `/`. It's\nabsolute when the file is outside `root`, so joining it to `root` always\nnames the file. Symbolic links aren't resolved. Absent for standard input."
+        },
+        "markdown_tree": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MarkdownNode"
+          },
+          "description": "Present with source when the manifest requests `markdown_tree@1`."
         },
         "snapshot": {
           "$ref": "#/$defs/Snapshot"
@@ -613,6 +750,13 @@
         "path": {
           "type": "string",
           "description": "The file's path, relative to `root` and separated by `/`."
+        },
+        "markdown_tree": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MarkdownNode"
+          },
+          "description": "Present with source when the manifest requests `markdown_tree@1`."
         },
         "snapshot": {
           "$ref": "#/$defs/Snapshot"

@@ -118,6 +118,11 @@ async fn preview_agrees_with_saved_policy_and_preserves_edits() {
     fs::write(alternate.join("0001-old.md"), HEADINGS).unwrap();
     fs::write(&guide, "[ADR 0001](docs/adr/0001-old.md)").unwrap();
     let (output, error) = invoke(root, TRY, 2).await;
+    let (_, text) = invoke(root, &[TRY, &["--text"]].concat(), 2).await;
+    assert!(
+        text.contains("--records") && text.contains("docs/decisions"),
+        "{text}"
+    );
     assert!(output.is_empty(), "{output}");
     assert!(
         error.contains("--records") && error.contains("docs/decisions"),
@@ -222,6 +227,8 @@ async fn preview_explains_skipped_links_when_no_record_is_available() {
     fs::write(root.join("README.md"), HEADINGS).unwrap();
     std::os::unix::fs::symlink("../../README.md", records.join("0001-linked.md")).unwrap();
     let (output, error) = invoke(root, TRY, 2).await;
+    let (_, text) = invoke(root, &[TRY, &["--text"]].concat(), 2).await;
+    assert!(text.contains("0001-linked.md"), "{text}");
     assert!(output.is_empty(), "{output}");
     for expected in [
         "0001-linked.md",
@@ -308,6 +315,15 @@ async fn summary_pairs_decisions_with_selected_sections() {
         ],
     ]
     .concat();
+    let mut text = args.clone();
+    text.pop();
+    text.push("--text");
+    let (out, err) = invoke(root, &text, 1).await;
+    assert!(out.contains("0002-wait.md"), "{out}");
+    assert!(
+        err.contains("omnicaliber/required-sections") && err.contains("pack inspect"),
+        "{err}"
+    );
     let output = run(root, &args, 1).await;
     assert!(!output.contains("private"));
     let report: Value = serde_json::from_str(&output).unwrap();

@@ -542,10 +542,28 @@ Follow [Renovate's uses-with selection](https://docs.renovatebot.com/modules/man
 by pairing the action with its input. In each input the host reads as YAML, including with `--format yaml`, visit
 `jobs.*.steps` and top-level `steps`. Match `uses: owner/action@ref` against
 the configured action without its revision. Compare action and input names
-without regard to ASCII case. Select only the named key under that step's
-`with`. A comment, another action or a missing input creates no obligation.
-A minimum count per file would reject unrelated workflows and still miss
-a second declaration when the first one matches.
+without regard to ASCII case. Require each configured action at least once across the selected YAML
+files with the same effective options. A typo that leaves no match fails
+the run with exit 2. Set `require_match` to false on a pin to allow
+zero steps, for example in a staged check. A minimum per file would
+reject unrelated workflows.
+
+Every matching step must supply the input under `with`, even when
+`require_match` is false. Report a missing declaration at `uses` and
+exit 2. A valid step cannot satisfy a second step's obligation.
+For [setup-node](https://github.com/actions/setup-node/blob/main/docs/advanced-usage.md),
+accept `node-version-file` in place of `node-version` when it names
+the configured single-version file exactly. Read and validate that file.
+Reject other paths, expressions and tool selectors for this alternative.
+Check both inputs when present so a file reference cannot hide a stale literal.
+
+Like [zizmor](https://docs.zizmor.sh/audits/#unpinned-uses) and
+[GitHub's action policies](https://docs.github.com/en/organizations/managing-organization-settings/disabling-or-limiting-github-actions-for-your-organization),
+check each action use. A pinned revision alone says nothing about the
+runtime it installs. [Xu and colleagues](https://www.usenix.org/conference/atc17/technical-sessions/presentation/xu-tianyin)
+study early detection of configuration errors. Their results motivate
+checking declarations before deployment but cannot tell us whether an
+absent action reflects a typo or a deliberate subset.
 
 Each entry in `options.pins` names a unique action and input pair and an
 exact checkout-relative text file. Use the linked reader's limit of 32
@@ -555,6 +573,22 @@ version, or set `tool` to select one case-sensitive tool row. Split rows
 on whitespace after removing comments that start with `#`. Require one
 matching row with one version. Missing, unreadable or ambiguous evidence
 leaves the comparison incomplete.
+
+If five steps depend on a malformed `.nvmrc`, print the source error once
+on standard error and list all five workflow locations beneath it. Follow
+[Clang's diagnostic notes](https://clang.llvm.org/docs/InternalsManual.html)
+to show where the error matters. Keep a failed comparison at every affected
+input in JSON and exit 2. Dropping repeated failures would make a workflow
+appear fully checked.
+
+Like [Sentry fingerprints](https://docs.sentry.io/concepts/data-management/event-grouping/),
+group identical causes across files. Use the rule and exact source diagnostic,
+which includes the configured path and optional tool name. Two tools in one
+file can need different fixes. Skip similarity matching and the probabilistic
+diagnosis used by [Zhang and colleagues](https://www.cs.cornell.edu/andru/papers/tc_diagnost/).
+The rule knows which read or version selection failed. Their study measured
+Haskell type errors and leaves open how quickly developers fix workflow pins
+with grouped diagnostics.
 
 Require an exact numeric `X.Y.Z` on both sides, without leading zeros
 in a component. Decode YAML quotes before comparing. Follow the focus on
@@ -688,6 +722,12 @@ For a hook and script, `rule explain` shall show a working configuration
 with `"groups": [[".pre-commit-config.yaml", "rules.py"]]`. To check a
 lock, add `rules.py.lock` to the same list. After aligning the declarations,
 run `uv lock --script rules.py` and `omnicaliber check rules.py.lock`.
+
+For a mismatch in a group containing a `.py.lock` path, include the
+corresponding `uv lock --script` command for each script lock. Follow
+[uv's adjacent lock convention](https://docs.astral.sh/uv/guides/scripts/#locking-dependencies).
+Reject automatic repair because the group cannot tell us which release the
+author intended. Review the pins before running the suggested commands.
 
 When a check also starts the locked script, the guide shall use
 `uv run --locked --script ./rules.py` in the worker manifest. The pin
@@ -1801,14 +1841,56 @@ The runner shall resolve `config` from the suite directory and each literal
 steps are invalid. The host shall never write fixtures to their logical
 paths. A single-file case reads other members from the checkout.
 
-For an isolated comparison, supply `files` instead of top-level `text` or
-`fixture`. Each member needs a distinct logical path and exactly one of
-`text` or `fixture` under the same path rules. The case's `path` must name
-one member. By default, run the full policy on that member. Use the others for file set
-discovery and linked reads such as `omnicaliber/name-sets`. A missing linked
-input shall identify the missing fixture and interrupt the check even if
-that path exists on disk. The configuration, Git history and programs
-that read files directly still see the checkout.
+### Check several files together
+
+Run the [API suite](../../examples/api-policy/suite.json) from the repository
+root. The first case documents every handler. The second adds a handler
+for `/teams`. The third adds the missing line to the spec.
+
+```sh
+omnicaliber test examples/api-policy/suite.json
+omnicaliber test examples/api-policy/suite.json --case 'undocumented route' --verbose
+```
+
+To reproduce a failure, change the expected line from 2 to 1 in a copy
+beside the suite. The focused run shall report line 2 of `app.ts` and exit 1.
+The [policy](../../examples/api-policy/config.json) raises the severity
+for TypeScript. The suite uses paths relative to `examples/api-policy`.
+The `name-sets` selectors use paths from the Git checkout root, so they
+include `examples/api-policy/`. Outside Git, the case uses the configuration
+directory as its root. Remove that prefix from both selectors there.
+As in `check api.md app.ts` with that configuration in its directory, the
+comparison reports one error on the handler and none on the spec.
+
+- Supply `files` and `check` together. Omit case-level `path`, `text` and
+  `fixture`. Give each member a distinct configuration-relative path and
+  exactly one of `text` or `fixture`. Load every listed source before
+  planning. A read failure invalidates the case, including its assertions.
+  Continue with later cases. A deliberately omitted member stays absent
+  even if the checkout contains it. A required linked read then interrupts
+  that rule. Check independent assertions as usual.
+- List distinct literal members in `check`. Require at least one. Pass the
+  list to one ordinary run plan so each path gets its own overrides and
+  each group runs once. Other members supply context only. Rule globs
+  match the supplied inventory. Never expand a checked path as a glob
+  or discover extra targets from a directory.
+- Give each expectation a checked `path` when several paths run. With one
+  target the path is optional. Compare each rule once per checked path.
+  Use the report artifact for ownership and the primary fragment for
+  the line, even when it points into a context file. Check coverage,
+  nonblank input and sentence selection separately for each target.
+  Reject `stop` and `--fresh-trials` for multiple targets. A document stop
+  has no checked path and trial summaries group by case and rule. Either
+  could attribute one file's result to another. Use a single checked
+  member with the same peers to test those features.
+- Use the suite configuration for all cases. To pin a policy, commit
+  that configuration beside the suite. To test the current project,
+  reference its configuration directly. Changing it can change the result.
+  Reject absolute member and fixture paths and parent steps. Logical
+  members never follow checkout symlinks. Explicit fixture sources use
+  normal filesystem reads and can follow symlinks outside the suite.
+  Trust the suite, configuration and workers. Git, external programs
+  and direct filesystem reads can still see the checkout.
 
 For local references, use the configured project inputs and validate the
 declared roots as usual. In a `files` case, inventory only the supplied paths
@@ -1819,21 +1901,42 @@ If the host cannot read a listed fixture as UTF-8, report an
 execution failure. A single-file case replaces only the primary file.
 Ordinary project checks keep their checkout inventory.
 
-Like [Go's MapFS](https://pkg.go.dev/testing/fstest#MapFS), use a map of
-paths to files. Falling back to disk for a missing entry would let a
-developer's copy hide a broken link. [Salesforce Apex tests](https://trailhead.salesforce.com/content/learn/modules/apex-testing-prepare-for-unit-testing/get-data-for-your-tests)
-keep setup metadata available while isolating test data. Keep project
-settings for the same reason, so a test uses the project's heading rules.
-Skip an option like Apex's `SeeAllData` because single-file cases already
-let authors test against the checkout. Neither source specifies how a
-Markdown checker should handle fragments.
+#### Why use an explicit inventory?
 
-Follow [ESLint RuleTester](https://eslint.org/docs/latest/integrate/nodejs-api#ruletester)
-in pairing allowed and forbidden inputs with filenames. A single rule
-invocation would miss interactions with overrides and other rules. Use
-[the plugin harness's file sets](#rule-testing-harness-for-plugin-authors)
-to keep the peer fixed without copying the checkout. Keep one primary path
-because checking the peer separately could move a finding to the peer.
+TypeScript compiler tests
+use filename directives to put several virtual files in one example.
+Follow that grouping with JSON fields so a directive cannot shift a line
+or invalidate structured data. Reuse long samples by naming the same
+fixture in several cases. Inline changes keep a small repair easy to review.
+
+[pytest](https://docs.pytest.org/en/stable/how-to/tmp_path.html) gives each
+test a temporary directory. Use that for integration tests of real discovery,
+ignore files and symlinks. Reject a second directory format for policy
+cases. A walk would pick up stray files and require a copy of the tree for
+each small change. The explicit list costs an edit when a file moves,
+but travels with the suite. Like [Go MapFS](https://pkg.go.dev/testing/fstest#MapFS),
+keep a private map per case. Copying files to disk would still leave
+absolute reads by workers outside the test's control.
+
+[JetBrains project fixtures](https://plugins.jetbrains.com/docs/intellij/test-project-and-testdata-directories.html)
+copy several files and open the first in an editor. Keep the distinction
+between targets and context. Reject list order as a selector because
+reordering the example could change which overrides run.
+Adapt [ESLint RuleTester](https://eslint.org/docs/latest/integrate/nodejs-api#ruletester)
+by keeping filenames and expected lines but running the policy together.
+Separate runs could each report the same undocumented route.
+
+[Salesforce Apex tests](https://trailhead.salesforce.com/content/learn/modules/apex-testing-prepare-for-unit-testing/get-data-for-your-tests)
+isolate records while retaining setup metadata. Likewise keep the policy
+available. Reject per-case configuration overrides because they could
+mask a regression in the project configuration. These product guides
+give no measurements of the cost of maintaining either fixture layout.
+
+[Research on test dependence](https://homes.cs.washington.edu/~mernst/pubs/deptest-impact-tr150301-abstract.html)
+examines how selection and ordering change results. Compare a focused
+case with the full suite after editing a namesake on disk. That checks
+fixture isolation for this example. It cannot establish that a worker
+has no hidden state.
 
 [CheckList](https://aclanthology.org/2020.acl-main.442/) tests specific
 capabilities with small examples and controlled changes. Follow that method
@@ -1849,7 +1952,7 @@ Each suite needs at least one case. Give each case a unique name and at
 least one expectation. By default the host shall run the rules that `check` would select
 for that path, with the same overrides, parsers and workers. Only after the
 run shall it compare findings for each named rule on the fixture. List a rule
-once. Include every one-based primary line, repeating a line for multiple
+once per checked path. Include every one-based primary line, repeating a line for multiple
 findings. Order and display filters have no effect. Other findings do not
 fail the case. An unexpected interruption fails it even if the rule has no
 finding expectation.
@@ -1917,7 +2020,7 @@ this isolated input. The focused case needs just one file.
 ```json
 {
   "name": "dash",
-  "path": "a.md",
+  "check": ["a.md"],
   "rules": ["omnicaliber/no-em-dash"],
   "files": [{ "path": "a.md", "text": "Here — there." }],
   "expect": [{ "rule": "omnicaliber/no-em-dash", "lines": [1] }]
@@ -1940,7 +2043,7 @@ in the prose check fails the case.
   no requests. The full configuration must still compile.
 - Selection cannot enable a rule. Allow `disabled` and `out_of_scope`
   assertions even if every selected rule skips the path. A complete file
-  set outside the primary path can skip the case. A missing required
+  set outside the checked paths can skip the case. A missing required
   member still interrupts the comparison. Keep the same
   target evidence, interruption and finding checks as a full case.
 
@@ -2167,7 +2270,28 @@ the right file fails for a different reason.
 Label a matched interruption as an expected stop. Keep its reason and any
 withheld count even on success. A case can match its stop and still fail a
 separate assertion.
-Compare surviving findings as usual. The project case may omit `expect`
+Compare surviving findings for each rule whose stops all match, even if
+another rule stops unexpectedly. When a stop differs, show the actual
+cause once alongside the expected reason and scope.
+
+If a project check stops unexpectedly, report the cause under `INCOMPLETE`
+and exit 2. Mark assertions on unfinished rules `UNASSESSED` and show any
+findings they returned. For example, if a case checks `specs/a.md` against
+a missing `app.ts`, the runner cannot decide whether line 5 should appear.
+A completed comparison with no findings fails that same expectation.
+Check independent rules and configuration assertions in either case.
+
+[pytest](https://docs.pytest.org/en/7.1.x/explanation/fixtures.html#fixture-errors)
+distinguishes fixture errors from failed tests.
+[Azure Pipelines](https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/publish-test-results-v2)
+maps skipped JUnit tests to Not Executed but counts errors as failures.
+Keep the setup error visible and limit the skip to the dependent assertion.
+Skipping the whole case would hide failures from rules that ran.
+[Research on test dependence](https://homes.cs.washington.edu/~mernst/pubs/deptest-impact-tr150301-abstract.html)
+examines how execution order affects results across tests. It gives no
+measure of how well readers distinguish outcomes within one case.
+
+The project case may omit `expect`
 when it has a `stop`. It cannot require the stopped rule to be clean or
 disabled or out of scope. In a plugin suite, `stop.rule` must match the case rule. Omit
 `fixed` and supply a separate silent control. Empty or omitted `expect`
@@ -3725,6 +3849,117 @@ Each finding shall name its location:
   [Applying fixes](#applying-fixes-adr-0019). It shall edit prose for a prose
   finding and source for the others.
 
+#### Markdown tree input
+
+A Python rule looking for a name in prose needs to know that a continuation
+line still belongs to a quotation. A heading list loses that relationship.
+A full token stream would also send punctuation the rule can read in the
+source. Keep [typed facts](#structural-worker-capabilities) for questions
+with known answers, such as a heading's rank or a declaration's value.
+For questions about nesting, expose the [Markdown snapshot](markdown.md)
+through a small tree.
+
+- A protocol 2 document rule or individual set may require
+  `["source", "markdown_tree@1"]`. The host shall reject an unknown version,
+  a duplicate, a missing `source` or a combination with `data` at load time.
+  Only YAML and JSON files can supply `data`. Only matching `check` and
+  `collect` requests shall carry `markdown_tree`. Compare sees collected facts.
+- The array shall contain every body node in preorder. Index zero is the
+  `document` root covering the source, including any frontmatter. Only the
+  root omits `parent`. Each other node names its direct parent's earlier
+  zero-based index. Indexes belong to the enclosing request's `snapshot`.
+  A heading alone has `level` (1 through 6). To track sections, keep a stack
+  of root-level headings, popping levels greater than or equal to each new
+  level before pushing it. A heading inside a quote leaves that stack alone.
+- Each `span` is a half-open UTF-8 byte range. Slice the original source for
+  spelling. Container spans can include syntax and gaps. An empty table
+  cell can have zero width. Report a nonempty source range for a finding.
+  The [worker example](../../examples/plugins/README.md#skip-quoted-markdown)
+  follows ancestors through list items, table cells and code.
+- The host shall use the native Markdown grammar with YAML frontmatter.
+  CommonMark accepts an unclosed fence through EOF. The usual file filters
+  for other inputs apply first. For eligible checks, invalid frontmatter,
+  unavailable structure (including MDX) or an incomplete tree shall fail
+  the requesting check or mark the member incomplete. Never substitute an
+  empty tree. Independent checks retain their findings.
+- Parse and build this projection on first demand. Reuse success or failure
+  across plugins and input groups in one document evaluation, and across
+  jobs in one member read. These scopes are separate. Native checks and
+  prose can parse independently. Each plugin and input group pays for one
+  copy, encoding, transfer and decode. Each collect call pays separately.
+
+##### Why use a common tree shape and separate vocabularies?
+
+[Unified's unist](https://github.com/syntax-tree/unist) defines ordered
+children and optional positions. [Remark's mdast](https://github.com/syntax-tree/mdast)
+adds Markdown kinds such as block quotes. Follow that split, requiring source
+spans and flattening children into parent indexes so deep nesting costs no
+extra JSON depth. [Pandoc filters](https://pandoc.org/lua-filters.html)
+can visit blocks across document formats. Their block interface gives no
+general guarantee of original byte ranges. Keeping our existing grammar
+also avoids disagreements about tables and frontmatter.
+
+[Tree-sitter](https://tree-sitter.github.io/tree-sitter/using-parsers/2-basic-parsing.html)
+offers common traversal, named children and grammar-specific fields.
+A concrete tree helps with punctuation and arbitrary expression patterns.
+Publishing its kinds would tie workers to a grammar, and our TypeScript
+extractor uses Oxc. Keep parser details private. Like
+[typescript-eslint](https://typescript-eslint.io/developers/custom-rules/),
+distinguish syntax visitors from type services. Neither this tree nor
+declarations resolve TypeScript types.
+
+For example, given `const other = ["ignore"]` followed by
+`const tags: string[] = ["first", f("ignore"), "last"]`, a Python trial
+with the [TypeScript grammar](https://github.com/tree-sitter/tree-sitter-typescript)
+selected only the two direct strings with this query.
+
+```scheme
+(variable_declarator name: (identifier) @name
+  value: (array (string) @entry)
+  (#eq? @name "tags"))
+```
+
+A Python worker obtained the same two locations from
+[declarations](#declaration-facts). Select the unique module binding
+`tags`, check that its first part is an array, then select parts whose
+`parent` equals that root's ID and whose value has kind `string`.
+Cite each part's evidence. This selects literals in the initializer.
+Spreads, calls and later writes prevent inferring the runtime contents.
+The query can also match local declarations. Defer general TypeScript
+syntax access until a rule needs that wider scope.
+
+[SonarQube Server](https://docs.sonarsource.com/sonarqube-server/extension-guide/adding-coding-rules)
+limits Java extensions to its language plugin's public API. Adopt that
+boundary through versioned inputs across worker languages.
+[Demand-driven collection attributes](https://portal.research.lu.se/en/publications/demand-driven-evaluation-of-collection-attributes/)
+combine contributions from distant syntax nodes on demand. Here the
+manifest requests a whole projection up front to avoid a process round trip
+per traversal. Neither source establishes the cost of sending a tree over
+our protocol.
+
+##### What does a request cost?
+
+On a shared Apple Silicon Mac, an unoptimized CLI and a Python worker
+checked a 9,908-byte file. Repeat `> wrapped\nGraham\n\n- hello world\n\n`
+300 times after `# Team\n\n`. Keep one source-only rule enabled and add
+rules that read the tree in the same plugin. The worker timed JSON decoding
+and SDK access separately and returned no findings. These are medians of
+five fresh CLI runs per configuration after one warmup, including all
+request lines and their newlines.
+
+| Tree rules | Tree parses | JSON bytes | Decode (ms) | SDK access (ms) | CLI median and range (ms) |
+| ---------- | ----------- | ---------- | ----------- | --------------- | ------------------------- |
+| 0          | 0           | 11,728     | 0.06        | 0.004           | 218 (172 to 258)          |
+| 1          | 1           | 177,091    | 3.49        | 2.34            | 216 (182 to 267)          |
+| 4          | 1           | 177,190    | 2.12        | 1.96            | 188 (167 to 200)          |
+
+The cache test counts calls to the tree parser separately from any parsing
+for native checks. The CLI time includes startup, projection, serialization
+and transport. The overlapping ranges give no reliable speed ranking.
+Opt in because the first tree adds 2,403 nodes to encode and decode.
+Three more exports add only 99 bytes. Different plugins, encodings and
+documents can change that balance.
+
 #### Frontmatter input
 
 `front_matter` shall carry the YAML that the host decodes for
@@ -3954,9 +4189,25 @@ provider, options and inventory for that role in the same project.
 Ignore inventories for other roles. Overlapping roles collect separately.
 The pinned manifest fixes provider inputs and schema. Providers must return the same
 answer for those inputs and declare external dependencies. The host
-cannot prove a worker recognized every occurrence. Recollect after each
-edit or watch cycle. Include provider code and declared helpers in
-revision checks and consumer identities.
+cannot prove a worker recognized every occurrence. Include provider code
+and declared helpers in revision checks and consumer identities.
+
+On every check, including watch cycles and checks after edits, rediscover
+members, capture inputs and run each comparison. A file-set consumer may
+reuse a [complete collection](prose.md#persistent-view-reuse) for one
+member. For example, the [route provider](../../examples/file-sets/inventory.py)
+calls `member.declare_dependencies({})` because it reads only the supplied
+source, role and options. List imported helpers in `implementation_files`.
+If a new client mentions a route, the host can reuse the server declarations
+while both consumers compare the current sets. A malformed route forces
+another collection of that member on the next check.
+
+If the provider also reads a registry, declare its revision instead.
+Protocol 2 supplies revisions with the answer and has no separate probe.
+The host cannot verify yesterday's registry revision before collection.
+It shall collect again for any named dependency, even one with a known
+revision, and for an omitted declaration. Native text references still
+collect on every run under [ADR 0086](../decisions/0086-native-reference-views.md).
 
 Report invalid records alongside valid siblings. A dynamic route or a
 provider exception makes its set incomplete. For example, compare
@@ -4432,6 +4683,13 @@ The hint shall preserve each rule's error, incomplete status, exit code 2 and
 independent findings. The CLI knows its own version. Neither the script's pin
 nor the plugin manifest version tells it which SDK Python loaded. The CLI
 shall leave the script and lock untouched.
+
+The Python SDK shall attach its distribution version to a file set
+attribute error when the loaded module has a readable `VERSION` file beside it. Show
+the reported version beside each recognized API in the hint. Say
+`Worker version unknown` when the worker supplies no usable version, as
+with older SDKs and source imports. Treat this as worker testimony.
+A missing method can also result from changes to the class at runtime.
 
 [pytest](https://docs.pytest.org/en/latest/reference/reference.html#confval-required_plugins)
 can require plugin versions before running tests.
@@ -5751,6 +6009,10 @@ or for this choice of methods.
 
 ### Collection aliases
 
+The reader reports evidence of specific writes in module code.
+Tracking arbitrary changes to a collection is outside its scope.
+Successful extraction cannot certify the contents of a collection after setup.
+
 A menu worker that reads only `MENUITEMS` must see the possible write in
 this Python example, even though the call names `menu`.
 
@@ -5809,6 +6071,11 @@ update()
 ```
 
 The reader misses the link between `alias` and `RULES` in tuple unpacking.
+The reader only links individual names. Even a swap such as
+`a, b = b, a` needs both original bindings before either name changes.
+Treating it as two successive assignments would make both names refer
+to the same object.
+
 JavaScript, TypeScript and TSX have the same limit for destructuring
 such as `const [alias] = [RULES]`. A `const` binding fixes which object
 the name refers to. Its properties can still change.
@@ -5821,16 +6088,52 @@ Following a call chain requires resolving callees and tracking which
 objects reach them. A single source file can lack the definitions of
 imported functions, so the reader limits its claims to module statements.
 
-We follow [CodeQL's local data flow](https://codeql.github.com/docs/codeql-language-guides/analyzing-data-flow-in-javascript-and-typescript/#local-data-flow)
-through assignments. A property write ends the search for evidence of a
-change. Following the stored value through later property reads would
-require a model of the heap. Like [Semgrep Community Edition](https://docs.semgrep.dev/writing-rules/data-flow/constant-propagation),
-we stay within a file. The commercial AppSec Platform can propagate scalar
-constants across calls and files, but the reader has only one snapshot.
-We track possible origins because one reachable write can invalidate a
-registry. Inferring types as in [Jensen, Møller and Thiemann's JavaScript analysis](https://www.cs.au.dk/~amoeller/papers/tajs/)
-would go beyond the evidence a worker needs. These sources give no
-accuracy estimates for the menu and registry cases.
+Neither example produces an extraction error. A worker that checks only
+`RULES` can see just the initializer and pass. Marking every function call
+as a possible write would also make unrelated calls invalidate the check.
+
+#### Which writes to follow
+
+Python, JavaScript, TypeScript and TSX share the limits on following
+aliases. Each reader decides which writes it recognizes. For example,
+Python skips an embedded call such as `result = MENU.append(item)`.
+The other three readers report the write in `const size = MENU.push(item)`.
+
+For linked values in MDX, apply the JavaScript rules to module blocks.
+Inline expressions contribute comments only. The Rust reader extracts
+`const` and `static` items without following collection aliases.
+
+- **Simple assignments.** Follow [CodeQL's local data flow](https://codeql.github.com/docs/codeql-language-guides/analyzing-data-flow-in-javascript-and-typescript/#local-data-flow)
+  through assignments. Keep possible origins across branches because a
+  write on either path can invalidate a registry.
+- **Unpacking and destructuring.** [CodeQL's Python library](https://codeql.github.com/codeql-standard-libraries/python/semmle/python/dataflow/new/internal/IterableUnpacking.qll/module.IterableUnpacking.html)
+  tracks tuple positions and approximates some starred targets.
+  A fixed pair could be handled locally. We stop at individual names
+  because even fixed pairs need simultaneous bindings, and a general
+  iterable can hide which object reaches each target.
+- **Calls.** Stay within module code, as [Semgrep Community Edition's taint analysis](https://docs.semgrep.dev/writing-rules/data-flow/taint-mode/advanced)
+  stays within one procedure. [Semgrep Pro](https://semgrep.dev/products/pro-engine/)
+  can follow calls. [PyCG](https://arxiv.org/abs/2103.00587) uses assignments
+  to resolve possible Python callees. We skip call graphs because knowing
+  the callee still leaves the reader to determine which objects it changes.
+  [CodeQL for Python](https://codeql.github.com/docs/codeql-language-guides/analyzing-data-flow-in-python/)
+  reports higher time and memory costs and lower precision for global flow.
+- **Shared objects.** Semgrep's taint engine tracks variables individually.
+  We go further and follow simple aliases because the worker may read only the original
+  name. Stop at a property write. Following later reads of the stored value
+  would require tracking objects in memory.
+  [Mopsa's Python analysis](https://rmonat.fr/data/pubs/2020/ecoop20.pdf#page=18)
+  models `append` by updating a summary of the list contents at its address.
+  We report the possible write because a worker can flag uncertainty
+  without reconstructing the list.
+- **Type information.** [Pyright](https://github.com/microsoft/pyright/blob/main/docs/type-concepts-advanced.md#aliased-conditional-expression)
+  restricts aliases for conditional type narrowing.
+  [Jensen, Møller and Thiemann](https://www.cs.au.dk/~amoeller/papers/tajs/)
+  infer types for JavaScript objects. We do not infer stability from types.
+  A list of links can gain a broken link and keep the same type.
+
+These sources give no measurements of runtime or accuracy for the menu
+and registry examples.
 
 ### Literal parts in TypeScript and Python
 
@@ -6042,6 +6345,22 @@ filters. Only a member where the comparison applies can start it.
 If a shared path would also start another such pair outside the walk,
 check the other member instead. Report a discovery error when neither
 member can safely start the comparison.
+
+If either side sets `require_match`, both files must exist in that walk.
+Report each missing file with its comparison index and side and exit 2.
+Apply ignore rules even to deleted paths. Skip this requirement when
+either path lies outside the directory or the walk filters it out.
+A separate override inventory never expands the check.
+
+Like [GNU Make](https://www.gnu.org/software/make/manual/html_node/Error-Messages.html),
+identify the missing prerequisite and its dependent. A skipped required
+[GitHub check](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
+can block a merge after path filtering. Keep that decision explicit for
+staged checks with `--error-on unstarted-comparison`. The
+[research on vacuous satisfaction](https://www.cs.toronto.edu/~chechik/pubs/acl11.pdf)
+motivates checking for missing evidence but gives no rule for inferring
+the scope of a directory walk.
+
 Keep globs, staged lists and explicit format overrides outside this
 exception. A format override could send a private file to other rules.
 
@@ -6165,13 +6484,25 @@ declared paths without requiring history or guessing a replacement.
 
 #### Report differences
 
-Report each unmatched occurrence once. When both files run the comparison,
-each reports its own occurrences. When only the file missing a name runs it,
-anchor the finding at its selector (file start for a whole-file pattern).
-Cite the surviving occurrence by path, line and column in the message and
-by snapshot and byte range in the related location. Honor suppressions at
-the occurrence. For example, deleting `beta` from `r.ts` while it remains
-in `r.md` fails a changed-file hook even when the hook passes only `r.ts`.
+Report each unmatched occurrence once at its original path and span.
+Honor suppressions there. If only `specs/a.md` runs and `app.ts` declares
+an undocumented `GET /b`, the primary fragment points to `/b` in `app.ts`.
+Cite the opposite selector as related evidence and name the missing side
+in the message. Project tests use the occurrence line for assertions.
+
+Keep the finding under the checked path for coverage and baseline matching.
+Include the peer path and occurrence context in the baseline fingerprint.
+Reading a dependency does not establish that its other checks ran. When
+both paths run the comparison, each reports its own occurrences.
+
+Follow [rustc's primary spans](https://rustc-dev-guide.rust-lang.org/diagnostics.html)
+and put the occurrence first. [GitHub code scanning](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support)
+uses the first SARIF location. A related location or a path in the message
+alone would send reviewers to the start of a spec that lacks the route.
+[Barik's eye-tracking study](https://static.barik.net/barik/thesis/barik-thesis.pdf#page=100)
+examines how developers read compiler diagnostics in an editor. It does
+not establish which side of a comparison they intend to edit. Keep both
+locations so they can document the route or remove it.
 
 Reject a comparison at configuration time if either path lacks a supported
 source reader. JSON can appear on either side. For example, if `r.json`

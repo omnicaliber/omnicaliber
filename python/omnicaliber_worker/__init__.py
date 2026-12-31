@@ -23,6 +23,7 @@ from .document import (
     DocumentRule,
     Edit,
     Fix,
+    MarkdownNode,
     _TargetCount,
 )
 from .file_sets import (
@@ -75,6 +76,7 @@ __all__ = [
     "LeadingComment",
     "ListedResource",
     "LocatedText",
+    "MarkdownNode",
     "Member",
     "Outcome",
     "ProseSegment",
@@ -632,7 +634,7 @@ class Invocation(_TargetCount):
             for item in items:
                 try:
                     self.results.add(item)
-                except Exception as error:
+                except Exception as error:  # noqa: PERF203 - Keep later results.
                     self.results._fail(error)
         except Exception as error:
             self.results._fail(error)

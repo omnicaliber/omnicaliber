@@ -40,6 +40,12 @@ impl Eq for ViewCache {}
 const VERSION: &str = "view-cache-v1";
 const LIMIT: u64 = 8 * 1024 * 1024;
 
+struct Miss {
+    _lock: File,
+    path: PathBuf,
+    key: String,
+}
+
 struct Lifetime {
     created: u64,
     ttl: u64,
@@ -147,6 +153,58 @@ impl ViewCache {
         restore: impl FnOnce(T) -> Option<V>,
         reusable: impl Fn(&V) -> Result<(&T, Option<u64>), &'static str>,
     ) -> Result<V, E> {
+        let miss = match self.lookup(step, source, settings, restore, |value| {
+            reusable(value).map(|_| ())
+        }) {
+            Ok(value) => return Ok(value),
+            Err(None) => return build(),
+            Err(Some(miss)) => miss,
+        };
+        let value = build()?;
+        self.save(step, &miss, reusable(&value));
+        Ok(value)
+    }
+
+    pub(crate) async fn reuse_collection<V, E>(
+        &self,
+        source: &[u8],
+        settings: &impl Serialize,
+        build: impl Future<Output = Result<serde_json::Value, E>>,
+        validate: impl Fn(serde_json::Value) -> Result<V, E>,
+        complete: impl Fn(&V) -> Result<(), &'static str>,
+    ) -> Result<V, E> {
+        let step = "semantic_view";
+        let key = match self.lookup(step, source, settings, |raw| validate(raw).ok(), &complete) {
+            Ok(value) => return Ok(value),
+            Err(None) => return validate(build.await?),
+            // Release the slot before waiting for another process.
+            Err(Some(miss)) => miss.key,
+        };
+        let raw = build.await?;
+        let value = validate(raw.clone())?;
+        match self.slot(&key) {
+            Ok((lock, path)) => self.save(
+                step,
+                &Miss {
+                    _lock: lock,
+                    path,
+                    key,
+                },
+                complete(&value).map(|()| (&raw, None)),
+            ),
+            Err(_) => self.skip_store(step, "store_error"),
+        }
+        Ok(value)
+    }
+
+    fn lookup<T: DeserializeOwned, V>(
+        &self,
+        step: &str,
+        source: &[u8],
+        settings: &impl Serialize,
+        restore: impl FnOnce(T) -> Option<V>,
+        complete: impl FnOnce(&V) -> Result<(), &'static str>,
+    ) -> Result<V, Option<Miss>> {
         let identity = crate::artifacts::evidence::Snapshot::new(
             serde_json::json!([self.scope, settings, digest(source)])
                 .to_string()
@@ -175,15 +233,15 @@ impl ViewCache {
         let Ok((lock, path)) = self.slot(key) else {
             self.counts.skipped.fetch_add(1, Relaxed);
             observe("lookup_error");
-            return build();
+            return Err(None);
         };
         match self
             .read(&path, key)
             .map(|(data, lifetime)| (restore(data), lifetime))
         {
-            Ok((Some(value), lifetime)) => match reusable(&value) {
+            Ok((Some(value), lifetime)) => match complete(&value) {
                 // Restoring the value and probing a provider can outlast a short TTL.
-                Ok(_) => {
+                Ok(()) => {
                     if let Err(reason) = lifetime.check(now()) {
                         observe(reason);
                     } else {
@@ -197,26 +255,41 @@ impl ViewCache {
                     // A later matching probe cannot undo a contradiction on this hit.
                     observe(reason);
                     self.counts.skipped.fetch_add(1, Relaxed);
-                    drop(lock);
-                    return build();
+                    return Err(None);
                 }
             },
             Ok((None, _)) => observe("incomplete"),
             Err(outcome) => observe(outcome),
         }
         self.counts.misses.fetch_add(1, Relaxed);
-        let value = build()?;
-        let stored = reusable(&value).and_then(|(data, maximum)| {
+        Err(Some(Miss {
+            _lock: lock,
+            path,
+            key: key.into(),
+        }))
+    }
+
+    fn save<T: Serialize>(
+        &self,
+        step: &str,
+        miss: &Miss,
+        data: Result<(&T, Option<u64>), &'static str>,
+    ) {
+        let stored = data.and_then(|(data, maximum)| {
             let ttl = self.ttl.as_secs().min(maximum.unwrap_or(u64::MAX));
-            self.store(&path, key, data, ttl).map_err(|_| "store_error")
+            self.store(&miss.path, &miss.key, data, ttl)
+                .map_err(|_| "store_error")
         });
         if let Err(reason) = stored {
-            if let Some(d) = &self.diagnostics {
-                d.record(serde_json::json!({"kind":"store","step":step,"outcome":reason}));
-            }
-            self.counts.skipped.fetch_add(1, Relaxed);
+            self.skip_store(step, reason);
         }
-        Ok(value)
+    }
+
+    fn skip_store(&self, step: &str, reason: &str) {
+        if let Some(d) = &self.diagnostics {
+            d.record(serde_json::json!({"kind":"store","step":step,"outcome":reason}));
+        }
+        self.counts.skipped.fetch_add(1, Relaxed);
     }
 
     fn read<T: DeserializeOwned>(

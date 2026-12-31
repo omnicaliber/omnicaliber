@@ -370,6 +370,10 @@ impl Reader<'_> {
 }
 
 impl LinkedFiles for Reader<'_> {
+    fn display_path(&self, path: &str) -> String {
+        super::display_name(&self.checkout.start, &self.root.join(path))
+    }
+
     fn members(&self, pattern: &str, limit: usize) -> Result<Vec<String>, String> {
         self.checkout.expand(pattern, Listing::Comparison(limit))
     }

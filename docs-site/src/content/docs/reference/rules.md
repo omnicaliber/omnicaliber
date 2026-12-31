@@ -1047,7 +1047,8 @@ Run \`omnicaliber check .github/workflows\` to check the workflows against the p
 
 Limitations:
 
-- Checks explicit inputs in YAML steps and jobs.\*.steps. A step without the input makes no declaration.
+- Each matching YAML step needs the input. For actions/setup-node, node-version-file can name the configured single-version file.
+- Each action must appear across the selected YAML files. Set require_match to false for partial runs that may omit it.
 - Omit tool for a file containing just one X.Y.Z release. Expressions and version ranges leave the check incomplete.
 
 Suite: `engineering`. Maturity: `preview`. Maintainer: OmniCaliber. Attribution: OmniCaliber.

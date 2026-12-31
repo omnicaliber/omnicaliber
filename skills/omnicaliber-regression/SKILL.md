@@ -53,13 +53,13 @@ full command, configuration, inputs and contrasting results together.
 Explain what isolation lost. Check `omnicaliber --help` for the `test` command.
 If listed, use `omnicaliber test SUITE` for this pair. If absent, keep
 the original command and inputs with the project pin. Review all configured
-rules first. Each project case supplies a name, path and text. In its
+rules first. Each single-file project case supplies a name, path and text. In its
 `expect` array, use entries such as
 `{"rule": "omnicaliber/no-em-dash", "lines": [2]}` for a title on line 2
 and `"lines": []` for a clean title. List every one-based primary line.
-For comparisons, check whether `test --help` lists `--fresh-trials`.
-That version also accepts [isolated project fixtures](examples.md#keep-the-server-and-readme-together).
-Keep the primary `path` and move its text into `files` with each peer.
+For [isolated project fixtures](examples.md#keep-the-server-and-readme-together),
+put all inputs in `files` and list the paths to evaluate in `check`.
+When checking multiple paths, name the checked `path` in each expectation.
 Preserve the clause in the case name and the configured paths in the inputs.
 Write the expected evidence from the accepted review before running the pair.
 A single-file case still reads other files from disk.

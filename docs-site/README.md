@@ -28,11 +28,15 @@ If your release lacks this command, [build the CLI from `main`](/how-to/build-cl
 Replace `0.12.0` with the expected CLI version. Start a new paragraph for
 the label immediately after the comment. The version stays out of the
 rendered page. Keep the release link in the same paragraph as the label.
-The tagged copy retains the notice after publication. Link to the list of
-releases because the target version can change before publication.
+Link to the release list because the target version can change.
 
-When the target release arrives, verify the feature. Remove the comment
-and paragraph if it shipped. If it slipped, update the version after checking the new plan.
+In the ordinary release PR, test each due feature with the release build.
+Remove its comment and notice if it works. Give a delayed feature a new
+review version. Update the installation examples together and run
+`python3 scripts/check_release_docs.py v0.24.0` with the target tag.
+Pages keeps the previous site until the release notes confirm verification
+of the CLI, worker and hook. For corrections to older guides, check the
+[release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
 Keep source build instructions for development and for platforms without binaries.
 
 ## Develop

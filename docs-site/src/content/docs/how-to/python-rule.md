@@ -9,10 +9,10 @@ The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
 install it.
 Use Python 3.14 or later. The worker does not need Rust.
 
-The examples use CLI 0.23.0 and `omnicaliber-worker` 0.23.0.
+The examples use CLI 0.24.0 and `omnicaliber-worker` 0.24.0.
 Use `omnicaliber --version` to check the CLI version.
 
-The examples can use an earlier version.
+A tag can appear before the packages.
 Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
 For ordinary releases, use the verified installer and worker versions together.
 Keep the previous pair while verification is pending.
@@ -33,12 +33,12 @@ You can also [create a Python plugin with Cookiecutter](/how-to/plugin-template/
 
 1. Install the worker package in the virtual environment of your project.
    Select the [package version on PyPI](https://pypi.org/project/omnicaliber-worker/) that matches your CLI.
-   For CLI 0.23.0, use one of these commands.
+   For CLI 0.24.0, use one of these commands.
 
    ```sh
-   python -m pip install "omnicaliber-worker==0.23.0"
+   python -m pip install "omnicaliber-worker==0.24.0"
    # Or, in a uv project
-   uv add "omnicaliber-worker==0.23.0"
+   uv add "omnicaliber-worker==0.24.0"
    ```
 
    For an unpublished version, run these commands with uv from the same
@@ -252,13 +252,36 @@ matches your CLI.
 ```python
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["omnicaliber-worker==0.23.0"]
+# dependencies = ["omnicaliber-worker==0.24.0"]
 # ///
 ```
 
 In `project.json`, set `command` to `["uv", "run", "--script", "./no_todo.py"]`.
 Run the same CLI check. The CLI starts uv, which reads the dependencies
 from the script.
+
+### Diagnose a missing worker method
+
+Compare `omnicaliber --version` with the version of `omnicaliber-worker`.
+For a virtual environment, run `python -m pip show omnicaliber-worker` with the worker's interpreter.
+For a uv script, inspect the dependency in the script and its resolution in `no_todo.py.lock`.
+A pin alone cannot identify the package that Python loaded.
+
+For a missing file set method, check the version beside the method name.
+If the message says `Worker version unknown`, inspect the command in `project.json`.
+Check that it starts the intended interpreter or script.
+
+For a locked script, align the pin with the CLI and refresh the lock.
+Use `["uv", "run", "--locked", "--script", "./no_todo.py"]` in the manifest.
+
+```sh
+uv lock --script no_todo.py
+omnicaliber check --config policy.json notes.md
+```
+
+The example should report the unfinished note and exit with code 1.
+An incomplete check exits with code 2.
+For a regression test, [run one policy case](/reference/command-line/#run-one-policy-case).
 
 ## Check the name, the source, or the frontmatter
 
@@ -321,6 +344,32 @@ Read `document.comment_spans` for the comment ranges in `document.source`.
 Each range includes the comment delimiters. Count positions in Python characters and exclude the end position.
 A value of `None` means the parser does not support the format.
 Check `document.comment_errors` before you assume the parser found every comment.
+
+### Check Markdown headings
+
+Set `"requires": ["source", "markdown_tree@1"]` in the rule manifest.
+Replace `no_todo` in the first example with this function.
+It reports the first `TODO` in each heading directly under the document root.
+
+```python
+def no_todo(document, _options):
+    for node in document.markdown_tree:
+        if node.kind != "heading" or node.parent != 0:
+            continue
+        start = document.source.find("TODO", node.start, node.end)
+        if start >= 0:
+            yield document.source_finding(start, start + 4, "Resolve the TODO.")
+```
+
+The first node in `document.markdown_tree` is the document root.
+Each other node has a `parent` index into the same sequence.
+For example, `# TODO` has parent index zero.
+The heading in `> # TODO` has a block quote as its parent, so the rule skips it.
+
+The range starts at `start` and excludes `end`.
+Both positions count Python characters in `document.source`.
+For a file-set rule, put the same requirements on the set.
+Read `member.markdown_tree` when you collect facts.
 
 ## Report a Python call
 
@@ -537,6 +586,13 @@ Each rule selects `"sets": {"manifests": {"view": "tools"}}`.
 Run `omnicaliber plugin preview-view tools manifests` to inspect dependency values and byte ranges before writing a comparison.
 See the [three-role example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#inspect-a-collector-before-writing-a-comparison) for different file lists.
 
+To use the same collection in a later check, call `member.declare_dependencies({})` in the collector.
+Do this only if the collector reads no external inputs.
+Include helper files in `implementation_files` for the provider.
+If the collector reads a registry, give its revision instead.
+The CLI calls the collector again for each check in that case.
+See [semantic view cache results](/reference/command-line/#semantic-view-cache-results).
+
 ### Check Python in a GitHub Actions step
 
 A step title can contain a hook name after you remove the hook from a Python list.
@@ -640,7 +696,7 @@ See [how to verify each repair](/how-to/pre-commit/#verify-each-subject).
 
 ### Compare values in declarations
 
-Use CLI 0.23.0 and the matching worker package.
+Use CLI 0.24.0 and the matching worker package.
 Set `"requires": ["declarations"]` on each file set that needs declarations.
 Read `member.declarations` during `collect`.
 Use `member.declaration_fact(part.evidence, value)` to attach the location of a literal to a fact.
@@ -665,11 +721,20 @@ Both values are `not-evaluable`. Both leave `parts` empty.
 
 A separate statement such as `MENU.append(link)` gives another declaration for `MENU`.
 Its value is `not-evaluable` with reason `possible mutating call`.
-Extraction can finish successfully even when the final value is unknown.
-If your rule needs that value, report an incomplete check.
+The same applies if you write `menu = MENU` and then `menu.append(link)` at module scope.
+Assigning `menu = []` or `menu = MENU.copy()` before the call breaks that link.
 
-A single declaration does not guarantee that a collection keeps its original contents.
-See [changes after initialization](/how-to/sync-values/#check-for-changes-after-initialization) for writes the linter can miss.
+Keep any findings from the initializer.
+If the check needs the final menu, report it as incomplete when you see a possible write.
+
+The reader does not trace arbitrary changes to a collection.
+For example, it misses the link to `MENU` in `menu, other = MENU, []`.
+It also skips an append inside a function, even if the module calls that function directly.
+
+In either case, your worker can receive only the initializer for `MENU` without an extraction error.
+A check can pass even if the added link is broken.
+Put fixed links in the initializer or test the assembled menu after setup.
+See [changes after initialization](/how-to/sync-values/#check-for-changes-after-initialization) for registry examples.
 
 ### Read an operand or a computed key
 
@@ -774,7 +839,7 @@ The suite runner does not load `.env`. Use `--no-cache` to bypass its network ca
 
 For a rule that compares files, supply a `files` array of objects with `path` and `text`.
 Include the primary file's `path` in each expected finding.
-See the [file-set suite for CLI 0.23.0](https://github.com/omnicaliber/omnicaliber/blob/v0.23.0/examples/file-sets/rules.cases.json).
+See `examples/file-sets/rules.cases.json` in the [matching checkout](/reference/command-line/#find-a-case-and-inspect-declarations).
 
 The [test reference](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/README.md#test-a-rule)
 shows how to use files as examples and how to test fixes.
@@ -801,7 +866,7 @@ match the same finding. An unknown field in `expect` gives exit code 2.
 
 ### Test an incomplete comparison
 
-Use CLI 0.23.0 with the [v0.23.0 checkout](https://github.com/omnicaliber/omnicaliber/tree/v0.23.0).
+Use CLI 0.24.0 with the examples from the same tag.
 The suite uses [shared files](#share-a-file-between-cases).
 
 Find this case in `examples/file-sets/rules.cases.json`.
@@ -875,14 +940,14 @@ large document in less time. The rule does not change.
 1. Install the worker package with its `msgpack` extra:
 
    ```sh
-   python -m pip install "omnicaliber-worker[msgpack]==0.23.0"
+   python -m pip install "omnicaliber-worker[msgpack]==0.24.0"
    ```
 
    If you run a single file with uv, change the dependency in the script
    instead. Use the same version as before.
 
    ```python
-   # dependencies = ["omnicaliber-worker[msgpack]==0.23.0"]
+   # dependencies = ["omnicaliber-worker[msgpack]==0.24.0"]
    ```
 
 2. Add `encoding` to the manifest in `project.json`. Keep your existing

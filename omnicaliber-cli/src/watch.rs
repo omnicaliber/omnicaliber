@@ -81,6 +81,7 @@ pub(crate) async fn run(
     let super::PreparedInputs {
         inputs,
         named_keys,
+        whole_project,
         discovery_notes: discovery,
         loaded,
         ..
@@ -109,6 +110,7 @@ pub(crate) async fn run(
         args,
         inputs,
         named_keys,
+        whole_project,
         cwd,
         network,
         budget,
@@ -189,6 +191,7 @@ struct Session {
     args: Arguments,
     inputs: Vec<RunInput>,
     named_keys: HashSet<String>,
+    whole_project: bool,
     /// The working directory that `inputs` were resolved from.
     cwd: PathBuf,
     network: super::Network,
@@ -432,7 +435,15 @@ impl Session {
             .lock()
             .write_all(&finished.output)
             .map_err(|error| error.to_string())?;
-        super::write_aggregate(&finished.presentation, None, report, None, None).await?;
+        super::write_aggregate(
+            &finished.presentation,
+            None,
+            report,
+            self.whole_project,
+            None,
+            None,
+        )
+        .await?;
         eprintln!(
             "omnicaliber: {}",
             match report.exit_code() {
@@ -1001,6 +1012,7 @@ mod tests {
         let mut session = Session {
             network: crate::network(&args).map_err(anyhow::Error::msg)?,
             active: args.config.clone(),
+            whole_project: false,
             named_keys: crate::named_input_keys(&args, &inputs),
             args,
             inputs,

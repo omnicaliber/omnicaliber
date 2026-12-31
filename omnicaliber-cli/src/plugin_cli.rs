@@ -45,6 +45,9 @@ Bundled adr@1 has no digest. Approve executable plugins separately with plugin a
         /// Estimate selected cases and rounds without host model calls or assertions. Warn over budget.
         #[arg(long, requires = "budget", conflicts_with_all = ["trial_json", "ledger_json", "list"])]
         plan: bool,
+        /// Show selected cases, round estimates and budget limits without individual requests.
+        #[arg(long, requires = "plan")]
+        summary: bool,
         /// Write the execution ledger to stdout. Add --trial-json to include scores.
         #[arg(long, requires = "budget", conflicts_with = "list")]
         ledger_json: bool,
@@ -118,11 +121,11 @@ pub(crate) enum PluginCommand {
     TestSuite {
         #[command(flatten)]
         network: crate::NetworkArguments,
-        /// List suite paths, rules and case names without reading fixtures or starting workers.
+        /// List selectors to copy into --case without reading fixtures or starting workers.
         #[arg(long, conflicts_with = "case")]
         list: bool,
-        /// Run the single case with this exact, case-sensitive name across all suites.
-        #[arg(long, value_name = "NAME")]
+        /// Run one --list line or a unique exact name. Use a listed line for names starting with @.
+        #[arg(long, value_name = "SELECTOR")]
         case: Option<String>,
         /// JSON case files.
         #[arg(required = true, value_name = "SUITE")]
@@ -278,11 +281,83 @@ pub(crate) async fn run(command: PluginCommand) -> Result<u8, String> {
     }
 }
 
+fn selector_field(value: &str) -> String {
+    use std::fmt::Write as _;
+
+    let mut field = String::new();
+    for byte in value.bytes() {
+        if field.len() >= 256 {
+            return format!("{field}~{}", crate::sandbox::digest(value.as_bytes()));
+        }
+        if byte.is_ascii_alphanumeric() || b"._-/".contains(&byte) {
+            field.push(char::from(byte));
+        } else {
+            let _ = write!(field, "%{byte:02X}");
+        }
+    }
+    field
+}
+
+fn select_cases(
+    files: &[PathBuf],
+    suites: &mut Vec<Suite>,
+    selector: Option<&str>,
+    output: &mut impl Write,
+) -> Result<(), String> {
+    let mut matches = Vec::new();
+    for (file_index, (file, suite)) in files.iter().zip(suites.iter()).enumerate() {
+        let path = selector_field(&file.to_string_lossy());
+        for (index, case) in suite.cases.iter().enumerate() {
+            let id = format!(
+                "@{}.{}::{path}::{}::{}",
+                file_index + 1,
+                index + 1,
+                selector_field(&case.rule),
+                selector_field(&case.name)
+            );
+            if let Some(query) = selector {
+                let key = if query.starts_with('@') {
+                    &id
+                } else {
+                    &case.name
+                };
+                if query == key {
+                    matches.push((file_index, index, id));
+                }
+            } else {
+                writeln!(output, "{id}").map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    let Some(query) = selector else {
+        return Ok(());
+    };
+    match matches.as_slice() {
+        [] => Err(format!(
+            "no case matches {query:?}. Run --list with the same suites and copy a line into --case."
+        )),
+        [(file, index, _)] => {
+            let mut suite = suites.swap_remove(*file);
+            let case = suite.cases.swap_remove(*index);
+            suite.cases = vec![case];
+            *suites = vec![suite];
+            Ok(())
+        }
+        _ => {
+            let ids = matches.into_iter().map(|(_, _, id)| id).collect::<Vec<_>>();
+            Err(format!(
+                "ambiguous case {query:?}. Pass one of these lines to --case with the same suites:\n{}",
+                ids.join("\n")
+            ))
+        }
+    }
+}
+
 /// Run each case suite and print per-case results; exits 1 when any case fails.
 async fn run_tests(
     files: &[PathBuf],
     list: bool,
-    name: Option<&str>,
+    selector: Option<&str>,
     network: Network,
 ) -> Result<u8, String> {
     let cancellation = Cancellation::default();
@@ -292,44 +367,10 @@ async fn run_tests(
         .iter()
         .map(|file| Suite::load(file))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut matches = Vec::new();
-    for (file, suite) in files.iter().zip(&mut suites) {
-        if let Some(name) = name {
-            suite.cases.retain(|case| case.name == name);
-        }
-        if list || name.is_some() {
-            for case in &suite.cases {
-                let label = omnicaliber_core::reporting::escape_line(&format!(
-                    "{} :: {} :: {}",
-                    file.display(),
-                    case.rule,
-                    case.name
-                ));
-                if list {
-                    writeln!(output, "{label}").map_err(|e| e.to_string())?;
-                } else {
-                    matches.push(label);
-                }
-            }
-        }
-    }
-    if list {
-        return Ok(0);
-    }
-    if let Some(name) = name {
-        match matches.len() {
-            0 => {
-                return Err(format!(
-                    "no case named {name:?}. Use --list to see exact names."
-                ));
-            }
-            1 => (),
-            _ => {
-                return Err(format!(
-                    "ambiguous case {name:?} matches {}. Pass one suite or rename duplicate cases.",
-                    matches.join(", ")
-                ));
-            }
+    if list || selector.is_some() {
+        select_cases(files, &mut suites, selector, &mut output)?;
+        if list {
+            return Ok(0);
         }
     }
     for suite in suites.into_iter().filter(|suite| !suite.cases.is_empty()) {

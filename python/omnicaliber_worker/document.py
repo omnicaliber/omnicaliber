@@ -16,6 +16,17 @@ Safety = Literal["safe", "unsafe", "display"]
 
 
 @dataclass(frozen=True)
+class MarkdownNode:
+    """One node in preorder, with source character indexes and a parent index."""
+
+    kind: str
+    start: int
+    end: int
+    parent: int | None
+    level: int | None
+
+
+@dataclass(frozen=True)
 class CommentSpan:
     """Whole comment and optional syntax context in source character indexes."""
 
@@ -190,6 +201,34 @@ class Document(_TargetCount, _Dependencies):
         """The file's exact text. The rule must require `source`."""
         self._require("source")
         return self._request["source"]
+
+    @cached_property
+    def markdown_tree(self) -> tuple[MarkdownNode, ...]:
+        """Read the tree requested with source and markdown_tree@1."""
+        if "markdown_tree" not in self._request:
+            raise ValueError("the manifest's `requires` must list 'markdown_tree@1'")
+        index = self._located_source.character_index
+        nodes = []
+        for item in self._request["markdown_tree"]:
+            span = item["span"]
+            parent = item.get("parent")
+            if not nodes:
+                if item["kind"] != "document" or parent is not None:
+                    raise ValueError("expected a Markdown document root")
+            elif type(parent) is not int or not 0 <= parent < len(nodes):
+                raise ValueError("invalid Markdown parent")
+            nodes.append(
+                MarkdownNode(
+                    item["kind"],
+                    index(span["start"]),
+                    index(span["end"]),
+                    parent,
+                    item.get("level"),
+                )
+            )
+        if not nodes:
+            raise ValueError("missing Markdown document root")
+        return tuple(nodes)
 
     @cached_property
     def comment_spans(self) -> tuple[CommentSpan, ...] | None:

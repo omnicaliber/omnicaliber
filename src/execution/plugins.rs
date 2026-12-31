@@ -20,6 +20,7 @@ pub(super) type WorkerProse = Result<(ProseView, Vec<String>), String>;
 
 #[derive(Default)]
 pub(super) struct ParsedInputs {
+    tree: Option<Result<Vec<protocol::MarkdownNode>, String>>,
     front_matter: Option<Result<protocol::FrontMatter, String>>,
     data: Option<Result<protocol::ParsedData, String>>,
 }
@@ -41,20 +42,104 @@ fn requested<T>(required: bool, input: Option<&Result<T, String>>) -> Result<Opt
     input.filter(|_| required).map(Result::as_ref).transpose()
 }
 
+fn markdown_tree(
+    host: &Host,
+    path: &Path,
+    source: &str,
+) -> Result<Vec<protocol::MarkdownNode>, String> {
+    use crate::{
+        artifacts::markdown::{Document, NodeKind as N},
+        formats::Format,
+    };
+    use protocol::MarkdownNodeKind as K;
+
+    if !matches!(
+        Format::from_extension(&host.extension(path)),
+        Some(Format::Markdown)
+    ) {
+        return Err("markdown_tree@1 requires Markdown".into());
+    }
+    let document = Document::parse_with_front_matter(source).map_err(|error| error.to_string())?;
+    document
+        .nodes()
+        .iter()
+        .map(|node| {
+            let mut level = None;
+            let kind = match node.kind() {
+                N::Document => K::Document,
+                N::Paragraph => K::Paragraph,
+                N::Heading(value) => {
+                    level = std::num::NonZeroU64::new(u64::from(*value));
+                    K::Heading
+                }
+                N::Table => K::Table,
+                N::TableHead => K::TableHead,
+                N::TableRow => K::TableRow,
+                N::TableCell => K::TableCell,
+                N::BlockQuote => K::BlockQuote,
+                N::List(_) => K::List,
+                N::Item => K::Item,
+                N::CodeBlock(Some(_)) => K::FencedCode,
+                N::CodeBlock(None) => K::IndentedCode,
+                N::HtmlBlock => K::HtmlBlock,
+                N::FootnoteDefinition(_) => K::FootnoteDefinition,
+                N::Emphasis => K::Emphasis,
+                N::Strong => K::Strong,
+                N::Link(_) => K::Link,
+                N::Image(_) => K::Image,
+                N::Text(_) => K::Text,
+                N::Code(_) => K::InlineCode,
+                N::Html(_) => K::Html,
+                N::InlineHtml(_) => K::InlineHtml,
+                N::FootnoteReference(_) => K::FootnoteReference,
+                N::SoftBreak => K::SoftBreak,
+                N::HardBreak => K::HardBreak,
+                N::ThematicBreak => K::ThematicBreak,
+                N::JsxBlock(_)
+                | N::InlineJsx(_)
+                | N::ExpressionBlock(_)
+                | N::InlineExpression(_)
+                | N::Esm(_) => return Err("unexpected MDX node in Markdown".into()),
+            };
+            let span = node.span();
+            Ok(protocol::MarkdownNode {
+                kind,
+                level,
+                parent: node.parent().map(|index| index as u64),
+                span: protocol::Span {
+                    start: span.start as u64,
+                    end: span.end as u64,
+                },
+            })
+        })
+        .collect()
+}
+
+type ParsedViews<'a> = (
+    Option<&'a protocol::FrontMatter>,
+    Option<&'a protocol::ParsedData>,
+    Option<&'a [protocol::MarkdownNode]>,
+);
+
 impl ParsedInputs {
+    fn requested_tree(
+        tree: &mut Option<Result<Vec<protocol::MarkdownNode>, String>>,
+        required: bool,
+        parse: impl FnOnce() -> Result<Vec<protocol::MarkdownNode>, String>,
+    ) -> Result<Option<&[protocol::MarkdownNode]>, String> {
+        required
+            .then(|| tree.get_or_insert_with(parse).as_deref())
+            .transpose()
+            .map_err(Clone::clone)
+    }
+
     pub(super) fn get(
         &mut self,
         host: &Host,
         inputs: DocumentInputs,
         path: &Path,
         source: &str,
-    ) -> Result<
-        (
-            Option<&protocol::FrontMatter>,
-            Option<&protocol::ParsedData>,
-        ),
-        String,
-    > {
+    ) -> Result<ParsedViews<'_>, String> {
         let fields = inputs
             .front_matter
             .then(|| {
@@ -73,7 +158,10 @@ impl ParsedInputs {
             })
             .transpose()
             .map_err(Clone::clone)?;
-        Ok((fields, data))
+        let tree = Self::requested_tree(&mut self.tree, inputs.markdown_tree, || {
+            markdown_tree(host, path, source)
+        })?;
+        Ok((fields, data, tree))
     }
 }
 
@@ -154,8 +242,10 @@ impl Host {
             let prose = requested(inputs.prose, prose.as_ref());
             let spans = requested(inputs.comment_spans, comments.as_ref());
             let parsed_inputs = parsed.get(self, inputs, path, source);
-            let (prose, spans, fields, data) = match (prose, spans, &parsed_inputs) {
-                (Ok(view), Ok(spans), Ok((fields, data))) => (view, spans, *fields, *data),
+            let (prose, spans, fields, data, tree) = match (prose, spans, &parsed_inputs) {
+                (Ok(view), Ok(spans), Ok((fields, data, tree))) => {
+                    (view, spans, *fields, *data, *tree)
+                }
                 (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
                     results.extend(
                         rules
@@ -170,7 +260,7 @@ impl Host {
             let errors = prose
                 .map(|(_, errors)| errors)
                 .or_else(|| spans.map(|comments| &comments.errors));
-            let sent = (view, fields, data, spans);
+            let sent = (view, fields, data, spans, tree);
             let checked = self
                 .check_document(&rules, (path, source), sent, cancellation, |id, finding| {
                     self.ground(id, finding, source, &captured, view, inputs)
@@ -544,6 +634,32 @@ mod tests {
     use super::*;
     use crate::artifacts::prose::ProseBuilder;
     use crate::plugins::protocol::{Edit, Fix, FixSafety, Span};
+
+    #[test]
+    fn markdown_tree_parses_once_per_snapshot_even_on_failure() {
+        for count in [0, 1, 4] {
+            for success in [true, false] {
+                let mut cache = ParsedInputs::default();
+                let mut parses = 0;
+                for index in 0..5 {
+                    let tree = ParsedInputs::requested_tree(&mut cache.tree, index < count, || {
+                        parses += 1;
+                        if success {
+                            Ok(Vec::new())
+                        } else {
+                            Err("invalid frontmatter".into())
+                        }
+                    });
+                    if index >= count {
+                        assert!(matches!(tree, Ok(None)));
+                    } else {
+                        assert_eq!(tree.is_ok(), success);
+                    }
+                }
+                assert_eq!(parses, usize::from(count > 0));
+            }
+        }
+    }
 
     #[derive(Clone, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
     #[serde(deny_unknown_fields)]

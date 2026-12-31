@@ -240,6 +240,21 @@ fn inside_worktree(root: &Path) -> Result<bool, String> {
     Ok(false)
 }
 
+fn directory_builder(root: &Path, respect_ignore: bool) -> Result<WalkBuilder, String> {
+    let require_git = respect_ignore && inside_worktree(root)?;
+    let mut builder = WalkBuilder::new(root);
+    builder
+        .hidden(false)
+        .follow_links(false)
+        .git_ignore(respect_ignore)
+        .git_global(respect_ignore)
+        .git_exclude(respect_ignore)
+        .ignore(respect_ignore)
+        .parents(respect_ignore)
+        .require_git(require_git);
+    Ok(builder)
+}
+
 /// Walk `root`, returning the lintable files that match `matcher` (every file
 /// when `None`) in deterministic order, and whether the configuration excluded
 /// anything. Keep traversal errors alongside the files we can check.
@@ -255,30 +270,13 @@ pub(crate) fn walk(
         result.excluded = true;
         return result;
     }
-    let respect_ignore = filters.respect_ignore;
-    let require_git = if respect_ignore {
-        match inside_worktree(root) {
-            Ok(inside) => inside,
-            Err(error) => {
-                result
-                    .errors
-                    .push(omnicaliber_core::reporting::escape_line(&error));
-                return result;
-            }
+    let mut builder = match directory_builder(root, filters.respect_ignore) {
+        Ok(builder) => builder,
+        Err(error) => {
+            result.errors.push(crate::escape_lines(&error));
+            return result;
         }
-    } else {
-        false
     };
-    let mut builder = WalkBuilder::new(root);
-    builder
-        .hidden(false)
-        .follow_links(false)
-        .git_ignore(respect_ignore)
-        .git_global(respect_ignore)
-        .git_exclude(respect_ignore)
-        .ignore(respect_ignore)
-        .parents(respect_ignore)
-        .require_git(require_git);
     // Skip an excluded directory without reading it. Filtering its files
     // afterwards would give the same result but walk the whole tree first.
     let pruned = Arc::new(AtomicBool::new(false));
@@ -349,6 +347,8 @@ pub(crate) struct DirectoryPair {
     pub paths: [PathBuf; 2],
     pub active: [bool; 2],
     pub discover: bool,
+    pub index: usize,
+    pub required: bool,
 }
 
 impl DirectoryPair {
@@ -360,11 +360,51 @@ impl DirectoryPair {
     }
 }
 
+fn check_required_pairs(
+    base: &Path,
+    filters: &Filters<'_>,
+    pairs: &[DirectoryPair],
+    present: &HashSet<PathBuf>,
+    links: &[PathBuf],
+    result: &mut Walk,
+) -> Result<(), String> {
+    let mut matchers = directory_builder(base, filters.respect_ignore)?.build_matchers();
+    let Some(matcher) = matchers.first_mut() else {
+        return Err("cannot determine directory ignore rules".into());
+    };
+    for pair in pairs.iter().filter(|pair| pair.discover && pair.required) {
+        let in_scope = |path: &PathBuf| {
+            let Ok(relative) = path.strip_prefix(base) else {
+                return false;
+            };
+            !filters.exclusions.excludes_file(path)
+                && !relative
+                    .iter()
+                    .any(|part| VERSION_CONTROL.iter().any(|name| part == *name))
+                && !links.iter().any(|link| path.starts_with(link))
+                && !matcher.matched(relative, false).is_ignore()
+                && !filters.is_baseline(path)
+        };
+        if pair.paths.iter().all(in_scope) {
+            for (side, path) in ["left", "right"].into_iter().zip(&pair.paths) {
+                if !present.contains(path) {
+                    result.errors.push(format!(
+                        "omnicaliber/name-sets comparisons[{}].{side}.file {}: missing required regular file",
+                        pair.index, crate::escape_lines(&path.display().to_string())
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn walk_directory(
     root: &Path,
     filters: &Filters<'_>,
     cwd: &Path,
     pairs: &[DirectoryPair],
+    check_required: bool,
 ) -> Walk {
     if !pairs.iter().any(|pair| pair.discover) {
         return walk(root, None, filters, cwd);
@@ -398,6 +438,17 @@ pub(crate) fn walk_directory(
         .map(|path| absolute(path))
         .filter(|path| candidates.contains(path))
         .collect();
+    let links = result
+        .links
+        .iter()
+        .map(|path| absolute(path))
+        .collect::<Vec<_>>();
+    if check_required
+        && let Err(error) =
+            check_required_pairs(&base, filters, pairs, &present, &links, &mut result)
+    {
+        result.errors.push(crate::escape_lines(&error));
+    }
     // Checking a shared path starts every comparison that names it.
     // Prefer its peer when a second comparison did not survive the walk.
     let complete = |pair: &DirectoryPair| pair.paths.iter().all(|path| present.contains(path));
@@ -480,7 +531,7 @@ pub(crate) fn resolve_with_pairs(
         {
             let (walked, empty) = if directory {
                 (
-                    walk_directory(token, filters, cwd, pairs),
+                    walk_directory(token, filters, cwd, pairs, true),
                     "no lintable files found in directory",
                 )
             } else {

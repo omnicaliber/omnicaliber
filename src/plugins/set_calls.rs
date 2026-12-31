@@ -36,6 +36,8 @@ impl ReferenceCollections {
 
 /// One file of a set, with the inputs that the set requires.
 pub(crate) struct CollectInput<'a> {
+    /// Captured bytes for a file-set member with complete input projections.
+    pub(crate) cache_source: Option<&'a [u8]>,
     pub(crate) native_reference: bool,
     pub(crate) view: Option<&'a super::semantic_views::ResolvedView>,
     pub(crate) set: &'a str,
@@ -44,6 +46,7 @@ pub(crate) struct CollectInput<'a> {
     pub(crate) snapshot: &'a Snapshot,
     pub(crate) source: Option<&'a str>,
     pub(crate) prose: Option<&'a ProseView>,
+    pub(crate) markdown_tree: Option<&'a [protocol::MarkdownNode]>,
     pub(crate) declarations: Option<&'a protocol::Declarations>,
     pub(crate) references: Option<&'a protocol::FileReferences>,
     pub(crate) data: Option<&'a protocol::ParsedData>,
@@ -87,6 +90,37 @@ pub(crate) struct Comparison {
 pub(crate) struct Compared {
     pub(crate) finding: protocol::SetFinding,
     pub(crate) requires_complete: BTreeSet<String>,
+}
+
+fn decode_collection<T>(
+    mut result: Value,
+    view: Option<&super::semantic_views::ResolvedView>,
+    snapshot: &protocol::Snapshot,
+    locate: &impl Fn(protocol::Fact) -> Result<T, String>,
+) -> Result<Collection<T>, String> {
+    let facts =
+        take(&mut result, "facts").ok_or("invalid collect result: a facts array is required")?;
+    let mut errors = Vec::new();
+    let dependencies = evidence(&mut result, "dependencies", &mut errors);
+    let rest: protocol::Collected = serde_json::from_value(result)
+        .map_err(|error| format!("invalid collect result: {error}"))?;
+    let facts = facts
+        .into_iter()
+        .enumerate()
+        .map(|(index, fact)| {
+            serde_json::from_value(fact)
+                .map_err(|error| error.to_string())
+                .and_then(|mut fact: protocol::Fact| {
+                    if let Some(view) = view {
+                        view.validate_fact(&mut fact, snapshot)?;
+                    }
+                    locate(fact)
+                })
+                .map_err(|error| format!("facts[{index}]: {error}"))
+        })
+        .collect();
+    errors.extend(rest.errors);
+    Ok((facts, errors, dependencies))
 }
 
 impl Host {
@@ -177,6 +211,7 @@ impl Host {
             source: input.source.map(str::to_owned),
             front_matter: input.front_matter.cloned(),
             data: input.data.cloned(),
+            markdown_tree: input.markdown_tree.unwrap_or_default().to_vec(),
             declarations: input.declarations.cloned(),
             references: input.references.cloned(),
         };
@@ -190,40 +225,98 @@ impl Host {
         let cached = key
             .as_ref()
             .and_then(|key| responses.responses().get(key).cloned());
-        let mut result = if let Some(result) = cached {
-            result?
-        } else {
-            let result = self.call(worker, request, cancellation, None).await;
-            if input.native_reference
-                && let Some(key) = key
+        let validate = |raw| decode_collection(raw, view, &snapshot, &locate);
+        if let Some(result) = cached {
+            return validate(result?);
+        }
+        if let (Some(view), Some(bytes)) = (view, input.cache_source) {
+            let diagnostics = self
+                .extractors
+                .diagnostics
+                .as_ref()
+                .map(|d| d.for_artifact(input.path));
+            if let Some(mut cache) = self.view_cache().cloned()
+                && let Ok((settings, revision)) =
+                    self.collection_settings(view, &request, cancellation)
             {
-                responses.responses().insert(key, result.clone());
+                cache.diagnostics = diagnostics;
+                return cache
+                    .reuse_collection(
+                        bytes,
+                        &settings,
+                        self.call(worker, request, cancellation, None),
+                        validate,
+                        |(facts, errors, dependencies)| {
+                            if !errors.is_empty() || facts.iter().any(Result::is_err) {
+                                return Err("incomplete");
+                            }
+                            if !dependencies.as_ref().is_some_and(|d| d.values.is_empty()) {
+                                return Err("unverified_dependencies");
+                            }
+                            if self.collection_revision(collector, cancellation).as_ref()
+                                != Ok(&revision)
+                            {
+                                return Err("implementation_changed");
+                            }
+                            Ok(())
+                        },
+                    )
+                    .await;
             }
-            result?
-        };
-        let facts = take(&mut result, "facts")
-            .ok_or("invalid collect result: a facts array is required")?;
-        let mut errors = Vec::new();
-        let dependencies = evidence(&mut result, "dependencies", &mut errors);
-        let rest: protocol::Collected = serde_json::from_value(result)
-            .map_err(|error| format!("invalid collect result: {error}"))?;
-        let facts = facts
-            .into_iter()
-            .enumerate()
-            .map(|(index, fact)| {
-                serde_json::from_value(fact)
-                    .map_err(|error| error.to_string())
-                    .and_then(|mut fact: protocol::Fact| {
-                        if let Some(view) = view {
-                            view.validate_fact(&mut fact, &snapshot)?;
-                        }
-                        locate(fact)
-                    })
-                    .map_err(|error| format!("facts[{index}]: {error}"))
-            })
-            .collect();
-        errors.extend(rest.errors);
-        Ok((facts, errors, dependencies))
+            if let Some(d) = diagnostics {
+                d.view("semantic_view", "bypass", bytes, Value::Null);
+            }
+        }
+        let result = self.call(worker, request, cancellation, None).await;
+        if input.native_reference
+            && let Some(key) = key
+        {
+            responses.responses().insert(key, result.clone());
+        }
+        validate(result?)
+    }
+
+    fn collection_revision(
+        &self,
+        provider: &str,
+        cancellation: &Cancellation,
+    ) -> Result<String, String> {
+        let worker = self.plugins.rule_worker(provider)?;
+        let files = worker.rule_files(Some(self.rule_definition(provider)?))?;
+        fingerprint(&files, &self.root, cancellation, &self.digests)
+    }
+
+    fn collection_settings(
+        &self,
+        view: &super::semantic_views::ResolvedView,
+        request: &protocol::CollectRequest,
+        cancellation: &Cancellation,
+    ) -> Result<(String, String), String> {
+        let provider = &view.binding.provider;
+        let worker = self.plugins.rule_worker(provider)?;
+        let definition = self.rule_definition(provider)?;
+        let revision = self.collection_revision(provider, cancellation)?;
+        let manifest = &worker.manifest;
+        let facts = json!([
+            view.key,
+            request,
+            worker
+                .directory
+                .to_str()
+                .ok_or("invalid worker directory")?,
+            manifest.id,
+            manifest.version,
+            manifest.command,
+            manifest.encoding,
+            manifest.component_digest,
+            definition,
+            manifest.view_schemas,
+            revision,
+        ]);
+        Ok((
+            crate::execution::identity::digest("semantic-collection-v1", &facts),
+            revision,
+        ))
     }
 
     /// Compare the facts of every set.

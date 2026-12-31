@@ -24,7 +24,7 @@ pub(super) fn serialize(
     let format = super::stages::format(options, rules);
     report = one_front_matter_failure(report, format, source, []);
     report.identify(path);
-    RunReport::enforce_sentence_requirements(std::slice::from_mut(&mut report));
+    RunReport::enforce_selector_requirements(std::slice::from_mut(&mut report));
     report.apply_policy(policy);
     report.set_producer(&Producer::Browser);
     let finalized = omnicaliber_core::execution::sdk::finish_report(
@@ -33,30 +33,36 @@ pub(super) fn serialize(
         options.generate_baseline,
     )?;
     let report = &finalized.report;
-    let range = |span: &std::ops::Range<usize>| {
+    let utf16 = |source: &str, span: &std::ops::Range<usize>| {
         json!({
             "start": source[..span.start].encode_utf16().count(),
             "end": source[..span.end].encode_utf16().count(),
         })
     };
+    let range = |span: &std::ops::Range<usize>| utf16(source, span);
     let findings: Vec<_> = report.artifacts().iter().flat_map(ArtifactReport::findings).map(|finding| {
         let primary = finding.primary();
+        let text = match primary.path.as_deref() {
+            Some(peer) => options.files.get(peer).ok_or_else(|| format!("missing evidence for {peer}"))?.as_str(),
+            None => source,
+        };
         let related: Vec<_> = finding.related.iter().filter_map(|location| match location {
             RelatedLocation::SameArtifact(span) | RelatedLocation::Structured { span, .. } => Some(range(span)),
             RelatedLocation::CrossArtifact { .. } | RelatedLocation::ExternalCitation { .. } => None,
         }).collect();
-        json!({
+        Ok::<_, String>(json!({
+            "path": primary.path.as_deref().unwrap_or(path),
             "producer": finding.producer,
             "rule_id": finding.rule_id.as_str(),
             "finding_code": finding.finding_code, "message": finding.message,
             "severity": finding.severity().to_string(), "confidence": finding.confidence,
             "accepted": finding.accepted(), "low_confidence": finding.low_confidence(),
-            "span": primary.span, "utf16": range(&primary.span),
+            "span": primary.span, "utf16": utf16(text, &primary.span),
             "line": primary.line, "column": primary.column,
             "evidence": {"primary": primary.evidence, "related": finding.related, "fragments": finding.fragments()},
             "related": related, "related_locations": finding.related, "structured": primary.structured,
-        })
-    }).collect();
+        }))
+    }).collect::<Result<_, _>>()?;
     let errors = errors(report);
     // The same failures with the check, status, and position a host needs to
     // show each one beside the findings. `errors` is their text alone.

@@ -62,7 +62,7 @@ have different compiler requirements.
 
 The project binds `tools` to `project/dependencies` and supplies the
 release families and inventory once. Both consumers request
-`npm/dependencies@1`. The host calls `collect_tools` once per manifest in [rules.py](rules.py). It reads direct
+`npm/dependencies@1`. On a miss the host calls [`collect_tools`](rules.py) once per manifest. It reads direct
 `dependencies` and `devDependencies` and points each fact at the version
 string. For example, given
 
@@ -106,6 +106,71 @@ Run `omnicaliber check tools.pins` there. The same consumers report the
 range and the Playwright mismatch. The catalog parser reads source
 directly and locates each constraint. A malformed line makes the result
 incomplete.
+
+### Check reuse across processes
+
+From the repository root, use a new cache for the browser tool rules.
+Each call to this shell function starts a separate CLI process.
+
+```sh
+cache=$(mktemp -d target/views.XXXXXXXX)
+check_tools() {
+  target/debug/omnicaliber check --verbose --cache-dir "$cache" \
+    --rule project/pin-browser-tools --rule project/align-browser-tools \
+    "$@" playground/package.json
+}
+check_tools
+check_tools
+check_tools --no-cache
+```
+
+The first check reports three misses, one per manifest. The second reports
+three hits. Both rules still compare the current declarations. The last
+check reads and writes no cache entries. It prints no view cache summary.
+The `reused` field above tells you that two consumers shared a collection
+in one process. Use `--verbose` or the `semantic_view` events in
+`--cache-diagnostics` to check reuse across processes.
+
+In [rules.py](rules.py), `collect_tools` calls `member.declare_dependencies({})`.
+The [TypeScript route collector](../../javascript/examples/consistency.ts)
+calls `declareDependencies({})`. Both read only the supplied inputs.
+List helper files under the provider's `implementation_files`.
+If your collector reads a registry, declare its revision instead.
+The CLI has to call the collector again to learn the current revision.
+You don't need a worker cache grant for either example.
+
+### Change one route
+
+Use Node.js and Python from the checkout's development environment.
+Run these commands from the repository root in a shell that continues
+after a finding. Keep the temporary directory under `target` so the
+relative paths to both SDKs resolve.
+
+```sh
+demo=$(mktemp -d target/routes.XXXXXXXX)
+cp examples/file-sets/mixed-consistency.json examples/file-sets/typescript-project.json \
+  examples/file-sets/inventory.json examples/file-sets/inventory.py "$demo/"
+mkdir "$demo/specs"
+printf 'route GET /api/projects\n' > "$demo/server.txt"
+printf 'route PUT /api/projects\n' > "$demo/specs/projects.md"
+check_routes() {
+  target/debug/omnicaliber check --config "$demo/mixed-consistency.json" \
+    --rule project/routes --verbose --cache-dir "$demo/cache" "$demo/server.txt"
+}
+check_routes
+check_routes
+printf 'route GET /api/projects\n' > "$demo/specs/projects.md"
+check_routes
+printf 'route dynamic\n' >> "$demo/server.txt"
+check_routes
+check_routes
+```
+
+| Input                  | Expected result                                                                                                        |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Different methods      | Both checks exit 1 with the missing GET and PUT. The second check has two hits.                                        |
+| Corrected spec         | The check exits 0 with one hit and one miss. The unchanged server now agrees with the spec.                            |
+| Malformed server route | Both checks exit 2. Each reuses the spec and retries the server. The host skips storage for the incomplete collection. |
 
 ## Compare an array and a tuple
 
@@ -205,9 +270,13 @@ From this directory, run
 ```sh
 omnicaliber plugin test-suite --list rules.cases.json
 omnicaliber plugin test-suite rules.cases.json --case "missing action version"
-omnicaliber plugin test-suite rules.cases.json --case "changed label"
+omnicaliber plugin test-suite rules.cases.json --case @1.7::rules.cases.json::project/action-parity::changed%20label
 omnicaliber plugin preview-declarations actions.ts
 ```
+
+Use a unique name or copy a whole line from `--list` into `--case`.
+The second selector picks the seventh case in the first suite.
+Keep the suite paths in the same order and leave `%20` in place.
 
 Listing the cases does not read `actions.ts`. If the file is missing,
 the list still appears, but the `changed label` case fails with exit code 1.

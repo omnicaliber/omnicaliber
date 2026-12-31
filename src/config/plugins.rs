@@ -130,6 +130,7 @@ pub(crate) struct DocumentInputs {
     pub prose: bool,
     pub source: bool,
     pub comment_spans: bool,
+    pub markdown_tree: bool,
     pub front_matter: bool,
     pub data: bool,
     pub references: bool,
@@ -152,6 +153,7 @@ impl DocumentInputs {
                 "prose" => &mut inputs.prose,
                 "source" => &mut inputs.source,
                 "data" => &mut inputs.data,
+                "markdown_tree@1" => &mut inputs.markdown_tree,
                 "comment_spans" if !set => &mut inputs.comment_spans,
                 "declarations" if set => &mut inputs.declarations,
                 "references" if set => &mut inputs.references,
@@ -161,6 +163,9 @@ impl DocumentInputs {
             if std::mem::replace(input, true) {
                 return None;
             }
+        }
+        if inputs.markdown_tree && (!inputs.source || inputs.data) {
+            return None;
         }
         (!requires.is_empty()).then_some(inputs)
     }

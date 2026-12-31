@@ -784,6 +784,19 @@ outside the accepted set. Keep current findings, matching, exit status and
 baseline bytes unchanged. The notices describe the use of an acceptance.
 A change to the evidence can still leave the defect in place.
 
+When the run has no record for a path, report it as unchecked. A file
+outside the selection and a deleted file can leave the same gap, even
+on a project scan. Do not infer deletion or probe the current filesystem.
+Multiple artifact records for one path mean the run checked it more than
+once. Both cases leave the acceptance unassessed.
+
+For a focused check, including a pre-commit file list, print one count of
+acceptances on unchecked paths. Keep this count with `--quiet`. Print
+each notice with `--verbose` or when discovery covers the project root.
+Always show other notices and warnings individually. Keep every notice
+in JSON and saved runs. Use the run's evidence to assess peers before
+grouping notices, since an explicit path can select a whole file set.
+
 - Report `unused` only when the complete, compatible check found no
   candidate. Use the revision matcher's previous occurrence assessment,
   then check dependencies across the run. A local built-in rule must need
@@ -836,6 +849,16 @@ describe collisions between warning signatures. Follow their practice of
 tracking individual warnings. Reject occurrence order as a tie breaker
 across edits because deleting the first duplicate renumbers the rest.
 Their Java results do not measure accuracy for prose or model judgments.
+
+[Johnson et al., ICSE 2013](https://people.cs.gmu.edu/~johnsonb/docs/icse2013.pdf)
+found that warning presentation discouraged developers from using analysis
+tools. A count keeps a long list of unrelated acceptances from obscuring
+an ambiguous match. ESLint's `--pass-on-unpruned-suppressions` can silence
+unused suppression errors. We keep the count visible so authors know
+which checks remain incomplete. Qodana's absent category alone cannot
+distinguish a skipped file from repeated checks. Neither tool's cited
+documentation specifies how to handle duplicate run records, and the
+interviews did not test this summary or its effect on hook users.
 
 ## Reviewing stored baselines
 

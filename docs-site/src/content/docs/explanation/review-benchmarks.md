@@ -4,9 +4,11 @@ title: Review benchmarks
 description: Compare provider charges, missed violations and false alarms when you delegate checks or give an agent more evidence.
 ---
 
-**Delegating checks cut provider charges by about 80% with comparable findings on two synthetic campaigns.**
-Both workflows caught 42 of 44 violations, raised one false alarm and resolved every decision.
-Provider charges fell from $0.02734 to $0.00558. These figures exclude setup, maintenance, local computation and human review.
+**Provider charges fell from $0.02734 to $0.00558 when we delegated checks**, a saving of about 80% across two synthetic campaigns.
+With either method, we recorded 42 of 44 violations, one false alarm and no unresolved decisions.
+The missed violations differed by campaign.
+
+These charges exclude setup, maintenance, local computation and human review.
 
 ## Which checks did the agent delegate?
 
@@ -36,20 +38,22 @@ Dates use Coordinated Universal Time (UTC). Charges are in United States dollars
 
 Each campaign had four pages, two policy revisions and two trials.
 The counts include repeated checks of the same pages.
-Delegation caught a desktop instruction that full review missed in both survey trials.
-Full review caught a hosted backup offer that delegation missed in both podcast trials.
 
 Before the trials, we required lower charges on each campaign with no extra misses, false alarms or unresolved decisions.
-Delegation raised an extra false alarm on the survey and missed the backup offer on the podcast.
-Neither campaign met every condition.
+Neither campaign met all the conditions.
+
+In both field survey trials, the agent missed a desktop instruction during full review.
+With delegation, we recorded all violations but one extra false alarm.
+
+In both podcast trials, the agent flagged a hosted backup offer during full review.
+With delegation, we missed it both times.
 
 ## How do these results apply to your project?
 
-These trials show what delegation can save on a specific task.
-Results across different repositories and rules help us choose defaults.
-Your project can choose different settings if the costs of mistakes differ.
-For example, a missed disclosure may cost more than several false alarms.
+The cost of a mistake depends on the task.
+A missed disclosure may cost more than several false alarms.
 A false alarm that blocks a release can also be expensive.
+Test several rules and repositories before you choose defaults.
 
 [Tell us about your project](/how-to/give-feedback/).
 Which checks did you keep, and how did they change your review time?
@@ -88,9 +92,10 @@ same synthetic Markdown pages. We change the policy and keep the pages fixed.
 - `combined` also gives `GPT-5.4` the CLI findings. Neither agent sees Jev answers.
 
 **Caught** counts detected violations across all trials and revisions.
-**Every trial** counts the page, check and revision combinations where the method found the violation each time.
+**Every trial** shows how many violations we detected consistently across trials.
+We count each combination of page, check and revision once.
 A false alarm is a finding where the label indicates no violation.
-**Decisions** counts definite answers out of all planned checks.
+**Decisions** is the number of definite answers divided by the number of planned checks.
 Uncertain answers, failures and skipped checks stay in the denominator.
 
 We disabled the host cache.
@@ -188,14 +193,14 @@ python3 scripts/benchmark_site.py --check
 To check the podcast result, open the [delegation recording](https://www.omnicaliber.com/benchmarks/delegation.json).
 Find the `audio` rows for the `change` revision.
 The labels include `archive` under `offer`. Jev left the offer uncertain.
-In both trials, `delegated.fallback.archive` is `false`. Full review flagged the offer twice.
+In both trials, `delegated.fallback.archive` is `false`. The agent flagged the offer twice during full review.
 
 For the launch campaign, open the launch observations. Find the row with method
 `agent`, edit `rename` and trial `2`. Trials start at zero.
 The value of `answers.archive.term` is `false`.
 The launch labels include `archive` under `edits.rename.term`.
 
-The page denies availability, but the policy bans the word "sandbox" even in a denial.
+The policy bans the word `sandbox` even when the page says the service is unavailable.
 The scorer in `scripts/review_benchmark.py` counts this answer as a miss. It does not grade the explanation.
 
 ## Repeat the launch or partner experiment
@@ -203,7 +208,7 @@ The scorer in `scripts/review_benchmark.py` counts this answer as a miss. It doe
 A live run sends page content to providers and can incur charges.
 Set `OPENROUTER_API_KEY` in your environment. Use a new output path.
 This example uses uv and Rust and sets a budget of two dollars.
-The budget limits requests. It cannot guarantee the final bill.
+The budget limits requests. Actual charges can differ.
 
 ```sh
 cargo build --locked -p omnicaliber-cli --bin omnicaliber

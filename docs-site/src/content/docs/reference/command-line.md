@@ -263,6 +263,12 @@ For example, a staged check can exclude a file.
 Use `--output-format json` to read the messages in `baseline_usage`.
 These messages do not change the baseline or the exit code.
 
+When you check part of a project, the CLI counts baseline entries for unchecked paths.
+The count also appears with `--quiet`.
+Use `--verbose` to list each entry.
+A project scan lists each entry even if you deleted the file.
+An unchecked path alone does not prove that you deleted a file.
+
 A finding can appear again if the CLI cannot verify that the rule checked the same inputs.
 For example, 0.11.0 included selected frontmatter fields when it recorded a body finding for `omnicaliber/no-em-dash`.
 Version 0.12.0 evaluates the body separately.
@@ -366,7 +372,7 @@ For `omnicaliber/name-sets`, put `"require_match": true` beside `file` on each s
 If that side selects no names, the check exits with code 2.
 By default, zero matches can give exit code 0.
 
-If no path matches, the rule shows `empty` and the check can exit with code 0.
+If no path matches, the check can exit with code 0.
 Pass a file from either side to start the comparison.
 
 With `--rule-coverage`, the text report groups the two selectors under each comparison.
@@ -380,6 +386,11 @@ One comparison can run while another never starts.
 Look for `unstarted` in the text report or `unstarted_comparisons` in the JSON coverage entry.
 An unstarted comparison alone does not change the exit code.
 Check a file from the omitted pair to run that comparison.
+
+Run `omnicaliber check --error-on unstarted-comparison .` in CI to fail on any missed pair.
+Coverage shows `partial` when some pairs ran and `unstarted` when none ran.
+If either side requires a match, a directory check reports missing dotfiles even without this flag.
+Exclusions and ignore files still apply.
 
 For a glossary, set `language.require_match` to `true` to require a sentence across files with the same rule options.
 The [sentence counts](#sentence-selection-counts) show how many sentences the filter excluded.
@@ -477,7 +488,7 @@ For example, this case needs no files for unrelated comparisons.
 ```json
 {
   "name": "dash",
-  "path": "a.md",
+  "check": ["a.md"],
   "rules": ["omnicaliber/no-em-dash"],
   "files": [{ "path": "a.md", "text": "Here — there." }],
   "expect": [{ "rule": "omnicaliber/no-em-dash", "lines": [1] }]
@@ -493,21 +504,29 @@ Use `"rules": ["omnicaliber/name-sets", "omnicaliber/no-em-dash"]` to check both
 
 ### Isolate a comparison or repeat a model check
 
-Keep the case path and put both files in `files`.
-This case expects a policy comparing the setting names in the README and server.
+Put all inputs in `files`. List the paths to evaluate in `check`.
+Other files supply context. When you check multiple paths, give each expectation a checked `path`.
+
+The paths in `files` and `check` start at the configuration directory.
+Paths in `name-sets` selectors start at the Git checkout root.
+This example puts the configuration at that root and compares settings in the README and server.
 
 ```json
 {
   "name": "document each server setting",
-  "path": "README.md",
+  "check": ["README.md", "config.ts"],
   "files": [
     { "path": "README.md", "text": "APP_PORT" },
     { "path": "config.ts", "text": "env.APP_PORT" }
   ],
-  "expect": [{ "rule": "omnicaliber/name-sets", "lines": [] }]
+  "expect": [
+    { "path": "README.md", "rule": "omnicaliber/name-sets", "lines": [] },
+    { "path": "config.ts", "rule": "omnicaliber/name-sets", "lines": [] }
+  ]
 }
 ```
 
+Use one checked path for `stop` or `--fresh-trials`.
 A missing peer fails the comparison even if it exists on disk.
 Workers that open files directly still see the checkout.
 
@@ -528,7 +547,7 @@ Add this case to `cases` in your suite.
 ```json
 {
   "name": "missing link target",
-  "path": "a.md",
+  "check": ["a.md"],
   "rules": ["omnicaliber/references-exist"],
   "files": [{ "path": "a.md", "text": "See [documentation](disk.md)" }],
   "expect": [{ "rule": "omnicaliber/references-exist", "lines": [1] }]
@@ -705,7 +724,7 @@ Use a nonempty array under `stop` to check both errors in one project case.
 ```json
 {
   "name": "both selectors miss",
-  "path": "a.md",
+  "check": ["a.md"],
   "rules": ["omnicaliber/name-sets"],
   "files": [
     { "path": "a.md", "text": "other-hook" },
@@ -763,6 +782,29 @@ omnicaliber pack try adr@1 --records decisions --section "Decision Outcome" --su
 - Check each decision path for a matching heading or a missing section.
   Add `--full-excerpts` to read the full text of each selected section.
 
+```sh
+omnicaliber test suite.json --case dash --budget budget.json5 --plan --summary
+omnicaliber pack try adr@1 --records decisions --section "Decision Outcome" --text
+```
+
+For `test`, `--summary` requires `--plan` and a budget.
+The plan lists exact names in `cases` and estimates in `rounds`.
+Check `summary.estimated_requests`, `summary.estimated_usd` and `summary.budget_usd`.
+If `summary.partial` is true, totals can be null.
+Use `priced_requests` and `priced_estimated_usd` only as subtotals.
+Inspect `missing_prices`, `unpriced_worker_rules`, `conditional_stages` and standard error.
+
+Planning can start local workers. It skips assertions and host model calls.
+A failed fixture gives exit code 2. Other estimates can still appear.
+
+Remove `--plan --summary` to run assertions. This can start paid requests.
+[Try an exemption](/how-to/configure-rules/#test-an-exemption-before-a-full-run) to see a failed assertion and its correction.
+
+For `pack try`, `--text` sends findings to standard output and coverage to standard error.
+Exit code 1 indicates findings. Exit code 2 indicates an incomplete check or an error.
+Remove `--text` for the JSON report. You cannot combine `--text` and `--summary`.
+[Preview a pack](/how-to/install/#preview-the-rules-as-text) before you save its configuration.
+
 ## Inspect a semantic view
 
 Run a trusted provider on one configured role with `plugin preview-view BINDING ROLE [--config FILE]`.
@@ -780,8 +822,14 @@ Partial results retain valid occurrences. Configuration errors go to standard er
 
 ## Find a case and inspect declarations
 
-For CLI 0.23.0, use the matching Python worker and the
-[tagged file-set example](https://github.com/omnicaliber/omnicaliber/tree/v0.23.0/examples/file-sets).
+For CLI 0.24.0, install the matching Python worker.
+Get the examples from the same tag and open the file-set directory.
+
+```sh
+git clone --branch v0.24.0 --depth 1 https://github.com/omnicaliber/omnicaliber.git
+cd omnicaliber/examples/file-sets
+```
+
 Run these commands in `examples/file-sets`.
 
 ```sh
@@ -792,9 +840,15 @@ omnicaliber plugin preview-declarations actions.ts
 
 `--list` checks the suite structure without reading fixtures or starting workers.
 A missing fixture can still cause a case to fail with exit code 1.
-Copy the exact case name from the list.
-If several suites use that name, pass only the suite you need.
+For a unique name that does not start with `@`, you can use the name alone.
 A missing or ambiguous name gives exit code 2. Use `--list` and `--case` in separate commands.
+
+For duplicate names or names starting with `@`, copy a whole line from `--list` into `--case`.
+Keep the suite paths in the same order. Leave escapes like `%20` intact.
+
+```sh
+omnicaliber plugin test-suite --case @1.7::rules.cases.json::project/action-parity::changed%20label rules.cases.json
+```
 
 The preview reads the named file directly, even when directory checks exclude it.
 Use `--config FILE` to select the configuration that supplies the declaration provider.
@@ -990,6 +1044,24 @@ Both workers can fetch the value if the wait ends before the first worker saves 
 With an explicit cache directory, supply both `--worker-cache DIR` and `--worker-cache-scope LABEL` to enable worker storage.
 Use a private directory for worker data.
 Omit both worker options to use `--no-cache` for an independent run.
+
+## Semantic view cache results
+
+Use `check --verbose` twice with the same file and cache directory.
+On the second check, the CLI can use complete collections from the first check.
+The CLI reads the current files and does each comparison again.
+A change to one member can give one miss and hits for the other members.
+
+| Observation                                                                       | Meaning                                                          |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `collection.semantic_view.reused` in JSON output                                  | A second consumer used the same collection during this check.    |
+| `semantic_view` with outcome `hit` in [cache diagnostics](#diagnose-a-cache-miss) | The CLI used a collection from the view cache.                   |
+| `store` with outcome `incomplete`                                                 | The CLI kept valid facts for this check only.                    |
+| `store` with outcome `unverified_dependencies`                                    | The provider gave no declaration or specified an external input. |
+
+Use `--no-cache` for a fresh check.
+The rules can still share a collection during this check.
+The CLI needs no worker cache grant to keep semantic views.
 
 ## Diagnose a cache miss
 

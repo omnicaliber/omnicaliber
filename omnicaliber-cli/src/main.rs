@@ -94,6 +94,8 @@ enum DiscoveryWarning {
     /// A name-sets comparison names a missing file. Check paths even outside
     /// the selected inputs. Conflicts with --watch.
     MissingComparisonFile,
+    /// An effective name-sets comparison never started. Conflicts with --watch.
+    UnstartedComparison,
 }
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -493,8 +495,9 @@ async fn run(command: plugin_cli::Command) -> Result<u8, String> {
             fresh_trials,
             trial_json,
             plan,
+            summary,
             ledger_json,
-        } => project_tests::run(
+        } => Box::pin(project_tests::run(
             &suite,
             budget,
             case.as_deref(),
@@ -503,10 +506,14 @@ async fn run(command: plugin_cli::Command) -> Result<u8, String> {
             project_tests::Options {
                 fresh_trials,
                 trial_json,
-                plan,
+                plan: plan.then_some(if summary {
+                    project_tests::Plan::Summary
+                } else {
+                    project_tests::Plan::Ledger
+                }),
                 ledger_json,
             },
-        )
+        ))
         .await
         .map_err(|error| escape_lines(&error)),
         Command::Pack(command) => packs::run(command).await,
@@ -578,6 +585,13 @@ async fn run_check(mut args: Arguments, test: Option<PathBuf>) -> Result<u8, Str
             .contains(&DiscoveryWarning::MissingComparisonFile)
     {
         return Err("--error-on missing-comparison-file cannot be combined with --watch".into());
+    }
+    if args.watch.enabled
+        && args
+            .error_on
+            .contains(&DiscoveryWarning::UnstartedComparison)
+    {
+        return Err("--error-on unstarted-comparison cannot be combined with --watch".into());
     }
     args.sandbox_only |=
         sandbox::external_only()? || args.local_test || args.plugin_override.is_some();
@@ -682,6 +696,37 @@ async fn lint_cached(
     result
 }
 
+fn expected_coverage(
+    args: &Arguments,
+    plan: &RunPlan,
+) -> Result<Option<rule_coverage::Expected>, String> {
+    let strict = args
+        .error_on
+        .contains(&DiscoveryWarning::UnstartedComparison);
+    (strict || args.rule_coverage || args.save_run.is_some())
+        .then(|| rule_coverage::Expected::new(plan))
+        .transpose()
+}
+
+fn summarize_coverage(
+    args: &Arguments,
+    expected: Option<rule_coverage::Expected>,
+    report: &RunReport,
+    discovery_notes: &mut DiscoveryNotes,
+) -> Option<rule_coverage::Summary> {
+    let coverage = expected.map(|expected| expected.summarize(report));
+    if args
+        .error_on
+        .contains(&DiscoveryWarning::UnstartedComparison)
+        && let Some(rows) = &coverage
+    {
+        for message in rule_coverage::unstarted(rows) {
+            discovery_notes.error(message);
+        }
+    }
+    coverage
+}
+
 async fn lint_once(
     args: Arguments,
     selected: PreparedInputs,
@@ -693,6 +738,7 @@ async fn lint_once(
         named_keys,
         loaded,
         override_inventory,
+        whole_project,
         mut discovery_notes,
     } = selected;
     args.dependencies.validate_output(&args, &inputs, &cwd)?;
@@ -706,9 +752,7 @@ async fn lint_once(
             .inspect_err(|_| args.pending_accounting.fail("report_failed"))?;
     }
     let dependencies = args.dependencies.prepare(plan, &cwd);
-    let expected = (args.rule_coverage || args.save_run.is_some())
-        .then(|| rule_coverage::Expected::new(plan))
-        .transpose()?;
+    let expected = expected_coverage(&args, plan)?;
     let unmatched = warn_unmatched_overrides(
         override_inventory.as_deref(),
         plan,
@@ -753,11 +797,12 @@ async fn lint_once(
     discovery_notes.record_coverage(&named_keys, &report);
     // Checks without a cancellation point can finish after Ctrl-C.
     let interrupted = cancel.cancelled();
+    let coverage = summarize_coverage(&args, expected, &report, &mut discovery_notes);
     let finalized = finalize(&args, report, unmatched, interrupted, discovery_notes)?;
     if let Some(dependencies) = dependencies {
         dependencies.write(&host, &finalized.report)?;
     }
-    let coverage = expected.map(|expected| expected.summarize(&finalized.report));
+
     if let (Some(path), Some(rows)) = (&args.save_run, &coverage) {
         run_diff::save(path, &finalized.report, &args, rows)?;
     }
@@ -770,6 +815,7 @@ async fn lint_once(
                 &presentation,
                 Some(&host),
                 &finalized.report,
+                whole_project,
                 coverage.as_ref().filter(|_| args.rule_coverage),
                 args.installation.as_ref().map(|i| &i.provenance),
             )
@@ -1296,14 +1342,21 @@ async fn write_aggregate(
     presentation: &Presentation,
     host: Option<&Host>,
     report: &RunReport,
+    whole_project: bool,
     coverage: Option<&rule_coverage::Summary>,
     component: Option<&serde_json::Value>,
 ) -> Result<bool, String> {
     if presentation.format.unwrap_or_default() == OutputFormat::Text
         && let Some(notices) = report.baseline_usage()
     {
+        use omnicaliber_core::execution::run_results::{BaselineNotice, BaselineUsage};
+        let mut unchecked = 0;
         for notice in notices {
-            use omnicaliber_core::execution::run_results::BaselineUsage;
+            if !whole_project && !presentation.verbose && notice.reason == BaselineNotice::UNCHECKED
+            {
+                unchecked += 1;
+                continue;
+            }
             let state = match notice.state {
                 BaselineUsage::Unused => "unused",
                 BaselineUsage::Unassessed => "unassessed",
@@ -1315,6 +1368,12 @@ async fn write_aggregate(
                 escape_line(&notice.occurrence),
                 escape_line(&notice.message),
                 notice.reason
+            );
+        }
+        if unchecked > 0 {
+            let noun = if unchecked == 1 { "entry" } else { "entries" };
+            eprintln!(
+                "baseline unassessed: {unchecked} {noun} on unchecked paths. Use --verbose to list them."
             );
         }
     }
@@ -1463,9 +1522,15 @@ async fn report_cache(
     Ok(utilization)
 }
 
+fn cache_units(hits: usize, misses: usize) -> (&'static str, &'static str) {
+    (
+        if hits == 1 { "hit" } else { "hits" },
+        if misses == 1 { "miss" } else { "misses" },
+    )
+}
+
 fn cache_summary(stats: omnicaliber_core::accounting::CacheSavings) -> String {
-    let noun = if stats.hits == 1 { "hit" } else { "hits" };
-    let miss = if stats.misses == 1 { "miss" } else { "misses" };
+    let (noun, miss) = cache_units(stats.hits, stats.misses);
     let rate = stats
         .hit_rate_percent
         .map_or_else(String::new, |v| format!(" ({v:.1}% hit rate)"));
@@ -1681,6 +1746,10 @@ fn encode_accounting(
             "conditional_stages": report["conditional_stages"],
             "detail": "Remove --summary for the full ledger"
         });
+        if let Some(cases) = report.get("cases") {
+            compact["cases"] = cases.clone();
+            compact["rounds"] = report["rounds"].clone();
+        }
         if let Some(baseline) = report.get("git_baseline") {
             compact["git_baseline"] = baseline.clone();
             compact["optimization"] = report["optimization"].clone();
@@ -1750,8 +1819,7 @@ async fn write_accounting(
         if let AccountingOutput::Suite { plan, .. } = output
             && args.plan
         {
-            report["rounds"] = plan.round_estimates(&accounting);
-            invalid = costs::plan(&mut report, &accounting, &plan.workers, plan.failed);
+            invalid = plan.write_estimates(&mut report, &accounting);
         }
         if args.plan
             && let AccountingOutput::Check {
@@ -1810,6 +1878,7 @@ fn project_inputs(
 #[derive(Default)]
 struct GroupedErrors {
     selections: BTreeMap<(String, String, String), String>,
+    linked_sources: BTreeMap<String, Vec<String>>,
     citations: BTreeMap<String, CitationGroup>,
     workers: BTreeMap<(String, String), WorkerGroup>,
 }
@@ -1959,6 +2028,16 @@ impl GroupedErrors {
             });
             return true;
         }
+        if matches!(
+            failure.selection_failure.as_deref(),
+            Some(SelectionFailure::LinkedSource)
+        ) {
+            self.linked_sources
+                .entry(format!("{}: {failure}", failure.subject))
+                .or_default()
+                .push(failure.anchor(file.path()));
+            return true;
+        }
         if citation(failure) {
             self.citation_group(&failure.message)
                 .references
@@ -2023,6 +2102,13 @@ impl GroupedErrors {
                 }
                 message
             })
+            .chain(self.linked_sources.into_iter().map(|(cause, targets)| {
+                let mut message = escape_line(&cause);
+                for target in targets {
+                    let _ = write!(message, "\naffected input at {}", escape_line(&target));
+                }
+                message
+            }))
             .chain(self.selections.into_values())
             .chain(
                 self.workers
@@ -2072,6 +2158,21 @@ fn errors_with_worker_hint(report: &RunReport, verbose: bool) -> Vec<String> {
     errors
 }
 
+fn worker_error(message: &str) -> (&str, &str) {
+    if let Some((error, version)) = message
+        .strip_suffix(']')
+        .and_then(|s| s.rsplit_once(" [Python SDK "))
+        && !version.is_empty()
+        && version.len() <= 64
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
+    {
+        return (error, version);
+    }
+    (message, "unknown")
+}
+
 fn streaming_errors(report: &RunReport, groups: &mut GroupedErrors) -> Vec<String> {
     let mut errors: Vec<_> = located_errors(report, &BTreeSet::new(), Some(groups))
         .into_iter()
@@ -2083,27 +2184,37 @@ fn streaming_errors(report: &RunReport, groups: &mut GroupedErrors) -> Vec<Strin
             continue;
         }
         for failure in &record.failures {
-            match failure.as_str() {
+            let (error, version) = worker_error(failure);
+            match error {
                 "AttributeError: 'CollectedSets' object has no attribute 'declare_dependencies'" => {
-                    missing.insert("CollectedSets.declare_dependencies");
+                    missing.insert(format!(
+                        "CollectedSets.declare_dependencies (Worker version {version})"
+                    ));
                 }
                 "AttributeError: 'CollectedSets' object has no attribute 'report_subjects'" => {
-                    missing.insert("CollectedSets.report_subjects");
+                    missing.insert(format!(
+                        "CollectedSets.report_subjects (Worker version {version})"
+                    ));
                 }
                 _ => {}
             }
         }
         for member in record.sets.values().flat_map(|set| &set.members) {
             for error in member.error.iter().flat_map(|errors| errors.split("; ")) {
+                let (error, version) = worker_error(error);
                 match error {
                     "AttributeError: 'Member' object has no attribute 'declare_dependencies'" => {
-                        missing.insert("Member.declare_dependencies");
+                        missing.insert(format!(
+                            "Member.declare_dependencies (Worker version {version})"
+                        ));
                     }
                     "AttributeError: 'Member' object has no attribute 'declarations'" => {
-                        missing.insert("Member.declarations");
+                        missing.insert(format!("Member.declarations (Worker version {version})"));
                     }
                     "AttributeError: 'Member' object has no attribute 'declaration_fact'" => {
-                        missing.insert("Member.declaration_fact");
+                        missing.insert(format!(
+                            "Member.declaration_fact (Worker version {version})"
+                        ));
                     }
                     _ => {}
                 }
@@ -2112,7 +2223,7 @@ fn streaming_errors(report: &RunReport, groups: &mut GroupedErrors) -> Vec<Strin
     }
     if !missing.is_empty() {
         errors.push(format!(
-            "hint: Python worker API missing ({}). Worker version unknown. Check the script's omnicaliber-worker pin against CLI {} and refresh the script lock (uv lock --script <script.py>).",
+            "hint: Python worker API missing: {}. Check the script's omnicaliber-worker pin against CLI {} and refresh the script lock (uv lock --script <script.py>).",
             missing.into_iter().collect::<Vec<_>>().join(", "),
             env!("CARGO_PKG_VERSION"),
         ));
@@ -2374,7 +2485,8 @@ fn report_views(cache: Option<&omnicaliber_core::view_cache::ViewCache>) {
     if let Some(views) = cache {
         let (hits, misses, skipped) = views.statistics();
         if (hits, misses, skipped) != (0, 0, 0) {
-            eprintln!("View cache: {hits} hits, {misses} misses, {skipped} skipped");
+            let (hit, miss) = cache_units(hits, misses);
+            eprintln!("View cache: {hits} {hit}, {misses} {miss}, {skipped} skipped");
         }
     }
 }
@@ -2662,6 +2774,7 @@ struct PreparedInputs {
     loaded: Option<(Config, PathBuf)>,
     /// Additional paths for override checks. An empty list means the inputs cover the project.
     override_inventory: Option<Vec<PathBuf>>,
+    whole_project: bool,
 }
 
 fn prepare_check(args: &mut Arguments, cwd: &std::path::Path) -> Result<PreparedInputs, String> {
@@ -2781,7 +2894,11 @@ fn directory_pairs(
     let checkout = omnicaliber_core::execution::run::linked_files::Checkout::new(cwd.to_owned());
     let lintable = discovery::lintable(config.format_extensions());
     for (source, options) in scoped.rule_option_sources(ID) {
-        for pair in rules_engineering::comparison_paths(options)?.1 {
+        for (index, pair) in rules_engineering::comparison_paths(options)?
+            .1
+            .into_iter()
+            .enumerate()
+        {
             let unknown = pair.paths.each_ref().map(|file| {
                 !file.contains('*')
                     && Format::from_path(file).is_none()
@@ -2802,6 +2919,8 @@ fn directory_pairs(
                     paths,
                     active,
                     discover,
+                    index,
+                    required: pair.required,
                 });
             }
         }
@@ -2830,6 +2949,7 @@ fn prepare_inputs(
     }
     let strict = args.error_on.contains(&DiscoveryWarning::UnmatchedOverride);
     let mut override_inventory = None;
+    let mut whole_project = false;
     let literal_only = args.files_from.is_some() || (args.pre_commit && !hook.project);
     let mut inputs = if strict
         || args.pre_commit
@@ -2843,7 +2963,7 @@ fn prepare_inputs(
         } else {
             &args.files
         };
-        let whole_project = !literal_only && unmatched_overrides::covers_project(files, &root);
+        whole_project = !literal_only && unmatched_overrides::covers_project(files, &root);
         let discovered = {
             let lintable = discovery::lintable(config.format_extensions());
             let filters = discovery::Filters {
@@ -2914,6 +3034,7 @@ fn prepare_inputs(
         inputs,
         loaded,
         override_inventory,
+        whole_project,
     })
 }
 
@@ -2953,7 +3074,7 @@ fn override_paths(
     if !args.error_on.contains(&DiscoveryWarning::UnmatchedOverride) {
         return None;
     }
-    let walk = discovery::walk_directory(root, filters, cwd, pairs);
+    let walk = discovery::walk_directory(root, filters, cwd, pairs, false);
     if args.verbose {
         eprintln!("Override inventory: {} project paths", walk.found.len());
     }
@@ -3315,7 +3436,7 @@ mod tests {
             rows.join("\n"),
             r"omnicaliber
 omnicaliber baseline-diff <old> <new> output-format=text|json
-omnicaliber check <files> accounting-report base baseline budget cache-access=reader|publisher cache-diagnostics cache-dir cache-namespace cache-only cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override|missing-comparison-file estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet require-remote rule rule-coverage sandbox-only save-run selection=strict|configured show-low-confidence summary trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds worker-cache worker-cache-scope worktree-cache write-baseline
+omnicaliber check <files> accounting-report base baseline budget cache-access=reader|publisher cache-diagnostics cache-dir cache-namespace cache-only cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override|missing-comparison-file|unstarted-comparison estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet require-remote rule rule-coverage sandbox-only save-run selection=strict|configured show-low-confidence summary trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds worker-cache worker-cache-scope worktree-cache write-baseline
 omnicaliber component-host
 omnicaliber describe <files> check-guidance config format no-ignore output-format=json|text|markdown|guidance rule
 omnicaliber mcp allow-config-commands budget cache-dir cache-namespace cache-ttl-seconds env-file no-cache no-env-file root
@@ -3323,7 +3444,7 @@ omnicaliber pack
 omnicaliber pack init <id> approve records section tag
 omnicaliber pack inspect <id> approve records section tag
 omnicaliber pack list
-omnicaliber pack try <id> approve full-excerpts records section summary tag
+omnicaliber pack try <id> approve full-excerpts records section summary tag text
 omnicaliber plugin
 omnicaliber plugin add <repository> approve export tag
 omnicaliber plugin browser-plan <capture> config rule
@@ -3343,7 +3464,7 @@ omnicaliber rule list
 omnicaliber run-diff <old> <new> output-format=text|json
 omnicaliber server allow-config-commands root
 omnicaliber suggest <files> budget cache cache-namespace config env-file generation-config max-candidates model no-env-file no-ignore output-format=text|json plan rule
-omnicaliber test <suite> budget case fresh-trials ledger-json list plan trial-json verbose"
+omnicaliber test <suite> budget case fresh-trials ledger-json list plan summary trial-json verbose"
         );
     }
 

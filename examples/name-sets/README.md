@@ -31,8 +31,9 @@ omnicaliber check --config examples/name-sets/omnicaliber.json examples/name-set
 ```
 
 Both commands exit 1 because only `quick.md` contains `--quiet`.
-Checking `reference.md` cites the option in `quick.md`. Checking both paths
-reports the missing option once.
+Both point to `--quiet` in `quick.md`. The first command reads that file
+for the comparison and counts only `reference.md` as checked. Checking
+both paths reports the missing option once.
 
 ## Try the fixes
 
@@ -199,6 +200,9 @@ omnicaliber check --rule-coverage .
 
 The check reports both differences. Set both files to the same major
 version and run the check again to see a completed comparison.
+Delete either file and the directory check exits 2. In CI, use
+`omnicaliber check --error-on unstarted-comparison .` to catch a pair
+that the walk skipped, even when both files exist.
 
 ## Check each workflow runtime
 
@@ -242,6 +246,10 @@ jobs:
         with:
           bun-version: '1.2.0'
 ```
+
+With a CLI built from `main`, every Bun setup step needs `bun-version`.
+The action must appear at least once across the YAML files you check.
+For staged checks that can omit Bun, set `"require_match": false` on the pin.
 
 Keep the pins on separate lines. A next-line directive covers every pin
 for that rule on the following line. The second step still reports a

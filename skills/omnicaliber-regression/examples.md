@@ -140,7 +140,7 @@ and the server path. Drop the rest of the server and all but one shared
 setting. Removing that last setting would leave the allowed case without
 a name to check.
 
-Run this example separately with a CLI that lists `test --fresh-trials`.
+Run this example separately with a CLI built from `main`.
 The commands use local rules only.
 
 ```sh
@@ -164,7 +164,7 @@ cat > suite.json <<'JSON'
   "cases": [
     {
       "name": "document every server setting",
-      "path": "README.md",
+      "check": ["README.md"],
       "files": [
         {"path": "README.md", "text": "APP_PORT"},
         {"path": "apps/server/src/config.ts", "text": "env.APP_PORT; env.APP_HOST;"}
@@ -173,7 +173,7 @@ cat > suite.json <<'JSON'
     },
     {
       "name": "allow exactly the documented settings",
-      "path": "README.md",
+      "check": ["README.md"],
       "files": [
         {"path": "README.md", "text": "APP_PORT"},
         {"path": "apps/server/src/config.ts", "text": "env.APP_PORT;"}
@@ -191,7 +191,7 @@ omnicaliber test suite.json
 ```
 
 Expect both cases to pass under equality. The missing `APP_HOST` anchors on
-README line 1 with evidence at the server read. Inspect the message by
+server line 1 under the README check. Inspect the message by
 temporarily expecting silence in a copy. The faulty policy checks only
 whether the server has every documented name. It misses `APP_HOST`, so
 only the first case should fail. If the reviewer allows private settings,

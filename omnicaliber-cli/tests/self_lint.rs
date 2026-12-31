@@ -81,6 +81,22 @@ const COPIED: &[(&str, &str)] = &[
         "playground/tests/sync.spec.js",
         "selectOption('sync-code');\nconst names = ['names-registry'];\n",
     ),
+    ("ci-versions.txt", "nodejs 24.1.0\nbun 1.3.0\n"),
+    (
+        ".github/workflows/runtimes.yml",
+        r#"name: Set up runtimes
+jobs:
+  runtimes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.1.0"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.0"
+"#,
+    ),
     ("pyproject.toml", include_str!("../../pyproject.toml")),
     ("uv.lock", include_str!("../../uv.lock")),
     (".python-version", include_str!("../../.python-version")),

@@ -4,39 +4,35 @@ title: Heading checks
 description: Compare the time to check Markdown headings with a native Rust rule, a Python worker, rumdl and markdownlint.
 ---
 
-**A custom Python rule checked all 112 Markdown files in the Rust book sample in 84 ms at the median.**
-The native Rust rule took 24 ms.
-On the Node.js documentation, the same checks took 157 ms and 42 ms respectively.
-All four configurations flagged the same line in each project on every run.
+import BenchmarkChart from '../../../components/BenchmarkChart.astro';
 
-You can [write a rule in Python](/how-to/python-rule/) and let Rust extract the headings.
-The worker in this test compares heading levels without parsing Markdown.
-Each process pays the startup cost once and can check many files.
-The [code comment benchmark](/explanation/code-benchmark/) uses the same approach for JavaScript and Python files.
+We checked **112 Markdown files** from the Rust book.
+Every run produced one finding at the same line across all four configurations.
+The median time was **24 ms** for the native OmniCaliber rule and **84 ms** for a [custom Python rule](/how-to/python-rule/).
 
-| Tool and rule             | Rust book (112 files, 1.22 megabytes) | Node.js API (71 files, 5.08 megabytes) |
-| ------------------------- | ------------------------------------: | -------------------------------------: |
-| OmniCaliber native        |                   24.0 (22.3 to 32.5) |                    42.2 (38.1 to 82.8) |
-| OmniCaliber Python worker |                  84.1 (73.7 to 144.3) |                 157.0 (148.4 to 359.2) |
-| rumdl                     |                   23.5 (20.2 to 38.2) |                    50.2 (41.8 to 56.6) |
-| markdownlint-cli          |             1080.7 (1005.8 to 1224.1) |              4346.7 (3851.5 to 5113.4) |
+<BenchmarkChart study="heading" sample="book" />
 
-Times are median milliseconds with the observed range across eight runs
-on an Apple M1 Max running macOS 27.3.1 on December 30, 2026. The native rule and rumdl had overlapping time ranges.
-Each was faster on one project. Even the slowest
-worker run finished before the fastest markdownlint run on each project.
-This comparison covers one rule, two findings and a single machine.
-It tells us little about large rule sets or projects with many findings.
+On the Rust book, rumdl finished 0.5 ms sooner than native OmniCaliber at the median.
+
+<BenchmarkChart study="heading" sample="node" />
+
+The Node.js documentation has fewer files but more text (5.08 megabytes compared with 1.22 megabytes).
+Each report listed the same line in `module.md`.
+Native OmniCaliber finished 8 ms sooner than rumdl at the median.
+The ranges for these two tools overlap on both projects.
+
+The [raw results](https://www.omnicaliber.com/benchmarks/heading.json) include every input digest, finding and time.
+The test ran on December 30, 2026, on an Apple M1 Max with macOS 27.3.1.
+The test covers one rule and two findings.
 
 ## What ran
 
 [OmniCaliber 0.22.0](https://github.com/omnicaliber/omnicaliber/releases/tag/v0.22.0) ran once per sample with either its native Rust
 `omnicaliber/heading-increment` rule or `facts/heading-increment`.
-The Python worker in `examples/plugins/facts.py` validates the heading
-facts that Rust extracts and compares consecutive levels in each scope.
-Its time includes worker startup, communication and validation. The
-difference between the medians measures the cost of choosing this worker
-for the whole job. It cannot isolate the cost of Python.
+Rust extracts the headings. The Python worker validates the data and compares consecutive heading levels in each scope.
+See `examples/plugins/facts.py`.
+The worker time includes startup, communication and validation.
+The difference between the medians includes all three costs.
 
 The comparison used `MD001` in rumdl 0.4.5 and markdownlint-cli 0.50.1.
 A separate Codex session suggested settings from the rule description without access to the pages.
@@ -54,27 +50,28 @@ Each tool received the same sorted filenames and checked only heading levels. No
 and rumdl ran with caching disabled. Markdownlint ran without a persistent
 cache. The operating system could keep the files in memory.
 
-The runner verifies the upstream file hashes. It checks
-each filename with a temporary document before writing the original bytes.
-One untimed pass records each tool's findings. Differences in file or line
-stop the comparison. Eight timed passes rotate the starting tool. Each
-tool must reproduce its findings, including duplicates.
+We verified the upstream file hashes and tested each filename with a temporary document.
+We then restored the original file contents.
+Before timing starts, the runner compares findings by file and line.
+It stops if the tools disagree.
+The runner changes which tool goes first on each of eight timed passes.
+Each tool must reproduce its findings, including duplicates.
 
-The [raw results](https://www.omnicaliber.com/benchmarks/heading.json) include every input digest, finding and
-time. Downloading and unpacking the archives, checking the results and
+Downloading and unpacking the archives, checking the results and
 computing the medians take place outside the timer.
 
-The rules differ on consecutive headings. Each test document contains `H3`, `H1`, `H3` and `H4`, in that order.
-All four configurations flagged the second `H3`. Only rumdl also flagged `H4`. The coverage check expects this difference. Agreement
-on real files does not establish that the rules always agree.
+## Where the rules differ
+
+Each test document contains `H3`, `H1`, `H3` and `H4`, in that order.
+All four configurations flagged the second `H3`. Only rumdl also flagged `H4`. We included this difference in the expected results.
 
 ## How often did Python start?
 
 In a [serial test](/explanation/code-benchmark/#what-does-another-file-cost), one Python worker checked an entire batch.
 The median extra time per additional file was 0.56 ms for the Rust book and 2.61 ms for the Node.js documentation.
 
-In 16 additional checks, the default settings started one worker 14 times.
-Two Rust book checks started seven and eight workers respectively. With `--jobs 1`, all
+With the default settings, we recorded one worker in 14 of 16 additional checks.
+The two exceptions were both Rust book checks, with seven workers in one and eight in the other. With `--jobs 1`, all
 16 checks started one worker. The [worker pool](https://github.com/omnicaliber/omnicaliber/blob/v0.22.0/src/plugins/pool.rs)
 waits up to 50 ms for a busy process before it starts another.
 

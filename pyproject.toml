@@ -61,6 +61,9 @@ target-version = "py314"
 # its generated WIT bindings, a separate Python profile linted by that build.
 extend-exclude = ["vendor", "schemas/worker-protocol/python", "wasm-sandbox", "plugins/code-comments"]
 
+[tool.ruff.per-file-target-version]
+"python/omnicaliber_worker/**/*.py" = "py310"
+
 [tool.ruff.lint]
 # Correctness, security, modern syntax, imports, annotations, and maintainability.
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PIE", "PERF", "RUF", "S", "ANN", "ARG", "RET", "ISC", "T20"]

@@ -5,6 +5,7 @@ use omnicaliber_core::{
         ExecutionError, Finding, RelatedLocation,
         linked_source::{Linked, LinkedFiles, MAX_LINKED_FILES, is_plain_text_peer},
         rule_executor::PreparedLinkedSource,
+        run_results::{SelectionFailure, TargetSelection},
     },
     formats::Format,
     rule_definition::{Metadata, RuleDefinition, SourceRequirements},
@@ -35,6 +36,13 @@ struct Pin {
     file: String,
     /// Select a tool from a .tool-versions file instead of reading the entire value.
     tool: Option<String>,
+    /// Require at least one matching action across selected YAML files.
+    #[serde(default = "required")]
+    require_match: bool,
+}
+
+const fn required() -> bool {
+    true
 }
 
 pub(crate) struct Definition;
@@ -55,7 +63,8 @@ impl RuleDefinition for Definition {
 {"rules":{"omnicaliber/workflow-pins":{"enabled":true,"options":{"pins":[{"action":"oven-sh/setup-bun","input":"bun-version","file":".tool-versions","tool":"bun"}]}}}}
 Run `omnicaliber check .github/workflows` to check the workflows against the pin."#,
                 limitations: &[
-                    "Checks explicit inputs in YAML steps and jobs.*.steps. A step without the input makes no declaration.",
+                    "Each matching YAML step needs the input. For actions/setup-node, node-version-file can name the configured single-version file.",
+                    "Each action must appear across the selected YAML files. Set require_match to false for partial runs that may omit it.",
                     "Omit tool for a file containing just one X.Y.Z release. Expressions and version ranges leave the check incomplete.",
                 ],
             },
@@ -69,7 +78,7 @@ Run `omnicaliber check .github/workflows` to check the workflows against the pin
             available_in_browser: true,
             supports_comment_bodies: false,
             on_by_default: false,
-            semantics: "1".into(),
+            semantics: "2".into(),
         }
     }
 
@@ -118,12 +127,17 @@ Run `omnicaliber check .github/workflows` to check the workflows against the pin
     }
 
     fn prepare(options: Options) -> Result<Self::Prepared, String> {
+        let configuration = omnicaliber_core::artifacts::evidence::Snapshot::new(
+            &serde_json::to_vec(&options).map_err(|error| error.to_string())?,
+        )
+        .digest()
+        .to_owned();
         Ok(PreparedLinkedSource(Arc::new(
             move |file, files, suppressions| {
                 let mut report = CheckResult::default();
                 if file.format == Format::Yaml {
                     match Document::parse_yaml(file.source) {
-                        Ok(doc) => options.check(&doc, files, &mut report),
+                        Ok(doc) => options.check(&doc, files, &mut report, &configuration),
                         Err(error) => report.errors.push(error.into()),
                     }
                     report
@@ -143,7 +157,13 @@ fn pointer_key(key: &str) -> String {
 }
 
 impl Options {
-    fn check(&self, doc: &Document<'_>, files: &dyn LinkedFiles, report: &mut CheckResult) {
+    fn check(
+        &self,
+        doc: &Document<'_>,
+        files: &dyn LinkedFiles,
+        report: &mut CheckResult,
+        configuration: &str,
+    ) {
         let mut groups = vec![(doc.value(), String::new())];
         if let Some(jobs) = doc.value().get("jobs").and_then(Value::as_object) {
             groups.extend(
@@ -151,6 +171,22 @@ impl Options {
                     .map(|(name, job)| (job, format!("/jobs/{}", pointer_key(name)))),
             );
         }
+        let mut selections: Vec<_> = self
+            .pins
+            .iter()
+            .enumerate()
+            .map(|(index, pin)| TargetSelection {
+                comparison: None,
+                rule: omnicaliber_core::rule_id::RuleId::from_static(RULE),
+                selector: format!("pins[{index}] {} {}", pin.action, pin.input),
+                file: None,
+                selected: 0,
+                excluded: None,
+                suppressed: 0,
+                require_match: pin.require_match,
+                configuration: configuration.to_owned(),
+            })
+            .collect();
         let mut expected = vec![None; self.pins.len()];
         for (job, path) in groups {
             let Some(steps) = job.get("steps") else {
@@ -168,55 +204,108 @@ impl Options {
                 else {
                     continue;
                 };
-                let Some(inputs) = step.get("with") else {
-                    continue;
-                };
-                let path = format!("{path}/steps/{index}/with");
-                for (pin, cached) in self
+                let step_path = format!("{path}/steps/{index}");
+                for ((pin, cached), selection) in self
                     .pins
                     .iter()
                     .zip(&mut expected)
-                    .filter(|(p, _)| p.action.eq_ignore_ascii_case(action))
+                    .zip(&mut selections)
+                    .filter(|((pin, _), _)| pin.action.eq_ignore_ascii_case(action))
                 {
-                    let Some(inputs) = inputs.as_object() else {
-                        report.errors.push(
-                            ExecutionError::from("expected action inputs in a mapping")
-                                .at(doc.location(&path)),
-                        );
-                        break;
-                    };
-                    for (key, value) in inputs
-                        .iter()
-                        .filter(|(k, _)| k.eq_ignore_ascii_case(&pin.input))
-                    {
-                        let span = doc.location(&format!("{path}/{}", pointer_key(key)));
-                        let Some(actual) = value.as_str().filter(|s| release(s)) else {
-                            report.errors.push(
-                                ExecutionError::from(format!(
-                                    "expected an exact X.Y.Z version for {key} at {path}/{key}"
-                                ))
-                                .at(span),
-                            );
-                            continue;
-                        };
-                        let result = cached.get_or_insert_with(|| pin.read(files));
-                        pin.compare(actual, span, result, report);
-                    }
+                    selection.selected += 1;
+                    pin.check_step(doc, &step_path, step, files, cached, report);
                 }
             }
         }
-        if report.errors.is_empty() && expected.iter().all(Option::is_none) {
+        if report.errors.is_empty() && selections.iter().all(|s| s.selected == 0) {
             files.report_empty_targets("no selected workflow input");
         }
+        report.target_selections.extend(selections);
     }
 }
 
+fn linked_error(error: &str, span: std::ops::Range<usize>) -> ExecutionError {
+    ExecutionError {
+        selection_failure: Some(Box::new(SelectionFailure::LinkedSource)),
+        ..ExecutionError::from(error.to_owned()).at(span)
+    }
+}
+
+type ProjectVersion = Result<(String, RelatedLocation), String>;
+
 impl Pin {
+    fn check_step(
+        &self,
+        doc: &Document<'_>,
+        step_path: &str,
+        step: &Value,
+        files: &dyn LinkedFiles,
+        cached: &mut Option<ProjectVersion>,
+        report: &mut CheckResult,
+    ) {
+        let Some(inputs) = step.get("with") else {
+            self.missing(doc, step_path, report);
+            return;
+        };
+        let Some(inputs) = inputs.as_object() else {
+            report.errors.push(
+                ExecutionError::from("expected action inputs in a mapping")
+                    .at(doc.location(&format!("{step_path}/with"))),
+            );
+            return;
+        };
+        let mut found = false;
+        for (key, value) in inputs {
+            let reference = self.action.eq_ignore_ascii_case("actions/setup-node")
+                && self.input.eq_ignore_ascii_case("node-version")
+                && key.eq_ignore_ascii_case("node-version-file");
+            if !reference && !key.eq_ignore_ascii_case(&self.input) {
+                continue;
+            }
+            found = true;
+            let pointer = format!("{step_path}/with/{}", pointer_key(key));
+            let span = doc.location(&pointer);
+            if reference {
+                if self.tool.is_some() || value.as_str() != Some(&self.file) {
+                    report.errors.push(
+                        ExecutionError::from(format!(
+                            "{key} must name the single-version file {:?}",
+                            self.file
+                        ))
+                        .at(span),
+                    );
+                } else if let Err(error) = cached.get_or_insert_with(|| self.read(files)) {
+                    report.errors.push(linked_error(error, span));
+                }
+            } else if let Some(actual) = value.as_str().filter(|s| release(s)) {
+                let result = cached.get_or_insert_with(|| self.read(files));
+                self.compare(actual, span, result, report);
+            } else {
+                report.errors.push(
+                    ExecutionError::from(format!(
+                        "expected an exact X.Y.Z version for {key} at {pointer}"
+                    ))
+                    .at(span),
+                );
+            }
+        }
+        if !found {
+            self.missing(doc, step_path, report);
+        }
+    }
+
+    fn missing(&self, doc: &Document<'_>, path: &str, report: &mut CheckResult) {
+        report.errors.push(
+            ExecutionError::from(format!("{} requires with.{}", self.action, self.input))
+                .at(doc.location(&format!("{path}/uses"))),
+        );
+    }
+
     fn compare(
         &self,
         actual: &str,
         span: std::ops::Range<usize>,
-        expected: &Result<(String, RelatedLocation), String>,
+        expected: &ProjectVersion,
         report: &mut CheckResult,
     ) {
         match expected {
@@ -236,32 +325,28 @@ impl Pin {
                 fix: None,
             }),
             Ok(_) => {}
-            Err(error) => report
-                .errors
-                .push(ExecutionError::from(error.clone()).at(span)),
+            Err(error) => report.errors.push(linked_error(error, span)),
         }
     }
 
-    fn read(&self, files: &dyn LinkedFiles) -> Result<(String, RelatedLocation), String> {
+    fn read(&self, files: &dyn LinkedFiles) -> ProjectVersion {
+        let source = || match &self.tool {
+            Some(tool) => format!("{}: tool {tool}", self.file),
+            None => self.file.clone(),
+        };
         let file = match files.read(&self.file) {
             Linked::Found(file) => file,
             failure => {
                 return Err(format!(
-                    "cannot read project version from {}: {failure:?}",
-                    self.file
+                    "{}: cannot read project version: {failure:?}",
+                    source()
                 ));
             }
         };
         let version = self
             .version(&file.text)
             .filter(|v| release(v))
-            .ok_or_else(|| {
-                format!(
-                    "expected one exact X.Y.Z version for {} in {}",
-                    self.tool.as_deref().unwrap_or(&self.input),
-                    self.file
-                )
-            })?;
+            .ok_or_else(|| format!("{}: expected one exact X.Y.Z version", source()))?;
         let start = version.as_ptr() as usize - file.text.as_ptr() as usize;
         Ok((version.to_owned(), file.cited(start..start + version.len())))
     }

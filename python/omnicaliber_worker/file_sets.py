@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cached_property
-from typing import TYPE_CHECKING, Any, override
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from .document import Document, _Dependencies, _TargetCount
 
@@ -42,8 +43,7 @@ class Fact:
 class Member(Document):
     """One file of a set, while the rule collects its facts."""
 
-    @override
-    def report_targets(self, count: int) -> None:
+    def report_targets(self, count: int) -> None:  # noqa: ARG002 - Match Document.
         """Only the comparison can count targets across files."""
         raise ValueError("use CollectedSets.report_targets during comparison")
 
@@ -268,6 +268,16 @@ def _collected(name: str, file: Mapping) -> CollectedFile:
     return CollectedFile(reference, name, path, facts, file.get("reason"))
 
 
+def _sdk_version() -> str:
+    try:
+        version = (
+            Path(__file__).with_name("VERSION").read_text(encoding="ascii").strip()
+        )
+    except (OSError, UnicodeError):
+        return ""
+    return f" [Python SDK {version}]" if version else ""
+
+
 def _gather(returned: Callable[[], Iterable | None], kind: type) -> tuple[list, list]:
     """Keep the results that came before an error."""
     results: list[dict] = []
@@ -283,7 +293,8 @@ def _gather(returned: Callable[[], Iterable | None], kind: type) -> tuple[list, 
                     f"expected {kind.__name__} or Incomplete, not {type(item).__name__}"
                 )
     except Exception as error:
-        errors.append(f"{type(error).__name__}: {error}")
+        version = _sdk_version() if isinstance(error, AttributeError) else ""
+        errors.append(f"{type(error).__name__}: {error}{version}")
     return results, errors
 
 

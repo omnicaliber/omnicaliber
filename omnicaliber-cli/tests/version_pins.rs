@@ -471,6 +471,12 @@ fn lock_only_edits_compare_resolved_packages_and_keep_peer_evidence() {
             found[0]["message"]
                 .as_str()
                 .unwrap()
+                .contains("uv lock --script rule.py")
+        );
+        assert!(
+            found[0]["message"]
+                .as_str()
+                .unwrap()
                 .contains("0.16.0 at rule.py.lock:6")
         );
     }
@@ -573,7 +579,7 @@ fn clean_policy_requires_a_matching_pin_group() {
     fs::create_dir(root.join("nested")).unwrap();
     let case = |suite: &str, path: &str, version: &str, code| {
         let spec = json!({"config":"config.json","cases":[{
-            "name":"pins","rules":[rule],"path":path,
+            "name":"pins","rules":[rule],"check":[path],
             "files":[
                 {"path":path,"text":hook("v1.2.3")},
                 {"path":PROJECT,"text":"[project]\ndependencies=['omnicaliber-worker==1.2.3']"},
@@ -642,6 +648,129 @@ fn steps(values: &[&str]) -> String {
         .unwrap();
     }
     yaml
+}
+
+fn check_pins(
+    dir: &TempDir,
+    pins: &Value,
+    paths: &[&str],
+    format: &str,
+    code: i32,
+) -> std::process::Output {
+    let config = common::only(json!({"rules":{
+        "omnicaliber/workflow-pins":{"enabled":true,"options":{"pins":pins}}
+    }}));
+    fs::write(dir.path().join("omnicaliber.json"), config.to_string()).unwrap();
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+    cmd.current_dir(dir.path())
+        .args(["check", "--no-env-file", "--output-format", format, "--"])
+        .args(paths);
+    run(&mut cmd, code)
+}
+
+#[test]
+fn shared_project_error_keeps_every_failed_workflow_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = json!([{"action":"actions/setup-node","input":"node-version","file":".nvmrc"}]);
+    let paths = ["ci.yml", "build.yml"];
+    let step = "  - uses: actions/setup-node@v4\n    with:\n      node-version: 24.12.0\n";
+    for (path, count) in paths.into_iter().zip([2, 3]) {
+        fs::write(
+            dir.path().join(path),
+            format!("steps:\n{}", step.repeat(count)),
+        )
+        .unwrap();
+    }
+    let source = dir.path().join(".nvmrc");
+    for (format, cause) in [
+        ("text", "cannot read project version"),
+        ("json", "expected one exact X.Y.Z version"),
+    ] {
+        if format == "json" {
+            fs::write(&source, "v24.12.0").unwrap();
+        }
+        let out = check_pins(&dir, &pin, &paths, format, 2);
+        let errors = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(
+            errors.matches(&format!(".nvmrc: {cause}")).count(),
+            1,
+            "{errors}"
+        );
+        for at in [
+            "ci.yml:4:",
+            "ci.yml:7:",
+            "build.yml:4:",
+            "build.yml:7:",
+            "build.yml:10:",
+        ] {
+            assert_eq!(
+                errors.matches(&format!("affected input at {at}")).count(),
+                1,
+                "{errors}"
+            );
+        }
+        if format == "json" {
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let failures: Vec<_> = report["artifacts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|a| a["failures"].as_array().unwrap())
+                .collect();
+            assert_eq!(failures.len(), 5, "{report}");
+            for failure in failures {
+                assert_eq!(failure["status"], "failed");
+                assert!(failure["location"]["line"].is_number());
+                assert!(failure["message"].as_str().unwrap().contains(".nvmrc"));
+            }
+        }
+    }
+    fs::write(source, "24.12.1").unwrap();
+    let out = check_pins(&dir, &pin, &paths, "text", 1);
+    assert_eq!(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .matches("sets node-version")
+            .count(),
+        5
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_workflow_filename_cannot_add_an_apparent_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = "ci\naffected input at fake.yml";
+    fs::write(dir.path().join(path), steps(&["1.2.3"])).unwrap();
+    let pins = json!([{"action":"oven-sh/setup-bun","input":"bun-version","file":"bun.txt"}]);
+    let out = check_pins(&dir, &pins, &[path], "text", 2);
+    let errors = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        errors.contains(r"affected input at ci\naffected input at fake.yml:4:"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn project_errors_distinguish_files_and_tool_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let pins = json!([
+        {"action":"a/setup","input":"one","file":".tool-versions","tool":"bun"},
+        {"action":"a/setup","input":"two","file":".tool-versions","tool":"node"},
+        {"action":"a/setup","input":"three","file":"other.txt","tool":"bun"},
+        {"action":"a/setup","input":"four","file":"other.txt","tool":"bun"}
+    ]);
+    fs::write(dir.path().join("ci.yml"), "steps:\n  - uses: a/setup@v1\n    with: {one: 1.2.3, two: 1.2.3, three: 1.2.3, four: 1.2.3}\n").unwrap();
+    let out = check_pins(&dir, &pins, &["ci.yml"], "text", 2);
+    let errors = String::from_utf8(out.stderr).unwrap();
+    for source in [
+        ".tool-versions: tool bun",
+        ".tool-versions: tool node",
+        "other.txt: tool bun",
+    ] {
+        assert_eq!(errors.matches(source).count(), 1, "{errors}");
+    }
+    assert_eq!(errors.matches("affected input at").count(), 4, "{errors}");
 }
 
 #[test]
@@ -742,11 +871,89 @@ fn exceptions_do_not_hide_an_unresolved_input_or_another_mismatch() {
 }
 
 #[test]
+fn workflow_requirements_count_actions_across_files_and_check_each_step() {
+    fn workflow(report: &Value) -> &Value {
+        report["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|file| file["path"] == "ci.yml")
+            .unwrap()
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let id = "omnicaliber/workflow-pins";
+    let pin = json!({"action":"actions/setup-node","input":"node-version","file":".nvmrc"});
+    let config = common::only(json!({"rules":{(id):{"enabled":true,"options":{"pins":[pin]}}}}));
+    let path = dir.path().join("ci.yml");
+    let source = "steps:\n  - uses: actions/setup-node@v4\n    with: {node-version: 24.12.0}\n";
+    let check = |yaml: &str, code| {
+        fs::write(&path, yaml).unwrap();
+        run_config(
+            &dir,
+            &["other.yml", "ci.yml"],
+            &config,
+            &["--rule-coverage"],
+            code,
+        )
+    };
+    fs::write(
+        dir.path().join("other.yml"),
+        "steps: [{uses: actions/checkout@v4}]",
+    )
+    .unwrap();
+    fs::write(dir.path().join(".nvmrc"), "24.12.0").unwrap();
+    let report = check(&source.replace("setup-node", "setup-nod"), 2);
+    let row = &report["rule_coverage"][id];
+    assert_eq!(row["status"], "incomplete", "{report}");
+    assert_eq!(row["target_selections"][0]["selected"], 0);
+    assert!(report.to_string().contains("0 action steps"));
+    let report = check(source, 0);
+    assert_eq!(
+        report["rule_coverage"][id]["target_selections"][0]["selected"],
+        1
+    );
+    let reference = source.replace("node-version: 24.12.0", "node-version-file: .nvmrc");
+    check(&reference, 0);
+    check(&reference.replace(".nvmrc", ".wrong"), 2);
+    let both = reference.replace(".nvmrc}", ".nvmrc, node-version: 20.0.0}");
+    check(&both, 1);
+    for inputs in ["", "    with: {cache: npm}\n"] {
+        let mixed = format!("{source}  - uses: actions/setup-node@v4\n{inputs}");
+        let report = check(&mixed, 2);
+        assert_eq!(
+            workflow(&report)["failures"][0]["location"]["line"],
+            4,
+            "{report}"
+        );
+        let report = check(&mixed.replace("24.12.0", "23.0.0"), 2);
+        assert_eq!(
+            workflow(&report)["findings"].as_array().unwrap().len(),
+            1,
+            "{report}"
+        );
+    }
+    fs::remove_file(dir.path().join(".nvmrc")).unwrap();
+    check(&reference, 2);
+    let second = json!({"action":"oven-sh/setup-bun","input":"bun-version","file":".bun-version"});
+    fs::write(&path, source).unwrap();
+    fs::write(dir.path().join(".nvmrc"), "24.12.0").unwrap();
+    let output = check_pins(&dir, &json!([pin, second]), &["ci.yml"], "text", 2);
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("oven-sh/setup-bun")
+    );
+    let mut optional = pin;
+    optional["require_match"] = json!(false);
+    check_pins(&dir, &json!([optional]), &["other.yml"], "json", 0);
+}
+
+#[test]
 fn unrelated_steps_need_no_pin_and_ambiguous_project_versions_fail() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("ci.yml");
     fs::write(&path, "env: {bun-version: old}\nsteps:\n  # bun-version: old\n  - uses: other/action@v1\n    with: {bun-version: old}\n  - uses: oven-sh/setup-bun@v2\n").unwrap();
-    workflows(&dir, &["ci.yml"], 0);
+    workflows(&dir, &["ci.yml"], 2);
     fs::write(&path, steps(&["1.3.14", "1.1.38"])).unwrap();
     workflows(&dir, &["ci.yml"], 2);
     for text in [

@@ -1324,17 +1324,17 @@ async fn worktree_cache_shares_exact_views_and_only_granted_worker_data() {
     assert!(bypass.contains("disabled") && !main.join(".git/omnicaliber-cache").exists());
     let first = worktree_check(main, &shared).await;
     assert!(
-        first.contains("stored") && first.contains("0 hits, 1 misses"),
+        first.contains("stored") && first.contains("0 hits, 1 miss,"),
         "{first}"
     );
     let second = worktree_check(&two, &shared).await;
     assert!(
-        second.contains("reused") && second.contains("1 hits, 0 misses"),
+        second.contains("reused") && second.contains("1 hit, 0 misses"),
         "{second}"
     );
     let third = worktree_check(&three, &[]).await;
     assert!(
-        third.contains("disabled") && third.contains("1 hits, 0 misses"),
+        third.contains("disabled") && third.contains("1 hit, 0 misses"),
         "{third}"
     );
     let other = worktree_check(
@@ -1348,19 +1348,19 @@ async fn worktree_cache_shares_exact_views_and_only_granted_worker_data() {
     )
     .await;
     assert!(
-        other.contains("stored") && other.contains("0 hits, 1 misses"),
+        other.contains("stored") && other.contains("0 hits, 1 miss,"),
         "{other}"
     );
     fs::write(three.join("note.md"), "changed—text").unwrap();
     let changed = worktree_check(&three, &shared).await;
     assert!(
-        changed.contains("reused") && changed.contains("0 hits, 1 misses"),
+        changed.contains("reused") && changed.contains("0 hits, 1 miss,"),
         "{changed}"
     );
     assert!(!three.join(".omnicaliber-cache").exists());
     let explicit = worktree_check(&two, &["--cache-dir", "custom"]).await;
     assert!(
-        explicit.contains("0 hits, 1 misses") && two.join("custom/views").exists(),
+        explicit.contains("0 hits, 1 miss,") && two.join("custom/views").exists(),
         "{explicit}"
     );
     let path = two.join("omnicaliber.json");
@@ -1369,7 +1369,7 @@ async fn worktree_cache_shares_exact_views_and_only_granted_worker_data() {
     fs::write(path, local.to_string()).unwrap();
     let isolated = worktree_check(&two, &[]).await;
     assert!(
-        isolated.contains("disabled") && isolated.contains("0 hits, 1 misses"),
+        isolated.contains("disabled") && isolated.contains("0 hits, 1 miss,"),
         "{isolated}"
     );
 }

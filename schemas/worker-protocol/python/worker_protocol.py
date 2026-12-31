@@ -90,6 +90,43 @@ class CacheReply:
     result: CacheResult
 
 
+class Kind(Enum):
+    document = "document"
+    table = "table"
+    table_head = "table_head"
+    table_row = "table_row"
+    table_cell = "table_cell"
+    paragraph = "paragraph"
+    heading = "heading"
+    block_quote = "block_quote"
+    list = "list"
+    item = "item"
+    fenced_code = "fenced_code"
+    indented_code = "indented_code"
+    html_block = "html_block"
+    footnote_definition = "footnote_definition"
+    emphasis = "emphasis"
+    strong = "strong"
+    link = "link"
+    image = "image"
+    text = "text"
+    inline_code = "inline_code"
+    html = "html"
+    inline_html = "inline_html"
+    footnote_reference = "footnote_reference"
+    soft_break = "soft_break"
+    hard_break = "hard_break"
+    thematic_break = "thematic_break"
+
+
+@dataclass
+class MarkdownNode:
+    kind: Kind
+    span: Span
+    parent: int | None = None
+    level: int | None = None
+
+
 @dataclass
 class CommentSpan:
     span: Span
@@ -105,54 +142,54 @@ class ReferenceTarget:
     revision: str
 
 
-class Kind(Enum):
+class Kind1(Enum):
     resolved = "resolved"
 
 
 @dataclass
 class ResolvedReference:
-    kind: Kind
+    kind: Kind1
     target: ReferenceTarget
 
 
-class Kind1(Enum):
+class Kind2(Enum):
     directory = "directory"
 
 
 @dataclass
 class DirectoryReference:
-    kind: Kind1
+    kind: Kind2
     project: str
     path: str
 
 
-class Kind2(Enum):
+class Kind3(Enum):
     missing = "missing"
 
 
 @dataclass
 class MissingReference:
-    kind: Kind2
+    kind: Kind3
     reason: str
 
 
-class Kind3(Enum):
+class Kind4(Enum):
     ambiguous = "ambiguous"
 
 
 @dataclass
 class AmbiguousReference:
-    kind: Kind3
+    kind: Kind4
     candidates: list[ReferenceTarget]
 
 
-class Kind4(Enum):
+class Kind5(Enum):
     unavailable = "unavailable"
 
 
 @dataclass
 class UnavailableReference:
-    kind: Kind4
+    kind: Kind5
     reason: str
 
 
@@ -162,7 +199,7 @@ class SourceIdentity:
     path: str
 
 
-class Kind5(Enum):
+class Kind6(Enum):
     array = "array"
     object = "object"
     set = "set"
@@ -242,42 +279,42 @@ class FixSafety(Enum):
     display = "display"
 
 
-class Kind6(Enum):
+class Kind7(Enum):
     prose = "prose"
 
 
 @dataclass
 class ProseLocation:
-    kind: Kind6
-    span: Span
-
-
-class Kind7(Enum):
-    source = "source"
-
-
-@dataclass
-class SourceLocation:
     kind: Kind7
     span: Span
 
 
 class Kind8(Enum):
+    source = "source"
+
+
+@dataclass
+class SourceLocation:
+    kind: Kind8
+    span: Span
+
+
+class Kind9(Enum):
     file = "file"
 
 
 @dataclass
 class FileLocation:
-    kind: Kind8
+    kind: Kind9
 
 
-class Kind9(Enum):
+class Kind10(Enum):
     declaration = "declaration"
 
 
 @dataclass
 class DeclarationLocation:
-    kind: Kind9
+    kind: Kind10
     identity: str
     fact: str
 
@@ -295,25 +332,25 @@ class Collected:
     errors: list[str] | None = None
 
 
-class Kind10(Enum):
+class Kind11(Enum):
     fact = "fact"
 
 
 @dataclass
 class FactReference:
-    kind: Kind10
+    kind: Kind11
     set: str
     path: str
     index: int
 
 
-class Kind11(Enum):
+class Kind12(Enum):
     file = "file"
 
 
 @dataclass
 class FileReference:
-    kind: Kind11
+    kind: Kind12
     path: str
 
 
@@ -483,7 +520,7 @@ class RelationshipEdge:
     evidence: str
 
 
-class Kind12(Enum):
+class Kind13(Enum):
     module = "module"
     stdlib = "stdlib"
     terminal = "terminal"
@@ -493,7 +530,7 @@ class Kind12(Enum):
 @dataclass
 class DependencyNode:
     id: str
-    kind: Kind12
+    kind: Kind13
     file: str | None = None
 
 
@@ -598,7 +635,7 @@ class DependencySource:
     snapshot: Snapshot
 
 
-class Kind13(Enum):
+class Kind14(Enum):
     runtime = "runtime"
     type_only = "type-only"
 
@@ -609,7 +646,7 @@ class DependencyImport:
     target: str
     file: str
     span: Span
-    kind: Kind13
+    kind: Kind14
 
 
 @dataclass
@@ -1069,6 +1106,7 @@ class CheckRequest(Request):
     cache_reply: CacheReply | None = None
     cache_enabled: bool | None = None
     path: str | None = None
+    markdown_tree: list[MarkdownNode] | None = None
     prose: Prose | None = None
     source: str | None = None
     comment_spans: DocumentComments | None = None
@@ -1085,7 +1123,7 @@ class FileReferences:
 @dataclass
 class LiteralPart:
     id: str
-    kind: Kind5
+    kind: Kind6
     parent: str | None = None
     key: str | None = None
     key_id: str | None = None
@@ -1167,6 +1205,7 @@ class CollectRequest(ExportRequest):
     root: str
     path: str
     snapshot: Snapshot
+    markdown_tree: list[MarkdownNode] | None = None
     prose: Prose | None = None
     source: str | None = None
     front_matter: FrontMatter | None = None

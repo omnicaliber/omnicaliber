@@ -211,6 +211,23 @@ pub trait LinkedFiles {
         false
     }
 
+    /// Resolve a checkout path for navigation from the run's working directory.
+    fn display_path(&self, path: &str) -> String {
+        path.to_owned()
+    }
+
+    /// Report occurrences in a linked snapshot under the checked file's policy.
+    ///
+    /// # Errors
+    /// The host cannot capture evidence from a peer.
+    fn report_peer(
+        &self,
+        _peer: Arc<LinkedFile>,
+        _findings: Vec<super::Finding>,
+    ) -> Result<(), String> {
+        Err("this host cannot report linked findings".into())
+    }
+
     /// Mark this rule as empty when the file triggers no configured targets.
     fn report_empty_targets(&self, _reason: &'static str) {}
 
@@ -750,6 +767,11 @@ impl crate::artifacts::text::TextSource for Text<'_> {
     }
 }
 
+struct PeerFindings {
+    peer: Arc<LinkedFile>,
+    findings: Vec<super::Finding>,
+}
+
 /// Records which linked files a check read, so the report can cite them.
 struct Recording<'a> {
     text_inputs: &'a [String],
@@ -759,6 +781,7 @@ struct Recording<'a> {
     reports: std::sync::Mutex<Vec<crate::document_review::Report>>,
     empty_targets: std::sync::OnceLock<&'static str>,
     grouped: std::sync::OnceLock<()>,
+    peers: std::sync::Mutex<Vec<PeerFindings>>,
     checks: std::sync::Mutex<Vec<ValueCheck>>,
     files: &'a dyn LinkedFiles,
     read: std::sync::Mutex<std::collections::BTreeMap<String, InputSource>>,
@@ -787,6 +810,7 @@ impl<'a> Recording<'a> {
             text_inputs: rule.text_inputs(),
             empty_targets: std::sync::OnceLock::new(),
             grouped: std::sync::OnceLock::new(),
+            peers: std::sync::Mutex::default(),
             checks: std::sync::Mutex::default(),
             files,
             read: std::sync::Mutex::default(),
@@ -801,6 +825,23 @@ impl<'a> Recording<'a> {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         )
+    }
+
+    fn capture_peers(
+        &mut self,
+        sink: &mut CheckSink<'_>,
+        rule: &str,
+        files: &dyn LinkedFiles,
+    ) -> bool {
+        let mut complete = true;
+        let batches = self
+            .peers
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for PeerFindings { peer, findings } in batches.drain(..) {
+            complete &= sink.peer_findings(rule, &peer, &files.display_path(&peer.path), findings);
+        }
+        complete
     }
 
     fn record(&self, key: String, input: InputSource) {
@@ -825,6 +866,18 @@ fn input(source: &str, path: String, snapshot: Option<Snapshot>) -> InputSource 
 impl LinkedFiles for Recording<'_> {
     fn members(&self, pattern: &str, limit: usize) -> Result<Vec<String>, String> {
         self.files.members(pattern, limit)
+    }
+
+    fn report_peer(
+        &self,
+        peer: Arc<LinkedFile>,
+        findings: Vec<super::Finding>,
+    ) -> Result<(), String> {
+        self.peers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(PeerFindings { peer, findings });
+        Ok(())
     }
 
     fn report_empty_targets(&self, reason: &'static str) {
@@ -1297,7 +1350,7 @@ async fn check(
         }
         for rule in distinct(rules).filter(|rule| reads(rule)) {
             let limited = budgets.reader(files, rule);
-            let recording = Recording::new(&limited, format, rule, provider);
+            let mut recording = Recording::new(&limited, format, rule, provider);
             let result = match (rule.executor(), granted.as_ref()) {
                 (Executor::LinkedSource(check), _) => check(file, &recording, &suppressions),
                 (Executor::SourceFile(check), _) => check(file, &suppressions),
@@ -1330,7 +1383,9 @@ async fn check(
                     "the source stage runs only linked-source rules".into(),
                 ),
             };
-            let outcome = if sink.append_complete(attribute(result, document, rule.id())) {
+            let local = sink.append_complete(attribute(result, document, rule.id()));
+            let peers = recording.capture_peers(&mut sink, rule.id(), files);
+            let outcome = if local && peers {
                 if let Some(reason) = recording.empty_targets.get() {
                     empty_targets.push((rule.rule_id().clone(), *reason));
                 }

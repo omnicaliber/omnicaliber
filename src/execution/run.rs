@@ -736,7 +736,7 @@ impl Run {
     /// Run the file-set rules, then check each input. Up to the host's job limit,
     /// files run at once, each on its own blocking thread, so a panic fails only
     /// its file. `on_file` receives each input's report in input order, as soon
-    /// as it and those before it finish. A pending sentence minimum delays
+    /// as it and those before it finish. A pending selector minimum delays
     /// that file and later files until selection finishes. Files reported only
     /// by file-set rules follow, then the file-set records without an input.
     /// The callback may add failures, such as a rendering error.
@@ -826,7 +826,7 @@ impl Run {
             if let Some(reason) = unfixed.next().flatten() {
                 fail_fix(&mut report, reason);
             }
-            if deferred.is_empty() && !report.pending_sentence_requirement() {
+            if deferred.is_empty() && !report.pending_selector_requirement() {
                 groups.retain_first(&mut report);
                 on_file(Some(&input), &mut report)?;
             } else {
@@ -835,10 +835,10 @@ impl Run {
             reports.push(report);
         }
         if !deferred.is_empty() {
-            RunReport::enforce_sentence_requirements(&mut reports);
+            RunReport::enforce_selector_requirements(&mut reports);
             let start = reports.len() - deferred.len();
             for (input, report) in deferred.iter().zip(&mut reports[start..]) {
-                if report.pending_sentence_requirement()
+                if report.pending_selector_requirement()
                     && let Some(baseline) = &run.baseline
                     && let Err(message) = super::sdk::apply_baseline(report, baseline)
                 {
@@ -1159,7 +1159,7 @@ impl Run {
         let baseline = self
             .baseline
             .as_ref()
-            .filter(|_| !report.pending_sentence_requirement());
+            .filter(|_| !report.pending_selector_requirement());
         super::sdk::resolve_report(&mut report, input.key(), &policy, baseline);
         Ok(report)
     }

@@ -152,7 +152,8 @@ impl Baseline {
             .map(|record| (record.rule.as_str(), (record, scope(record, &paths))))
             .collect();
         for (path, entry) in &self.entries {
-            let artifact = paths.get(path).copied().flatten();
+            let records = paths.get(path);
+            let artifact = records.copied().flatten();
             let comparison = artifact.and_then(|a| a.comparison().as_ref());
             let mut candidates = BTreeMap::new();
             for matched in comparison.into_iter().flat_map(|c| &c.matches) {
@@ -180,6 +181,17 @@ impl Baseline {
                     || entry.revision.document.id != *path
                 {
                     Err("no comparable document")
+                } else if matches!(records, Some(None)) {
+                    Err("path checked more than once")
+                } else if records.is_none()
+                    && !set.is_some_and(|(record, _)| {
+                        record
+                            .sets
+                            .values()
+                            .any(|s| s.members.iter().any(|m| m.path == *path))
+                    })
+                {
+                    Err(BaselineNotice::UNCHECKED)
                 } else if candidate
                     .is_some_and(|m| m.state == crate::artifacts::revisions::State::Ambiguous)
                 {
@@ -199,19 +211,12 @@ impl Baseline {
                         &item.evaluation.semantics,
                         previous.get(&item.id).is_some_and(|p| p.resolved),
                     )
-                } else if !paths.contains_key(path)
-                    && set.is_some_and(|(record, _)| {
-                        record
-                            .sets
-                            .values()
-                            .any(|s| s.members.iter().any(|m| m.path == *path))
-                    })
-                    && item.evaluation.absence_complete
-                {
-                    // A clean peer may have only its collection record.
-                    Ok(())
                 } else {
-                    Err("target missing or checked more than once")
+                    // A clean peer may have only its collection record.
+                    item.evaluation
+                        .absence_complete
+                        .then_some(())
+                        .ok_or("incomplete coverage for file-set peer")
                 };
                 let result = result.and_then(|()| verify_rule(rule, set.is_some()));
                 let (state, reason) = match result {
@@ -265,4 +270,32 @@ fn assess(
         return Err("incomplete coverage or uncertain correspondence");
     }
     Ok(())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn duplicate_records_leave_the_acceptance_unassessed() {
+    use crate::artifacts::markdown::Document;
+    use crate::execution::run_results::ArtifactAccumulator;
+
+    let mut baseline = Baseline::empty();
+    let finding = crate::execution::Finding {
+        rule_id: crate::rule_id::RuleId::from_static("test/check"),
+        message: "bad label".into(),
+        span: 0..3,
+        finding_code: None,
+        reference_type: None,
+        structured: None,
+        related: Vec::new(),
+        frequency: None,
+        confidence: None,
+        fix: None,
+    };
+    baseline.record("a.md", &Document::parse("bad"), &finding, "v1");
+    let artifact = || ArtifactAccumulator::new("a.md".into(), "v1", vec![]).finish();
+    let report = RunReport::new(vec![artifact(), artifact()], false);
+    let notices = baseline.review(&report, |_, _| Ok(()));
+    assert_eq!(notices.len(), 1);
+    assert!(matches!(notices[0].state, BaselineUsage::Unassessed));
+    assert_eq!(notices[0].reason, "path checked more than once");
 }

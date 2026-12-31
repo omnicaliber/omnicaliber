@@ -1,0 +1,143 @@
+---
+import { readFileSync } from 'node:fs';
+
+type Props =
+  | { study: 'code'; sample: 'node' | 'express' | 'requests' | 'flask' }
+  | { study: 'heading'; sample: 'node' | 'book' };
+
+const { study, sample } = Astro.props;
+const names: Record<string, string> = {
+  node: study === 'code' ? 'Node.js' : 'Node.js API',
+  book: 'Rust book',
+  express: 'Express',
+  requests: 'Requests',
+  flask: 'Flask',
+};
+const tools: Record<string, string> = {
+  omnicaliber: 'OmniCaliber native',
+  worker: 'OmniCaliber Python worker',
+  oxlint: 'Oxlint',
+  eslint: 'ESLint',
+  ruff: 'Ruff',
+  rumdl: 'rumdl',
+  markdownlint: 'markdownlint-cli',
+};
+const data = JSON.parse(readFileSync(`public/benchmarks/${study}.json`, 'utf8'));
+const { files, findings, ms }: {
+  files: number;
+  findings: Record<string, string[]>;
+  ms: Record<string, number[]>;
+} = data[sample];
+const runs = ms.omnicaliber.length;
+const locations = findings.omnicaliber.toSorted();
+const comparison = study === 'heading' ? ['rumdl', 'markdownlint']
+  : sample === 'node' || sample === 'express' ? ['oxlint', 'eslint'] : ['ruff'];
+const expected = ['omnicaliber', 'worker', ...comparison];
+if (Object.keys(ms).length !== expected.length || Object.keys(findings).length !== expected.length) {
+  throw new Error(`Unexpected tools in ${study}/${sample}`);
+}
+const rows = expected.map(id => {
+  const times = ms[id];
+  if (!runs || times?.length !== runs ||
+      times.some(time => !Number.isFinite(time) || time <= 0) ||
+      JSON.stringify(findings[id].toSorted()) !== JSON.stringify(locations)) {
+    throw new Error(`Inconsistent benchmark results for ${study}/${sample}/${id}`);
+  }
+  const sorted = times.toSorted((a, b) => a - b);
+  const median = (sorted[Math.floor((runs - 1) / 2)] + sorted[Math.floor(runs / 2)]) / 2;
+  return { id, median, min: sorted[0], max: sorted[runs - 1] };
+}).sort((a, b) => a.median - b.median);
+const scale = rows[rows.length - 1].median;
+const count = locations.length;
+---
+<figure>
+  <figcaption>
+    <strong>{names[sample]}</strong>{' '}
+    <span>{files} files · {count} {count === 1 ? 'finding' : 'findings'} per tool</span>
+  </figcaption>
+  <table aria-label={`${names[sample]} command times in milliseconds`}>
+    <thead>
+      <tr><th scope="col">Tool</th><th scope="col">Median (ms)</th><th scope="col">Range (ms)</th></tr>
+    </thead>
+    <tbody>
+      {rows.map(({ id, median, min, max }) => (
+        <tr>
+          <th scope="row">
+            {tools[id]}
+            <span class="track" aria-hidden="true">
+              <span class:list={['bar', { primary: id === 'omnicaliber' || id === 'worker' }]}
+                style={{ width: `${100 * median / scale}%` }}></span>
+            </span>
+          </th>
+          <td><strong>{median.toFixed(1)}</strong></td>
+          <td>{min.toFixed(1)} to {max.toFixed(1)}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+  <small>{runs} runs per tool, including startup. Bars show medians on a separate scale for each project.</small>
+</figure>
+
+<style>
+  figure {
+    margin: 1.5rem 0;
+    container-type: inline-size;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.45;
+  }
+  figcaption {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: .25rem 1rem;
+  }
+  figcaption strong { font-size: 1.15rem; }
+  figcaption span, small, thead, td:last-child {
+    color: var(--sl-color-gray-2);
+    font-size: .875rem;
+  }
+  figure table {
+    display: table;
+    width: 100%;
+    margin-block: .65rem;
+    font-size: .95rem;
+  }
+  figure :is(th, td) {
+    text-align: right;
+    padding: .55rem 0 .55rem 1rem;
+    vertical-align: middle;
+    white-space: nowrap;
+  }
+  figure th:first-child {
+    width: 100%;
+    padding-left: 0;
+    text-align: left;
+    white-space: normal;
+  }
+  tbody th { font-weight: 400; }
+  figure .track, figure .bar {
+    display: block;
+    height: .55rem;
+    border-radius: 0 .12rem .12rem 0;
+    margin: 0;
+  }
+  figure .track { background: var(--sl-color-gray-6); margin-top: .3rem; }
+  .bar { background: var(--sl-color-gray-3); }
+  .primary { background: var(--sl-color-text-accent); }
+  @container (max-width: 31rem) {
+    figure table, figure tbody, figure thead { display: block; }
+    figure :is(tr, th, td, tbody) { margin: 0; }
+    figure tr {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      padding-block: .55rem;
+      border-bottom: 1px solid var(--sl-color-gray-5);
+    }
+    figure :is(th, td) { padding: 0; border: 0; }
+    figure th:first-child { grid-column: 1 / -1; margin-bottom: .4rem; }
+    figure :is(th, td):nth-child(2) { text-align: left; }
+    thead th:first-child { display: none; }
+  }
+</style>

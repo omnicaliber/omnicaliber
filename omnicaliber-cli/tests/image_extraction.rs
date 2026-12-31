@@ -340,7 +340,7 @@ async fn ocr_over_rendered_pages_traces_findings_to_their_page() {
     common::write_executable(&engine, &script.replace("a—b", "changed"));
     let changed = run("changed.json").await;
     assert!(changed.status.success(), "{changed:?}");
-    assert!(String::from_utf8_lossy(&changed.stderr).contains("1 misses"));
+    assert!(String::from_utf8_lossy(&changed.stderr).contains("1 miss,"));
     assert_eq!(
         output.status.code(),
         Some(1),
@@ -551,14 +551,14 @@ async fn view_cache_reuses_ocr_after_container_edit_and_retries_partial_extracti
     run(1, "0 hits, 2 misses").await;
     run(1, "2 hits, 0 misses").await;
     std::fs::write(&container_revision, r#""extract-b""#).unwrap();
-    run(1, "1 hits, 1 misses").await;
+    run(1, "1 hit, 1 miss,").await;
     std::fs::write(&revision, r#""model-b""#).unwrap();
-    run(1, "1 hits, 1 misses").await;
+    run(1, "1 hit, 1 miss,").await;
     std::fs::write(&path, b"two").unwrap();
-    run(1, "1 hits, 1 misses").await;
+    run(1, "1 hit, 1 miss,").await;
     fixture.adapter(&["another image failed"]);
     for _ in 0..2 {
-        run(2, "1 hits, 1 misses, 1 skipped").await;
+        run(2, "1 hit, 1 miss, 1 skipped").await;
     }
 }
 

@@ -712,6 +712,13 @@ impl ::std::convert::From<&CacheResult> for CacheResult {
 #[doc = "      \"description\": \"Present when the rules require `front_matter`.\","]
 #[doc = "      \"$ref\": \"#/$defs/FrontMatter\""]
 #[doc = "    },"]
+#[doc = "    \"markdown_tree\": {"]
+#[doc = "      \"description\": \"Present with source when the manifest requests `markdown_tree@1`.\","]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"$ref\": \"#/$defs/MarkdownNode\""]
+#[doc = "      }"]
+#[doc = "    },"]
 #[doc = "    \"operation\": {"]
 #[doc = "      \"type\": \"string\","]
 #[doc = "      \"const\": \"check\""]
@@ -757,6 +764,9 @@ pub struct CheckRequest {
     #[doc = "Present when the rules require `front_matter`."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub front_matter: ::std::option::Option<FrontMatter>,
+    #[doc = "Present with source when the manifest requests `markdown_tree@1`."]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub markdown_tree: ::std::vec::Vec<MarkdownNode>,
     pub operation: CheckRequestOperation,
     #[doc = "The checked file's path, relative to `root` and separated by `/`. It's\nabsolute when the file is outside `root`, so joining it to `root` always\nnames the file. Symbolic links aren't resolved. Absent for standard input."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -1214,6 +1224,13 @@ impl ::std::convert::From<&CodeDiagnostics> for CodeDiagnostics {
 #[doc = "      \"description\": \"Present when the set requires `front_matter`.\","]
 #[doc = "      \"$ref\": \"#/$defs/FrontMatter\""]
 #[doc = "    },"]
+#[doc = "    \"markdown_tree\": {"]
+#[doc = "      \"description\": \"Present with source when the manifest requests `markdown_tree@1`.\","]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"$ref\": \"#/$defs/MarkdownNode\""]
+#[doc = "      }"]
+#[doc = "    },"]
 #[doc = "    \"operation\": {"]
 #[doc = "      \"type\": \"string\","]
 #[doc = "      \"const\": \"collect\""]
@@ -1261,6 +1278,9 @@ pub struct CollectRequest {
     #[doc = "Present when the set requires `front_matter`."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub front_matter: ::std::option::Option<FrontMatter>,
+    #[doc = "Present with source when the manifest requests `markdown_tree@1`."]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub markdown_tree: ::std::vec::Vec<MarkdownNode>,
     pub operation: CollectRequestOperation,
     #[doc = "Caller-supplied options, validated against the export's own schema."]
     pub options: RecordUnknown,
@@ -7467,6 +7487,431 @@ pub struct MappedText {
 impl ::std::convert::From<&MappedText> for MappedText {
     fn from(value: &MappedText) -> Self {
         value.clone()
+    }
+}
+#[doc = "Complete preorder for `markdown_tree@1`. Indexes belong to the request snapshot."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Complete preorder for `markdown_tree@1`. Indexes belong to the request snapshot.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"kind\","]
+#[doc = "    \"span\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"kind\": {"]
+#[doc = "      \"anyOf\": ["]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"document\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"table\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"table_head\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"table_row\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"table_cell\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"paragraph\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"heading\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"block_quote\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"list\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"item\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"fenced_code\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"indented_code\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"html_block\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"footnote_definition\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"emphasis\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"strong\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"link\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"image\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"text\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"inline_code\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"html\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"inline_html\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"footnote_reference\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"soft_break\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"hard_break\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"thematic_break\""]
+#[doc = "        }"]
+#[doc = "      ]"]
+#[doc = "    },"]
+#[doc = "    \"level\": {"]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"maximum\": 6.0,"]
+#[doc = "      \"minimum\": 1.0"]
+#[doc = "    },"]
+#[doc = "    \"parent\": {"]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"minimum\": 0.0"]
+#[doc = "    },"]
+#[doc = "    \"span\": {"]
+#[doc = "      \"$ref\": \"#/$defs/Span\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct MarkdownNode {
+    pub kind: MarkdownNodeKind,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub level: ::std::option::Option<::std::num::NonZeroU64>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub parent: ::std::option::Option<u64>,
+    pub span: Span,
+}
+impl ::std::convert::From<&MarkdownNode> for MarkdownNode {
+    fn from(value: &MarkdownNode) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`MarkdownNodeKind`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"anyOf\": ["]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"document\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"table\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"table_head\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"table_row\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"table_cell\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"paragraph\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"heading\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"block_quote\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"list\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"item\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"fenced_code\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"indented_code\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"html_block\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"footnote_definition\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"emphasis\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"strong\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"link\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"image\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"text\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"inline_code\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"html\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"inline_html\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"footnote_reference\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"soft_break\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"hard_break\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"thematic_break\""]
+#[doc = "    }"]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum MarkdownNodeKind {
+    #[serde(rename = "document")]
+    Document,
+    #[serde(rename = "table")]
+    Table,
+    #[serde(rename = "table_head")]
+    TableHead,
+    #[serde(rename = "table_row")]
+    TableRow,
+    #[serde(rename = "table_cell")]
+    TableCell,
+    #[serde(rename = "paragraph")]
+    Paragraph,
+    #[serde(rename = "heading")]
+    Heading,
+    #[serde(rename = "block_quote")]
+    BlockQuote,
+    #[serde(rename = "list")]
+    List,
+    #[serde(rename = "item")]
+    Item,
+    #[serde(rename = "fenced_code")]
+    FencedCode,
+    #[serde(rename = "indented_code")]
+    IndentedCode,
+    #[serde(rename = "html_block")]
+    HtmlBlock,
+    #[serde(rename = "footnote_definition")]
+    FootnoteDefinition,
+    #[serde(rename = "emphasis")]
+    Emphasis,
+    #[serde(rename = "strong")]
+    Strong,
+    #[serde(rename = "link")]
+    Link,
+    #[serde(rename = "image")]
+    Image,
+    #[serde(rename = "text")]
+    Text,
+    #[serde(rename = "inline_code")]
+    InlineCode,
+    #[serde(rename = "html")]
+    Html,
+    #[serde(rename = "inline_html")]
+    InlineHtml,
+    #[serde(rename = "footnote_reference")]
+    FootnoteReference,
+    #[serde(rename = "soft_break")]
+    SoftBreak,
+    #[serde(rename = "hard_break")]
+    HardBreak,
+    #[serde(rename = "thematic_break")]
+    ThematicBreak,
+}
+impl ::std::convert::From<&Self> for MarkdownNodeKind {
+    fn from(value: &MarkdownNodeKind) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for MarkdownNodeKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Document => f.write_str("document"),
+            Self::Table => f.write_str("table"),
+            Self::TableHead => f.write_str("table_head"),
+            Self::TableRow => f.write_str("table_row"),
+            Self::TableCell => f.write_str("table_cell"),
+            Self::Paragraph => f.write_str("paragraph"),
+            Self::Heading => f.write_str("heading"),
+            Self::BlockQuote => f.write_str("block_quote"),
+            Self::List => f.write_str("list"),
+            Self::Item => f.write_str("item"),
+            Self::FencedCode => f.write_str("fenced_code"),
+            Self::IndentedCode => f.write_str("indented_code"),
+            Self::HtmlBlock => f.write_str("html_block"),
+            Self::FootnoteDefinition => f.write_str("footnote_definition"),
+            Self::Emphasis => f.write_str("emphasis"),
+            Self::Strong => f.write_str("strong"),
+            Self::Link => f.write_str("link"),
+            Self::Image => f.write_str("image"),
+            Self::Text => f.write_str("text"),
+            Self::InlineCode => f.write_str("inline_code"),
+            Self::Html => f.write_str("html"),
+            Self::InlineHtml => f.write_str("inline_html"),
+            Self::FootnoteReference => f.write_str("footnote_reference"),
+            Self::SoftBreak => f.write_str("soft_break"),
+            Self::HardBreak => f.write_str("hard_break"),
+            Self::ThematicBreak => f.write_str("thematic_break"),
+        }
+    }
+}
+impl ::std::str::FromStr for MarkdownNodeKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "document" => Ok(Self::Document),
+            "table" => Ok(Self::Table),
+            "table_head" => Ok(Self::TableHead),
+            "table_row" => Ok(Self::TableRow),
+            "table_cell" => Ok(Self::TableCell),
+            "paragraph" => Ok(Self::Paragraph),
+            "heading" => Ok(Self::Heading),
+            "block_quote" => Ok(Self::BlockQuote),
+            "list" => Ok(Self::List),
+            "item" => Ok(Self::Item),
+            "fenced_code" => Ok(Self::FencedCode),
+            "indented_code" => Ok(Self::IndentedCode),
+            "html_block" => Ok(Self::HtmlBlock),
+            "footnote_definition" => Ok(Self::FootnoteDefinition),
+            "emphasis" => Ok(Self::Emphasis),
+            "strong" => Ok(Self::Strong),
+            "link" => Ok(Self::Link),
+            "image" => Ok(Self::Image),
+            "text" => Ok(Self::Text),
+            "inline_code" => Ok(Self::InlineCode),
+            "html" => Ok(Self::Html),
+            "inline_html" => Ok(Self::InlineHtml),
+            "footnote_reference" => Ok(Self::FootnoteReference),
+            "soft_break" => Ok(Self::SoftBreak),
+            "hard_break" => Ok(Self::HardBreak),
+            "thematic_break" => Ok(Self::ThematicBreak),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for MarkdownNodeKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for MarkdownNodeKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MarkdownNodeKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
     }
 }
 #[doc = "`MissingReference`"]

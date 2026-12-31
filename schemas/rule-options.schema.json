@@ -2051,6 +2051,11 @@
               "description": "Input name under the step's with mapping.",
               "type": "string"
             },
+            "require_match": {
+              "default": true,
+              "description": "Require at least one matching action across selected YAML files.",
+              "type": "boolean"
+            },
             "tool": {
               "description": "Select a tool from a .tool-versions file instead of reading the entire value.",
               "type": [
