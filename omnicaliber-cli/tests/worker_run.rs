@@ -2945,3 +2945,84 @@ fn markdown_tree_negotiation_requires_source_and_a_known_version() {
     assert_eq!(run.code, Some(2), "{}", run.stdout);
     assert!(run.stderr.contains("sets.pages"), "{}", run.stderr);
 }
+
+#[tokio::test]
+async fn projected_commands_keep_runbook_locations_and_policy() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/plugins/commands.json");
+    let project = Project::new(
+        &json!({
+            "plugins": [{"manifest": manifest, "version": "1.0.0"}],
+            "rules": {"commands/check": {}}
+        }),
+        FIND_NOTHING,
+    );
+    let source = include_str!("../../examples/plugins/commands.md");
+    let spelling = r"--fo\u0072ce";
+    let start = source.find(spelling).unwrap();
+    project.write("book.md", source);
+
+    let run = async |format: &str, extra: &[&str]| {
+        let args = [
+            &[
+                "check",
+                "--worker-cache",
+                "store",
+                "--worker-cache-scope",
+                "demo",
+                "--output-format",
+                format,
+            ][..],
+            extra,
+            &["book.md"],
+        ]
+        .concat();
+        run_saved(&project, &args).await
+    };
+    let report = async |format: &str, extra: &[&str]| {
+        serde_json::from_str::<Value>(&run(format, extra).await).unwrap()
+    };
+    let text = run("text", &[]).await;
+    assert!(
+        text.contains("book.md:4:") && text.contains("json-command-v1"),
+        "{text}"
+    );
+    run("text", &["--fix"]).await;
+    let json = report("json", &[]).await;
+    let artifact = &json["artifacts"][0];
+    assert_eq!(artifact["path"], "book.md");
+    let fragment = &artifact["findings"][0]["fragments"][0];
+    assert_eq!(fragment["excerpt"], spelling);
+    assert_eq!(fragment["span"], json!(start..start + spelling.len()));
+    assert_eq!(project.read("book.md"), source);
+    let sarif = report("sarif", &[]).await;
+    let physical = &sarif["runs"][0]["results"][0]["locations"][0]["physicalLocation"];
+    assert_eq!(physical["artifactLocation"]["uri"], "book.md");
+    assert_eq!(
+        physical["region"],
+        json!({"startLine":4,"byteOffset":start,"byteLength":spelling.len()})
+    );
+
+    run("text", &["--write-baseline", "accepted.json"]).await;
+    let accepted = report("json", &["--baseline", "accepted.json"]).await;
+    assert_eq!(accepted["artifacts"][0]["findings"], json!([]));
+    let directive = "<!-- omnicaliber-disable-next-line commands/check: demonstration -->\n";
+    project.write(
+        "book.md",
+        &format!("{directive}run: \"deploy 🚀 {spelling}\"\n"),
+    );
+    let suppressed = report("json", &[]).await;
+    assert_eq!(suppressed["artifacts"][0]["findings"], json!([]));
+
+    project.write("book.md", "# Empty runbook\n");
+    let whole = report("sarif", &[]).await;
+    let location = &whole["runs"][0]["results"][0]["locations"][0];
+    assert_eq!(
+        location["physicalLocation"]["artifactLocation"]["uri"],
+        "book.md"
+    );
+    assert!(location["physicalLocation"].get("region").is_none());
+    assert_eq!(
+        location["properties"]["evidence"]["precision"],
+        "WholeArtifact"
+    );
+}

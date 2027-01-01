@@ -21,7 +21,8 @@ and the [Codex CLI](https://developers.openai.com/codex/skills/).
 
 2. Examine the instructions and scripts for the skills that you want.
 
-3. Install the OmniCaliber skills for this project.
+3. Save local changes before you replace an installed skill.
+   Install the OmniCaliber skills for this project.
 
    ```sh
    npx skills add omnicaliber/omnicaliber --project --agent codex --skill 'omnicaliber-*'
@@ -29,7 +30,6 @@ and the [Codex CLI](https://developers.openai.com/codex/skills/).
 
 To add only the audit skill, replace `'omnicaliber-*'` with `omnicaliber-policy-audit`.
 For a different agent, replace `codex` with the agent name, for example `claude-code`.
-Save local changes before you replace an installed skill.
 
 ## Check the installation
 

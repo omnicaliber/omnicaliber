@@ -1,0 +1,24 @@
+{
+  "protocol": 2,
+  "id": "commands",
+  "version": "1.0.0",
+  "command": [
+    "python3",
+    "./commands.py"
+  ],
+  "rules": {
+    "check": {
+      "guidance": "Include a run command and remove --force from decoded commands.",
+      "implementation_files": [
+        "commands.py"
+      ],
+      "requires": [
+        "source"
+      ],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  }
+}

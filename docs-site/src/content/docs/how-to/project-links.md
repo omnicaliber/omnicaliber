@@ -4,9 +4,8 @@ title: Check the links in a project
 description: Find links, decision record references, and file paths that have no target, and find references to superseded records.
 ---
 
-The command-line interface, or CLI, is necessary for this procedure.
-[Install the CLI](/how-to/install/) shows how to put
-the `omnicaliber` program on your `PATH`.
+A link can still work after a new decision replaces the old one.
+[Install the command-line interface (CLI)](/how-to/install/) to check both the link and the status of the decision.
 
 Two rules compare the references in a file with the files in your project:
 

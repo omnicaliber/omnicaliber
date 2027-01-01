@@ -4,14 +4,15 @@ title: Install the CLI
 description: Download a release of the command-line interface and make sure that it is complete.
 ---
 
-The command-line interface, or CLI, is one program. Rust is not necessary to
-install it.
+Install the command-line interface (CLI) with uv or download an archive. Neither method requires Rust.
 
 The [releases page](https://github.com/omnicaliber/omnicaliber/releases)
 lists the available versions. If the page is empty or has no archive for your computer,
 [build the CLI from source](/how-to/build-cli/).
 
-Each archive name contains a target. Find the target for your computer:
+## Choose a target
+
+Find the target for your computer in the archive name:
 
 - Linux on x86-64: `x86_64-unknown-linux-gnu`
 - Linux on ARM64: `aarch64-unknown-linux-gnu`
@@ -21,6 +22,28 @@ Each archive name contains a target. Find the target for your computer:
 The Linux programs use glibc 2.28 or later. Debian 10, Ubuntu 20.04, and Red Hat
 Enterprise Linux 8 have it. Alpine Linux does not. There is no archive for Mac
 computers with Intel processors.
+
+## Select a version
+
+OmniCaliber is alpha software. Its versions have the form `0.MINOR.PATCH`, and
+GitHub shows each release as a prerelease:
+
+- A new minor version, such as `0.2.0`, can break your configuration, scripts,
+  or plugins. It can also change the default rules. Read the
+  [release notes on GitHub](https://github.com/omnicaliber/omnicaliber/releases) first.
+- A new patch version, such as `0.1.1`, has corrections and additions. A
+  corrected rule can give different findings.
+
+A version that ends in `-rc.1` or a higher number is a test build of the next
+release. Use it only to test that release.
+
+For [Python rules](/how-to/python-rule/), install `omnicaliber-worker` from PyPI.
+Select the version that matches your CLI. The worker package does not install the CLI.
+The native Python and npm packages use the same version number and require a source build.
+The Obsidian plugin has its own version number.
+
+Use an exact version in continuous integration, or CI. The GitHub address
+`releases/latest` does not include prereleases.
 
 ## Install with uv
 
@@ -145,28 +168,6 @@ xattr -d com.apple.quarantine ~/.local/bin/omnicaliber
 ```
 
 Windows SmartScreen can also show a warning for a program without a signature.
-
-## Select a version
-
-OmniCaliber is alpha software. Its versions have the form `0.MINOR.PATCH`, and
-GitHub shows each release as a prerelease:
-
-- A new minor version, such as `0.2.0`, can break your configuration, scripts,
-  or plugins. It can also change the default rules. Read the
-  [release notes on GitHub](https://github.com/omnicaliber/omnicaliber/releases) first.
-- A new patch version, such as `0.1.1`, has corrections and additions. A
-  corrected rule can give different findings.
-
-A version that ends in `-rc.1` or a higher number is a test build of the next
-release. Use it only to test that release.
-
-For [Python rules](/how-to/python-rule/), install `omnicaliber-worker` from PyPI.
-Select the version that matches your CLI. The worker package does not install the CLI.
-The native Python and npm packages use the same version number and require a source build.
-The Obsidian plugin has its own version number.
-
-Use an exact version in continuous integration, or CI. The GitHub address
-`releases/latest` does not include prereleases.
 
 ## Check a file
 

@@ -1243,3 +1243,31 @@ done
 
 Review the selected text and the example prices before removing `--plan`.
 A live check sends definitions and reviewed prose to the configured model.
+
+## Check commands inside a runbook
+
+[The command rule](commands.py) checks lines that start with `run:` followed
+by a JSON string. It searches each decoded string for the first literal
+`--force`, even inside another word. It never runs a shell.
+
+```sh
+cargo build --locked -p omnicaliber-cli
+target/debug/omnicaliber check --config examples/plugins/commands-policy.json \
+  --output-format sarif examples/plugins/commands.md
+```
+
+Expect exit 1. Try `text` and `json` too. Open [the runbook](commands.md)
+at the reported location. The match covers `--fo\u0072ce`, including the
+entire escape. The message identifies the decoder revision, the SHA-256
+of the decoded UTF-8 command and its zero-based character offset.
+The worker offers no edit. Replacing arbitrary JSON bytes could break quoting.
+
+Add `--worker-cache target/commands --worker-cache-scope demo` and repeat
+after moving the line or spelling the flag as `--force`. The worker can
+reuse the decoded match for five minutes. It always maps it against the
+current source. After 512 commands it searches locally so each check stays
+within the host's limit of 1,024 cache callbacks.
+
+Remove all command lines to see a whole-file finding. A malformed command
+instead makes the check incomplete (exit 2). Other commands can still
+produce findings. See the [mapping limits](../../docs/requirements/evidence.md#commands-inside-a-source-file).

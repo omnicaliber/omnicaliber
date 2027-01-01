@@ -4,10 +4,9 @@ title: Find TODO comments that you can do now
 description: Find TODO comments with a date that is past or a GitHub issue that is closed.
 ---
 
-The command-line interface, or CLI, is necessary for this procedure.
-[Install the CLI](/how-to/install/) shows how to put
-the `omnicaliber` program on your `PATH`. The issue check sends
-requests to the GitHub API.
+A date or a GitHub issue can tell you when to act on a comment.
+[Install the command-line interface (CLI)](/how-to/install/) to check those conditions.
+The issue check sends requests to the GitHub API.
 
 The rules read `TODO`, `FIXME`, and `HACK` comments in Rust, JavaScript,
 TypeScript, TSX, Python, YAML, and TOML files.

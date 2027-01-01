@@ -61,6 +61,7 @@ Start in an empty directory. You need no Python interpreter or API key.
    ```
 
 2. Compare your files with the commit.
+   Without `--base`, the rule only checks that the link has a target.
 
    ```sh
    omnicaliber check --base HEAD events.py
@@ -76,7 +77,6 @@ with the label `events` in `README.md` stayed the same.
 
 The check passes because both lists changed.
 You still need to compare the event names yourself.
-Without `--base`, the rule only checks that the link has a target.
 
 For settings in two files, you can also
 [compare the values directly](/how-to/sync-values/).

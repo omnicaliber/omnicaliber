@@ -4,14 +4,8 @@ title: Use OmniCaliber in a Python or JavaScript project
 description: Check a project's documents and add project rules in Python or JavaScript.
 ---
 
-OmniCaliber is a command-line interface, or CLI. Python and JavaScript
-projects use the same CLI as other projects. Python and JavaScript code can add
-rules for a project, and can check text in a program.
-
-For [Python rules](/how-to/python-rule/), install `omnicaliber-worker` from PyPI.
-Use the same version as the CLI. The worker requires Python 3.14 or later.
-Build the native Python package and the JavaScript package from source
-if you [check text in a program](/how-to/run-from-code/).
+Use the OmniCaliber command-line interface (CLI) to check the documents in your project.
+You need a language package only for custom rules or checks in your program.
 
 ## Check the project's documents
 
@@ -45,6 +39,11 @@ tells CI the result. Error findings give exit code 1. Warnings alone do not.
 If the exit code is 2, correct the cause before you use the result.
 
 ## Add rules and run checks from code
+
+For [Python rules](/how-to/python-rule/), use Python 3.14 or later.
+Install the version of `omnicaliber-worker` from PyPI that matches the CLI.
+Build the native Python package and the JavaScript package from source
+if you [check text in a program](/how-to/run-from-code/).
 
 - [Write a rule in Python](/how-to/python-rule/)
 - [Write a rule in JavaScript](/how-to/javascript-rule/)

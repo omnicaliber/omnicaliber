@@ -62,7 +62,7 @@ The warning shows the source text that you can change.
 The CLI finds the configuration automatically.
 The same finding now has severity `error`. The command fails.
 
-## Check the result
+## Install the hook and test a correction
 
 1. Save this hook in `.pre-commit-config.yaml`.
 
@@ -96,6 +96,8 @@ The same finding now has severity `error`. The command fails.
    pre-commit run omnicaliber
    ```
 
+## Check the result
+
 The hook shows `Passed`. Git now runs the check before each commit with staged Markdown files.
 In an existing project, [add the hook](/how-to/pre-commit/) to your current configuration.
 
@@ -111,20 +113,18 @@ omnicaliber check --rule omnicaliber/no-em-dash --rule-coverage README.md
 Look for `1 completed` beside `omnicaliber/no-em-dash`.
 The command exits 2 if the rule cannot check any input.
 
-<!-- TODO(release:0.25.0): Verify the initial repository audit and completion check. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If necessary, [build the CLI from `main`](/how-to/build-cli/).
+### Audit the project and require a complete check
 
 For stricter checks, run these commands when you set up the project and in continuous integration (CI).
+
+The first command checks the whole project for rules that skip every input and override patterns that match nothing.
+The second requires the rule to complete on `README.md`.
 
 ```sh
 omnicaliber check --error-on ineligible-rule --error-on unmatched-override .
 omnicaliber check --require-complete omnicaliber/no-em-dash README.md
 ```
 
-The first command checks the whole project for rules that skip every input and override patterns that match nothing.
-The second requires the rule to complete on `README.md`.
 Both commands should exit 0 after the correction.
 Keep the audit separate from the hook so a commit with only configuration changes can pass.
 

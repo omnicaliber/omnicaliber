@@ -4,10 +4,6 @@ title: Give feedback on OmniCaliber
 description: Tell us what you tried, what you kept and where you stopped.
 ---
 
-Send email to [feedback@omnicaliber.com](mailto:feedback@omnicaliber.com)
-or [open a public issue on GitHub](https://github.com/omnicaliber/omnicaliber/issues/new).
-You can send email without a GitHub account.
-
 OmniCaliber is alpha software.
 A short report can help even if you stopped during installation.
 You do not have to run another check or pay for a model request.
@@ -36,10 +32,16 @@ Include only the details that affected your decision.
 
 Include the OmniCaliber version if you know it.
 
-## Check your report
+## Remove private information and send the report
 
 Remove API keys, private text and confidential project details before you send the report.
 Use a small example with invented names if necessary.
+
+Send email to [feedback@omnicaliber.com](mailto:feedback@omnicaliber.com)
+or [open a public issue on GitHub](https://github.com/omnicaliber/omnicaliber/issues/new).
+You can send email without a GitHub account.
+
+## Check your report
 
 After you send the email, check your sent messages.
 If you open a GitHub issue, check that GitHub shows the issue number.

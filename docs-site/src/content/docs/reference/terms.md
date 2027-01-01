@@ -4,7 +4,7 @@ title: Terms
 description: Technical terms used in this documentation.
 ---
 
-This list gives the meaning of each technical noun in this documentation.
+A [rule](#rules-and-checks) states a requirement. A [finding](#results) identifies a possible problem.
 [Terms in other tools](/explanation/terms-in-other-tools/)
 compares these terms with the terms of other linters.
 

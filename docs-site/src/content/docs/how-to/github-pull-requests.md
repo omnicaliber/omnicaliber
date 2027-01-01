@@ -4,16 +4,17 @@ title: Check pull requests in GitHub Actions
 description: Run OmniCaliber on each pull request and show the findings as review comments.
 ---
 
-Use GitHub Actions to run the OmniCaliber command-line interface (CLI) on each pull request.
+Choose one workflow to run the OmniCaliber command-line interface (CLI) on each pull request.
+For [review comments](#add-the-workflow), give the check job `pull-requests: write` permission.
+For [a check without comments](#check-files-without-review-comments), read permission is sufficient.
 You must have permission to add workflows to the repository.
 
+Both workflows use the `github/setup` action available from `v0.13.0`.
 Wait for publication before you use the version in a new tag.
 For your tag, use the [release notes](https://github.com/omnicaliber/omnicaliber/releases)
 to set `version` in both workflows.
 
 ## Check files without review comments
-
-Both workflows use the `github/setup` action available from `v0.13.0`.
 
 Put this workflow in `.github/workflows/omnicaliber.yml` to run the check with read permission only.
 
@@ -31,7 +32,7 @@ jobs:
           persist-credentials: false
       - uses: omnicaliber/omnicaliber/github/setup@COMMIT
         with:
-          version: "0.24.0"
+          version: "0.25.0"
       - run: omnicaliber check .
 ```
 
@@ -48,20 +49,10 @@ To reuse model decisions, add [`github/setup-cache`](/how-to/github-cache/) befo
 Give the job `actions: read` and `checks: read` permissions.
 Use a trusted workflow to publish decisions on pushes to the default branch.
 
-## Require a rule to run
-
-Use `omnicaliber check --rule omnicaliber/heading-increment docs/` to check headings.
-The command exits 2 if the rule cannot check any input.
-Another rule can check the same files without checking headings.
-
-For a repository audit or a minimum worker count, see
-[Require coverage in CI](/reference/command-line/#require-coverage-in-ci).
-Keep the audit in a separate step that checks the whole project.
-A commit can contain only files that the rule skips.
-
 ## Add the workflow
 
 The reporting action reads the CLI report and adds comments to new lines.
+This workflow skips [pull requests from forks](#check-pull-requests-from-forks).
 [Install the CLI](/how-to/install/) on your computer to test the check locally.
 
 1. Make `.github/workflows/omnicaliber.yml` in your repository. Put this text in
@@ -92,7 +83,7 @@ The reporting action reads the CLI report and adds comments to new lines.
              persist-credentials: false
          - uses: omnicaliber/omnicaliber/github/setup@COMMIT
            with:
-             version: "0.24.0"
+             version: "0.25.0"
          - name: Check the files
            id: check
            run: |
@@ -106,7 +97,7 @@ The reporting action reads the CLI report and adds comments to new lines.
              lint-exit-code: ${{ steps.check.outputs.exit-code }}
    ```
 
-2. Set `version` as in the first workflow.
+2. Set `version` to the exact CLI version from the release notes. Omit the initial `v`.
 
 3. Replace each `COMMIT` with the full commit hash for that action.
 
@@ -153,6 +144,17 @@ checks that failed, although GitHub shows that the step passed.
 The review comments are only on lines that the pull request adds. The job summary
 gives the findings in all the files that the CLI checked. If the summary becomes
 too large, it gives the number of findings that it does not show.
+
+## Require a rule to run
+
+Use `omnicaliber check --rule omnicaliber/heading-increment docs/` to check headings.
+The command exits 2 if the rule cannot check any input.
+Another rule can check the same files without checking headings.
+
+For a repository audit or a minimum worker count, see
+[Require coverage in CI](/reference/command-line/#require-coverage-in-ci).
+Keep the audit in a separate step that checks the whole project.
+A commit can contain only files that the rule skips.
 
 ## Block new findings while you correct existing files
 

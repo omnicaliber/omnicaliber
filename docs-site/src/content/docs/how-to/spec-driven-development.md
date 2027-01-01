@@ -4,19 +4,12 @@ title: Configure OmniCaliber for spec-driven development
 description: Check the status of specifications and decision records, and the references between them.
 ---
 
-The command-line interface, or CLI, is necessary for this procedure.
-[Install the CLI](/how-to/install/) shows how to put
-the `omnicaliber` program on your `PATH`.
+Keep specifications and architecture decision records (ADRs) with your code.
+[Install the command-line interface (CLI)](/how-to/install/) and put `omnicaliber` on your `PATH`.
 
-Version 0.8.0 supports the optional `guidance` field in worker manifests.
-Version 0.7.0 rejects the manifest if it contains this field.
-Before you add it, update every pinned CLI to 0.8.0 or later, including local hooks and CI.
+## What the rules check
 
-With 0.8.0, omit `check` after `omnicaliber`.
-
-In spec-driven development, a project keeps its specifications and architecture
-decision records (ADRs) with its code. This configuration checks these
-conditions:
+The configuration checks these conditions:
 
 | Condition                                                                               | Rule                              |
 | --------------------------------------------------------------------------------------- | --------------------------------- |
@@ -232,6 +225,8 @@ These documents contain four errors. If you use your own documents, go to
 
 ## Check the documents
 
+With 0.8.0, omit `check` after `omnicaliber`.
+
 1. Check the directory that contains the ADRs and specifications:
 
    ```sh
@@ -302,6 +297,10 @@ If many of your documents have findings, you can accept the findings in a baseli
    The command gives only the findings that are not in the baseline.
 
 ## Read the status of an ADR from its text
+
+Version 0.8.0 supports the optional `guidance` field in worker manifests.
+Version 0.7.0 rejects the manifest if it contains this field.
+Before you add it, update every pinned CLI to 0.8.0 or later, including local hooks and CI.
 
 The built-in rule `omnicaliber/stale-adr-reference` reads only the frontmatter. Some
 projects give the status of an ADR in a line of text:

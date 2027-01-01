@@ -4,42 +4,32 @@ title: Write a rule in Python
 description: Write a project rule as a Python worker and run it with the CLI.
 ---
 
-The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
-[Install the CLI](/how-to/install/) shows how to
-install it.
-Use Python 3.14 or later. The worker does not need Rust.
-The worker package includes type information for tools such as mypy.
+The Python rule in this example reports each `TODO` in the prose of a document.
+The command-line interface (CLI) starts a worker and sends it each document.
+The worker can check many documents in one process.
 
-The examples use CLI 0.24.0 and `omnicaliber-worker` 0.24.0.
+[Install the CLI](/how-to/install/) and put `omnicaliber` on your `PATH`.
+Use Python 3.14 or later. The worker package includes type information for tools such as mypy.
+You do not need Rust.
+
+The examples use CLI 0.25.0 and `omnicaliber-worker` 0.25.0.
 Use `omnicaliber --version` to check the CLI version.
-
-A tag can appear before the packages.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-For ordinary releases, use the verified installer and worker versions together.
-Keep the previous pair while verification is pending.
-Release candidates have no installer tag. Keep the previous verified hook for those builds.
-
-A rule can also use only the standard library of Python 3.10 or later.
-[Read the status of an architecture decision record (ADR)](/how-to/spec-driven-development/#read-the-status-of-an-adr-from-its-text)
-shows a rule that does not use the package.
-
-A worker is a program that contains your rules. The CLI starts the worker and
-sends each document to it. One worker process can check many documents. The worker
-package reads the requests and writes the findings. This example rule finds each
-`TODO` in the prose of a document.
-
 You can also [create a Python plugin with Cookiecutter](/how-to/plugin-template/).
 
 ## Write the rule
 
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+A tag can appear before the packages. Use the previous verified installer and worker while verification is pending.
+Release candidates have no installer tag. Keep the previous verified hook for those builds.
+
 1. Install the worker package in the virtual environment of your project.
    Select the [package version on PyPI](https://pypi.org/project/omnicaliber-worker/) that matches your CLI.
-   For CLI 0.24.0, use one of these commands.
+   For CLI 0.25.0, use one of these commands.
 
    ```sh
-   python -m pip install "omnicaliber-worker==0.24.0"
+   python -m pip install "omnicaliber-worker==0.25.0"
    # Or, in a uv project
-   uv add "omnicaliber-worker==0.24.0"
+   uv add "omnicaliber-worker==0.25.0"
    ```
 
    For an unpublished version, run these commands with uv from the same
@@ -84,6 +74,10 @@ You can also [create a Python plugin with Cookiecutter](/how-to/plugin-template/
    starts the worker and the rules that the worker supplies. The `prose`
    requirement tells the CLI to send the prose of the document.
 
+   The command must start a Python that has the worker package. If you use a
+   virtual environment, replace `python3` with its Python, for example
+   `.venv/bin/python`.
+
    <!-- example: examples/docs/python-worker/project.json -->
 
    ```json
@@ -112,10 +106,6 @@ You can also [create a Python plugin with Cookiecutter](/how-to/plugin-template/
 
    The path of the program is also relative to the directory of the manifest if it
    contains a slash.
-
-   The command must start a Python that has the worker package. If you use a
-   virtual environment, replace `python3` with its Python, for example
-   `.venv/bin/python`.
 
 4. Write the configuration in `policy.json`. The configuration selects the
    manifest and the rule:
@@ -200,11 +190,6 @@ Omit the call if the count is unknown. Report evaluation failures separately.
 
 ### Require the worker to check your files
 
-<!-- TODO(release:0.25.0): Verify the completion and target requirements for the Python worker. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If necessary, [build the CLI from `main`](/how-to/build-cli/).
-
 ```sh
 omnicaliber check --config policy.json --require-complete project/no-todo --min-worker-targets project/no-todo=1 notes.md
 ```
@@ -260,8 +245,9 @@ The CLI cannot trace Python imports. Without a list, a rule depends on every fil
 Changes to the startup script or plugin version affect every rule.
 Review existing findings when you first add the lists because they change the baseline identities.
 
-Use CLI 0.12.0 or later.
+### Update a pinned worker version
 
+Use CLI 0.12.0 or later.
 Update the CLI and the exact `omnicaliber-worker` version in the script header together.
 Run `omnicaliber check --baseline baseline.json .` with your usual inputs.
 With CLI 0.12.0 on both runs, changing only the exact version below preserves accepted findings.
@@ -282,7 +268,7 @@ matches your CLI.
 ```python
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["omnicaliber-worker==0.24.0"]
+# dependencies = ["omnicaliber-worker==0.25.0"]
 # ///
 ```
 
@@ -403,10 +389,6 @@ Read `member.markdown_tree` when you collect facts.
 
 ### Read Markdown destinations
 
-<!-- TODO(release:0.25.0): Breaking change. Verify Markdown node fields in the Python worker. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-
 For links and images, read `node.destination` and `node.link_kind` in the same loop.
 For example, `[page](a&amp;b)` gives `a&b` and `inline`.
 Use `start` and `end` for the whole use.
@@ -518,10 +500,7 @@ JSON fails the rule.
 
 ## Ask a model about a whole file
 
-<!-- TODO(release:0.25.0): Verify the source text input in the CLI and Python worker. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-Use the CLI and worker from the same source checkout.
+Use version 0.25.0 of both the CLI and the worker.
 
 A tutorial can show the expected output inside a code fence.
 Use `omnicaliber/source-text@1` to read the entire file, including frontmatter and link destinations.
@@ -763,7 +742,7 @@ See [how to verify each repair](/how-to/pre-commit/#verify-each-subject).
 
 ### Compare values in declarations
 
-Use CLI 0.24.0 and the matching worker package.
+Use CLI 0.25.0 and the matching worker package.
 Set `"requires": ["declarations"]` on each file set that needs declarations.
 Read `member.declarations` during `collect`.
 Use `member.declaration_fact(part.evidence, value)` to attach the location of a literal to a fact.
@@ -933,7 +912,7 @@ match the same finding. An unknown field in `expect` gives exit code 2.
 
 ### Test an incomplete comparison
 
-Use CLI 0.24.0 with the examples from the same tag.
+Use CLI 0.25.0 with the examples from the same tag.
 The suite uses [shared files](#share-a-file-between-cases).
 
 Find this case in `examples/file-sets/rules.cases.json`.
@@ -1007,14 +986,14 @@ large document in less time. The rule does not change.
 1. Install the worker package with its `msgpack` extra:
 
    ```sh
-   python -m pip install "omnicaliber-worker[msgpack]==0.24.0"
+   python -m pip install "omnicaliber-worker[msgpack]==0.25.0"
    ```
 
    If you run a single file with uv, change the dependency in the script
    instead. Use the same version as before.
 
    ```python
-   # dependencies = ["omnicaliber-worker[msgpack]==0.24.0"]
+   # dependencies = ["omnicaliber-worker[msgpack]==0.25.0"]
    ```
 
 2. Add `encoding` to the manifest in `project.json`. Keep your existing
@@ -1046,3 +1025,9 @@ Rules that read many facts are also faster with MessagePack.
 
 The [plugin examples](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/README.md)
 show rule options, fixes, and rules over structured data.
+
+## Use the standard library
+
+A rule can also use only the standard library of Python 3.10 or later.
+[Read the status of an architecture decision record (ADR)](/how-to/spec-driven-development/#read-the-status-of-an-adr-from-its-text)
+shows a rule that does not use the package.

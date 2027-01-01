@@ -89,6 +89,24 @@ with held-out labels, including candidates a filter skipped. Report false
 positives, misses, abstentions and cost. Keep disputed or unreliable decisions
 with a reviewer.
 
+## Give the model examples
+
+For each judgment, put a positive example (flag it) and a negative example
+(let it pass) in the prompt. Pick two cases that differ in the fact that
+decides the answer. Label each outcome and explain why.
+
+For example, a rule that flags late prerequisites could use this pair.
+
+- **Flag** "Start the import. Create the database before you run the import."
+  The import cannot start without the database.
+- **Pass** "Start the import. To view progress, open the dashboard."
+  The dashboard is optional and the import can run without it.
+
+Give the model enough context to decide the real case. Here it needs the
+earlier setup steps to see whether the reader already created the database.
+Separate the examples from the input under review. Keep held-out evaluation
+cases and their labels out of the prompt.
+
 ## Prove the boundary
 
 1. Write the [regression cases](example/test_policy.py) first. If the

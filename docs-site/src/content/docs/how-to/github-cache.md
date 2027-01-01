@@ -13,6 +13,16 @@ the GitHub CLI and npm. [Build the command-line interface (CLI)](/how-to/build-c
 from the same commit as the action. Make sure that `omnicaliber` is on the runner's
 `PATH`.
 
+## Set access for public repositories and decide whether to publish
+
+Only use `publish: true` if you trust all steps on the default branch.
+The default is `false`. Pull requests can only read snapshots.
+The action skips forks and pull requests from forks.
+
+Anyone with access to the artifact can read answer labels, probabilities,
+request hashes and timestamps. Examine the labels for sensitive information.
+Public repositories require `allow-public: true`. The default is `false`.
+
 ## Add the workflow
 
 1. Select a workflow that runs on `push` and `pull_request`.
@@ -39,38 +49,6 @@ The namespace defaults to `default`. The action sets `OMNICALIBER_CACHE_DIR` and
 `OMNICALIBER_CACHE_NAMESPACE` for subsequent steps. Command-line options take
 precedence. The `token` input defaults to `github.token`.
 
-Only use `publish: true` if you trust all steps on the default branch.
-The default is `false`. Pull requests can only read snapshots.
-The action skips forks and pull requests from forks.
-
-Anyone with access to the artifact can read answer labels, probabilities,
-request hashes and timestamps. Examine the labels for sensitive information.
-Public repositories require `allow-public: true`. The default is `false`.
-
-## Use the schema in your editor
-
-The [cache schema](https://www.omnicaliber.com/setup-cache.schema.json) applies to the `with` settings of
-the cache step. It accepts GitHub expressions. It cannot verify their results.
-
-To keep the other workflow checks, put these lines in `workflow.schema.json`
-beside the workflow file.
-
-```json
-{
-  "allOf": [
-    { "$ref": "https://json.schemastore.org/github-workflow.json" },
-    { "$ref": "https://www.omnicaliber.com/setup-cache.schema.json" }
-  ]
-}
-```
-
-For the [YAML language server](https://github.com/redhat-developer/yaml-language-server#using-inlined-schema),
-put this comment at the top of the workflow file.
-
-```yaml
-# yaml-language-server: $schema=./workflow.schema.json
-```
-
 ## Read the result
 
 1. Run the workflow on the default branch with `publish: true`.
@@ -96,3 +74,27 @@ A hit without a price still counts toward the hit rate.
 Use `--verbose` to see how many distinct entries from the starting cache the run used.
 This measure covers all namespaces. Reusing one decision ten times gives ten hits but uses only one starting entry.
 For automation, read `cache_savings` and `decision_cache_utilization` in the accounting report.
+
+## Use the schema in your editor
+
+The [cache schema](https://www.omnicaliber.com/setup-cache.schema.json) applies to the `with` settings of
+the cache step. It accepts GitHub expressions. It cannot verify their results.
+
+To keep the other workflow checks, put these lines in `workflow.schema.json`
+beside the workflow file.
+
+```json
+{
+  "allOf": [
+    { "$ref": "https://json.schemastore.org/github-workflow.json" },
+    { "$ref": "https://www.omnicaliber.com/setup-cache.schema.json" }
+  ]
+}
+```
+
+For the [YAML language server](https://github.com/redhat-developer/yaml-language-server#using-inlined-schema),
+put this comment at the top of the workflow file.
+
+```yaml
+# yaml-language-server: $schema=./workflow.schema.json
+```

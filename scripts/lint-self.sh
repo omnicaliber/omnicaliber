@@ -89,6 +89,16 @@ import json, sys
 if not json.load(sys.stdin)["entries"]:
     sys.exit("Expected the Rules and checks section to cover the first-check tutorial")
 '
+  pages=()
+  for page in docs-site/src/content/docs/{how-to,reference,explanation,tutorials}/*.md; do
+    [[ "$page" == docs-site/src/content/docs/reference/rules.md ]] || pages+=("$page")
+  done
+  coverage=()
+  for rule in reader-task-alignment information-hierarchy redundant-exposition premature-detail; do
+    coverage+=(--min-worker-targets "unslop/$rule=${#pages[@]}")
+  done
+  internal_check check --no-env-file --config lint-unslop-review.json \
+    "${coverage[@]}" "${pages[@]}"
   internal_check test scripts/conventions.cases.json
   internal_check plugin test-suite scripts/unslop.cases.json scripts/agent-instructions.cases.json
   internal_check check --no-env-file --config lint-conventions.json \

@@ -4,22 +4,12 @@ title: Write a rule in JavaScript
 description: Write a project rule as a JavaScript worker and run it with the CLI.
 ---
 
-The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
-[Install the CLI](/how-to/install/) shows how to
-install it.
+The JavaScript rule in this example reports each `TODO` in the prose of a document.
+The command-line interface (CLI) starts a worker and sends it each document.
+The worker can check many documents in one process.
+
+[Install the CLI](/how-to/install/) and put `omnicaliber` on your `PATH`.
 Use Node.js 24.12 or later and npm. Only the source build needs Rust.
-
-Version 0.8.0 supports the optional `guidance` field in worker manifests.
-Version 0.7.0 rejects the manifest if it contains this field.
-Before you add it, update every pinned CLI to 0.8.0 or later, including local hooks and CI.
-
-With 0.8.0, omit `check` after `omnicaliber`.
-Use `omnicaliber plugins test` in place of `omnicaliber plugin test-suite` with 0.8.0.
-
-A worker is a program that contains your rules. The CLI starts the worker and
-sends each document to it. One worker process can check many documents. The worker
-package reads the requests and writes the findings. This example rule finds each
-`TODO` in the prose of a document.
 
 You can also [create a TypeScript plugin with Cookiecutter](/how-to/plugin-template/).
 
@@ -41,11 +31,14 @@ For example, start `no-todo.mjs` with this import.
 import { documentRule, Worker } from 'omnicaliber-worker';
 ```
 
-The CLI starts Node with the manifest command.
 [Run the rule](#run-the-rule) through the CLI so the worker receives a document.
 For a TypeScript example, [test the owner rule](https://github.com/omnicaliber/omnicaliber/blob/main/javascript/README.md#install-a-process-worker).
 
 ## Write the rule
+
+Version 0.8.0 supports the optional `guidance` field in worker manifests.
+Version 0.7.0 rejects the manifest if it contains this field.
+Before you add it, update every pinned CLI to 0.8.0 or later, including local hooks and CI.
 
 1. In your clone, select the tag that matches the installed CLI.
    Build the JavaScript package. Then install it in your project:
@@ -140,6 +133,8 @@ it runs the check. See [When to write custom guidance](/how-to/configure-rules/#
 
 ## Run the rule
 
+With 0.8.0, omit `check` after `omnicaliber`.
+
 1. Put a document in `notes.md`. This example file has a `TODO` on line 3:
 
    <!-- example: examples/docs/javascript-worker/notes.md -->
@@ -190,10 +185,7 @@ Expect one completed check and no findings. The command exits 2 if no input qual
 The JavaScript `documentRule` helper does not report target counts.
 The CLI shows `unknown` because it cannot verify which targets the worker examined.
 
-<!-- TODO(release:0.25.0): Verify the completion requirement for JavaScript rules. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If necessary, [build the CLI from `main`](/how-to/build-cli/).
+### Require completion on each document
 
 To require completion on each selected document, run this command.
 
@@ -300,10 +292,6 @@ Read `member.markdownTree` when you collect facts.
 
 ### Read Markdown destinations
 
-<!-- TODO(release:0.25.0): Breaking change. Verify Markdown node fields in the JavaScript worker. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-
 For links and images, read `node.destination` and `node.linkKind` in the same loop.
 For example, `[page](a&amp;b)` gives `a&b` and `inline`.
 Use `start` and `end` for the whole use.
@@ -364,10 +352,7 @@ JSON fails the rule.
 
 ## Scope a model decision to Markdown
 
-<!-- TODO(release:0.25.0): Verify sourceText in the TypeScript worker. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-Use the CLI and worker from the same checkout.
+Use version 0.25.0 of both the CLI and the worker.
 
 A TypeScript worker can read any supported text format through `omnicaliber/source-text@1`.
 Use a [configuration override](/how-to/configure-rules/#limit-model-calls-to-markdown-tutorials)
@@ -509,7 +494,7 @@ See [semantic view cache results](/reference/command-line/#semantic-view-cache-r
 
 ### Compare values in declarations
 
-Use CLI 0.24.0 and the matching worker package.
+Use CLI 0.25.0 and the matching worker package.
 Set `"requires": ["declarations"]` on each file set that needs declarations.
 Read `member.declarations` during `collect`.
 Use `member.declarationFact(part.evidence, value)` to attach the location of a literal to a fact.
@@ -618,7 +603,7 @@ suite, move `rule` from the top level into every case.
    and the command does not write it. To test a rule that reads the path, such as
    `skill-name`, use a path such as `skills/a/SKILL.md`.
 
-2. Run the tests:
+2. Run the tests. With CLI 0.8.0, use `omnicaliber plugins test no-todo.cases.json` instead.
 
    ```sh
    omnicaliber plugin test-suite no-todo.cases.json

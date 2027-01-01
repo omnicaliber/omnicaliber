@@ -4,7 +4,8 @@ title: Integrations
 description: Available interfaces and their limits.
 ---
 
-This page lists the available integrations and their access requirements.
+Use the [browser playground](#browser-playground) to check files without installing software.
+For checks at each commit, see [pre-commit](#pre-commit).
 
 ## Browser playground
 

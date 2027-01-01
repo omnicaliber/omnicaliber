@@ -4,7 +4,8 @@ title: Check results and their limits
 description: Why findings, failures, and incomplete checks have different meanings.
 ---
 
-This page explains the evidence and limits of a check result.
+A run can finish with no findings even if a rule skipped your file.
+Before you rely on a result, check which rules ran and which checks failed or had insufficient evidence.
 
 ## Evidence for a finding
 
@@ -33,14 +34,13 @@ The result can be inconclusive, and the run is then incomplete. It does not show
 Some rules report insufficient evidence as a finding or as an execution failure.
 Refer to the documentation of the rule.
 
-## Rules that cannot check a file
+## Why skipped files do not make a run incomplete
 
-A heading rule can check Markdown and skip JSON in the same run.
-Use `--verbose` to see why a rule skipped a file.
-Use `--rule-coverage` to compare the number of files each rule checked and skipped.
+A rule can exclude a file because of its format or the rule selection.
 
-A skip is not a failure, and the run can still be complete.
-A run with no findings can therefore contain files that a rule did not check.
+For example, a heading rule can check Markdown and skip JSON in the same run.
+Use `--rule-coverage` to see how many files each rule checked or skipped.
+Use `--verbose` to find out why a rule skipped a file.
 
 ## Model checks have uncertainty
 
@@ -48,8 +48,7 @@ Deterministic checks apply specified logic. Model checks use judgments from a pr
 A model judgment can be incorrect. A confidence value does not prove that a claim is
 correct.
 
+## Browser requests and charges
+
 The browser runs model checks only after an explicit user action. Those
 checks send selected content to the provider and can cause charges.
-
-These differences explain why a result must include findings, execution failures, and coverage.
-A single pass or fail label cannot give all the information about a result.

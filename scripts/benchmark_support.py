@@ -31,7 +31,14 @@ class Budget:
         self.remaining = limit
         self.calls: list[Record] = []
 
-    def ask(self, model: str, messages: list[Record]) -> Record:
+    def ask(
+        self,
+        model: str,
+        messages: list[Record],
+        *,
+        allow_long_input: bool = False,
+        reasoning_effort: str | None = None,
+    ) -> Record:
         if model != "openai/gpt-5.4":
             raise ValueError("unsupported pricing")
         body = json.dumps(
@@ -40,16 +47,30 @@ class Budget:
                 "messages": messages,
                 "response_format": {"type": "json_object"},
                 "provider": {"max_price": {"prompt": 2.5, "completion": 15}},
-                "max_tokens": MAX_TOKENS,
+                "max_tokens": MAX_TOKENS * (2 if reasoning_effort else 1),
+                **(
+                    {"reasoning": {"effort": reasoning_effort}}
+                    if reasoning_effort
+                    else {}
+                ),
             }
         ).encode()
-        if len(body) > 40000 or self.remaining < RESERVE:
+        # At the price caps, 120k input bytes at one token per byte plus
+        # 4,800 output tokens cost at most $0.372 before framing overhead.
+        reserve = RESERVE
+        if len(body) > 40_000:
+            if not allow_long_input or len(body) > 120_000:
+                raise ValueError("request size or budget limit")
+            reserve = 0.50
+        if self.remaining < reserve:
             raise ValueError("request size or budget limit")
         key = os.environ["OPENROUTER_API_KEY"]
-        self.remaining -= RESERVE
+        self.remaining -= reserve
         call: Record = {"cost": None}
         self.calls.append(call)
-        connection = HTTPSConnection("openrouter.ai", timeout=60)
+        connection = HTTPSConnection(
+            "openrouter.ai", timeout=150 if reasoning_effort else 60
+        )
         try:
             connection.request(
                 "POST",
@@ -63,11 +84,7 @@ class Budget:
             data = json.loads(response.read())
             usage = data["usage"]
             cost = usage["cost"]
-            if (
-                not isinstance(cost, (float, int))
-                or not math.isfinite(cost)
-                or cost < 0
-            ):
+            if type(cost) not in (float, int) or not math.isfinite(cost) or cost < 0:
                 raise ValueError("missing charge")
             call.update(
                 cost=cost,
@@ -75,7 +92,7 @@ class Budget:
                 tokens=usage["total_tokens"],
                 cached=(usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
             )
-            self.remaining += RESERVE - cost
+            self.remaining += reserve - cost
         finally:
             connection.close()
             if call["cost"] is None:

@@ -4,32 +4,12 @@ title: Check a local file
 description: Check a file on your computer and read the result.
 ---
 
-The command-line interface, or CLI, is necessary for this procedure.
-[Install the CLI](/how-to/install/) shows how to put
-the `omnicaliber` program on your `PATH`.
+Use the command-line interface (CLI) to check a file for punctuation errors.
+[Install the CLI](/how-to/install/) if `omnicaliber` is missing from your `PATH`.
 
-## Keep the cache out of Git
-
-For CLI 0.12.0 and earlier, add this line to the `.gitignore` file at the repository root.
-
-```text
-.omnicaliber-cache/
-```
-
-The pattern matches cache directories at any depth because it has no leading slash.
-Git continues to track files that you committed earlier.
-
-CLI 0.13.0 writes `.omnicaliber-cache/.gitignore` if the file does not exist.
-The rules exclude the files that the CLI writes to the cache.
-
-Even a local Markdown check can save readable text in `.omnicaliber-cache/views`.
-Use `omnicaliber check --no-cache document.md` to skip both saved views and model decisions.
-A provider can charge for the same request again.
-See [how to check cache reuse](/how-to/pangram/#verify-reuse-after-a-markup-change).
-
-If you set `--cache-dir` or `OMNICALIBER_CACHE_DIR`, check the location of the new directory.
-If it is inside your repository, add its path to `.gitignore`.
-For example, use `/build/lint-cache/` for `--cache-dir build/lint-cache` when you run the CLI from the repository root.
+The CLI can save readable text in `.omnicaliber-cache/views`.
+Use `--no-cache` to prevent this. With CLI 0.12.0 or earlier,
+[exclude the cache from Git](#keep-the-cache-out-of-git) before you start.
 
 ## Check the file
 
@@ -68,6 +48,23 @@ can then be different.
 gives the directories that the CLI examines. If there is no configuration file,
 the CLI uses its default rules and writes a message.
 
+## Read the exit code
+
+The exit code gives the result of the command to scripts and other programs. The
+example file gives exit code 0, because warnings alone do not cause exit code 1.
+[Exit codes](/reference/command-line/#exit-codes)
+gives the meaning of each code.
+
+In PowerShell, read `$LASTEXITCODE` immediately after the check.
+In Bash, run this command immediately after the check:
+
+```sh
+echo $?
+```
+
+If the exit code is 2, the result can be incomplete. Correct the cause before you
+use the result. The CLI can also show findings from the checks that completed.
+
 ## Check local reuse
 
 Run the check twice from the same directory. Keep the file unchanged.
@@ -81,23 +78,6 @@ Look for a hit in the second `View cache` message.
 The CLI can reuse the extracted text and still report the same warning.
 A view hit does not tell you if the CLI reused a model decision.
 See [cache settings](/reference/configuration/#cache-settings) for storage locations and time limits.
-
-## Read the exit code
-
-The exit code gives the result of the command to scripts and other programs. The
-example file gives exit code 0, because warnings alone do not cause exit code 1.
-[Exit codes](/reference/command-line/#exit-codes)
-gives the meaning of each code.
-
-To show the exit code, run this command immediately after the check. In
-PowerShell, use `$LASTEXITCODE`:
-
-```sh
-echo $?
-```
-
-If the exit code is 2, the result can be incomplete. Correct the cause before you
-use the result. The CLI can also show findings from the checks that completed.
 
 ## Check a file with an unusual extension
 
@@ -129,3 +109,25 @@ not send a file such as `.env` to a model by accident.
 
 To use different rules, refer to
 [Select rules for a file](/how-to/configure-rules/).
+
+## Keep the cache out of Git
+
+For CLI 0.12.0 and earlier, add this line to the `.gitignore` file at the repository root.
+
+```text
+.omnicaliber-cache/
+```
+
+The pattern matches cache directories at any depth because it has no leading slash.
+Git continues to track files that you committed earlier.
+
+CLI 0.13.0 writes `.omnicaliber-cache/.gitignore` if the file does not exist.
+The rules exclude the files that the CLI writes to the cache.
+
+Use `omnicaliber check --no-cache document.md` to skip both saved views and model decisions.
+A provider can charge for the same request again.
+See [how to check cache reuse](/how-to/pangram/#verify-reuse-after-a-markup-change).
+
+If you set `--cache-dir` or `OMNICALIBER_CACHE_DIR`, check the location of the new directory.
+If it is inside your repository, add its path to `.gitignore`.
+For example, use `/build/lint-cache/` for `--cache-dir build/lint-cache` when you run the CLI from the repository root.

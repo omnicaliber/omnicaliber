@@ -287,3 +287,72 @@ shall retain help links, impact, selectors, HTML, and check data. Optional saved
 associations and viewport overview screenshots shall remain separate from that
 source grounding. Unavailable associations shall remain explicit. See the
 [website accessibility contract](websites.md#browser-accessibility-analysis).
+
+## Commands inside a source file
+
+The [runbook example](../../examples/plugins/README.md#check-commands-inside-a-runbook)
+keeps the original Markdown file as the target. Each `run:` line supplies one
+analysis string. The worker decodes it from the host's immutable `source`.
+Opening the path again could pair a command from a later save with an older
+snapshot. A project that already has an independent generated file needs a
+verified link to its input bytes before it can use this technique.
+
+The worker owns the semantic mapping. Each decoded character consumes one
+literal character, one escape or a pair of surrogate escapes. For example,
+the `r` in `--force` can occupy six source bytes as `\u0072`. The worker
+checks the decoded value and boundaries, then passes the contiguous spelling
+to `source_finding`. The SDK converts character indexes to UTF-8 offsets.
+The host validates the range and captures the original snapshot. It cannot
+detect a worker that selects the wrong valid occurrence.
+
+The reported representation is source. The message carries the transformation
+revision, decoded digest and match index. These identify the intermediate
+result for inspection without adding a second artifact to discovery. They
+do not provide a machine-readable chain of transformations. Use
+[mapped prose](#evidence-for-managed-cross-format-inputs) when the host must resolve multiple fragments
+or distinguish named inputs. A single source range cannot represent a match
+across unrelated lines. Never join those spans across intervening syntax,
+assign generated separators a location or derive edit safety from this map.
+
+The optional [worker cache](rules.md#local-worker-cache) stores a positive
+character index by decoded digest and revision. The worker validates a hit
+and builds fresh boundaries from the current literal. An invalid cached
+index triggers a fresh search and an error. Missing or stale mappings and
+invalid strings leave the check incomplete. Keep independent findings.
+Only a complete scan with no command lines supports a missing-command
+finding. Under [ADR 0062](../decisions/0062-worker-protocol-2.md), line 1
+in text and the empty JSON span anchor a whole-file finding. Neither names
+an offending character. SARIF omits the region. Inline directives and
+baseline matching operate on the original file and its captured evidence.
+
+### Design comparisons, 2027-01-01
+
+- Follow [ESLint processors](https://eslint.org/docs/latest/extend/custom-processors)
+  in keeping fix translation separate. Move remapping into the worker before
+  capture. Rewriting paths in a reporter would leave suppression and baseline
+  decisions tied to generated files.
+- [VFile](https://github.com/vfile/vfile#api) groups contents, path history
+  and messages. Adopt the association with one document. A virtual path
+  cannot recover the spelling of an escape. As in
+  [project policy tests](rules.md#project-policy-tests), use supplied bytes
+  and stable names. An overlay would help an analyzer that resolves imports
+  or discovers sibling files. This check does neither, so it needs no virtual
+  file system.
+- [ECMA-426](https://tc39.es/ecma426/) maps generated positions and uses
+  UTF-16 columns for JavaScript. A point alone gives no end for an escape.
+  Keep both boundaries and convert to bytes only at the SDK boundary.
+  [IntelliJ language injection](https://plugins.jetbrains.com/docs/intellij/language-injection.html)
+  can add prefixes and suffixes. A warning on that added syntax has no
+  source range.
+- [Sentry](https://docs.sentry.io/platforms/javascript/sourcemaps/troubleshooting_js/debug-ids/)
+  describes failed filename matching after URL changes. Adapt its pairing
+  of generated code and maps by identifying decoded content separately.
+  Equal decoded commands can have different source bytes, so sharing their
+  source offsets would still be wrong.
+- [Van Deursen, Klint and Tip](https://homepages.cwi.nl/~paulk/publications/JSC93.pdf)
+  track origins through term rewriting. Keep origins during decoding instead
+  of searching the source for equal text. This one-step example needs no
+  rewrite graph. Neither the paper nor the product documentation establishes
+  how our cache, suppressions and baselines interact. The
+  [mapping tests](../../python/tests/test_command_projection.py) and
+  [CLI tests](../../omnicaliber-cli/tests/worker_run.rs) cover those cases.

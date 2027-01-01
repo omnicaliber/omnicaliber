@@ -1,10 +1,11 @@
 ---
 documentation-type: reference
 title: Command line
-description: The exit codes, text output, and report status of the omnicaliber command.
+description: Commands, options, exit codes and reports for the OmniCaliber CLI.
 ---
 
-This page gives the exit codes and output of `omnicaliber` for file checks.
+For file checks, `omnicaliber` reports findings and returns an [exit code](#exit-codes).
+See [text output](#text-output) or [command status in reports](#command-status-in-reports) to interpret the result.
 Run `omnicaliber --help` to list commands. Each command has its own `--help`.
 
 | Task           | Command                                              |
@@ -56,80 +57,6 @@ Run `omnicaliber COMMAND --help` for the accepted values and conflicts.
 - `suggest --generation-config` selects the generation settings. Use `--model` to override the model identifier.
 - `--max-candidates` limits generation attempts. The suggestion cache at `--cache` can contain text from the source.
 - `mcp` and `server` use `--root` to select the workspace. Use `--allow-config-commands` only for trusted configurations.
-
-## Upgrade from 0.18.0 to 0.19.0
-
-If your script reads the JSON ledger from standard error, add `--accounting-report costs.json` and read that file.
-Ordinary [budgeted checks](#cost-estimate) now print a summary on standard error.
-Choose a path outside the files you check. Create its parent directory first.
-The CLI rejects a ledger path that matches a selected file, configuration, budget or another output.
-
-The PNG and SVG visual rules now check only for defects.
-To keep warnings about pie and doughnut charts, enable `omnicaliber/image-pie-chart-decision-model` for PNG or `omnicaliber/svg-pie-chart-decision-model` for SVG.
-Each rule makes a separate request. Check the estimate with `--plan` before running both rules.
-
-## Upgrade from 0.17.0 to 0.18.0
-
-Check your policy case names for line breaks and terminal control characters.
-The CLI rejects these names even when you select another case.
-
-A hook that checks one file can now report a name missing from the other file.
-Review [name comparisons](/how-to/sync-values/#compare-the-names-in-two-files) before you update a baseline.
-If you use `omnicaliber/version-pins`, check the [development dependencies](/how-to/pre-commit/#check-development-dependencies-and-a-script-lock) in every group.
-A malformed requirement gives exit code 2 even when the known pins agree.
-
-## Upgrade from 0.16.0 to 0.17.0
-
-Replace these rule IDs in configuration files, `--rule` arguments and suppression comments.
-Keep the `omnicaliber/` prefix. The CLI rejects an old ID in a configuration file with exit code 2.
-
-| Old ID                                | New ID                                           |
-| ------------------------------------- | ------------------------------------------------ |
-| `omnicaliber/documentation-jev`       | `omnicaliber/documentation-decision-model`       |
-| `omnicaliber/image-alt-jev`           | `omnicaliber/image-alt-decision-model`           |
-| `omnicaliber/image-visual-jev`        | `omnicaliber/image-visual-decision-model`        |
-| `omnicaliber/svg-visual-jev`          | `omnicaliber/svg-visual-decision-model`          |
-| `omnicaliber/ubiquitous-language-jev` | `omnicaliber/ubiquitous-language-decision-model` |
-| `omnicaliber/unslop-jev`              | `omnicaliber/unslop-decision-model`              |
-
-[Compare the baselines](#check-a-baseline-after-an-upgrade) before you accept findings under the new IDs.
-A change of ID can make a previous finding appear new.
-
-## Upgrade from 0.9.0 to 0.10.0
-
-- Review [rule tests](/how-to/python-rule/#assert-the-location-and-reason) that match text across comment lines.
-  Replace joined words such as `laterphase` with `later phase`.
-- Check expectations for `omnicaliber/json-schema` findings on individual records.
-  For a missing field, match text unique to the affected record, such as `id: missing`.
-  For an unexpected key or an empty array, match the key or `[]`.
-- Before accepting findings again, review changes to
-  [worker dependencies](/how-to/python-rule/#keep-accepted-findings-when-another-rule-changes).
-  Adding `implementation_files` changes which baseline entries apply.
-
-### Source locations
-
-Comment checks can read TypeScript declaration files with a redundant `declare` inside an ambient module when parsing finishes.
-Declaration extraction still reports `TS1038`.
-
-The HTML reader treats Django conditions between table rows as static text.
-It keeps the original positions of table cells and suppression comments.
-If the reader cannot map the text back to the file, the check remains incomplete.
-
-## Upgrade scripts from 0.8.0 to 0.9.0
-
-Use `check --no-env-file` to skip reading `.env` in 0.9.0.
-Remove the option from `describe`, `plugin test-suite` and `run-diff`.
-These commands reject it with exit code 2. Moving it before the command
-also fails because the CLI has no global `--no-env-file` option.
-
-| 0.8.0                                                       | 0.9.0                                         |
-| ----------------------------------------------------------- | --------------------------------------------- |
-| `omnicaliber --no-env-file README.md`                       | `omnicaliber check --no-env-file README.md`   |
-| `omnicaliber describe --no-env-file README.md`              | `omnicaliber describe README.md`              |
-| `omnicaliber plugins test --no-env-file suite.json`         | `omnicaliber plugin test-suite suite.json`    |
-| `omnicaliber run-diff --no-env-file before.json after.json` | `omnicaliber run-diff before.json after.json` |
-
-For Git hooks, see [Update a custom hook](/how-to/pre-commit/#update-a-custom-hook).
 
 ## Check files from a list
 
@@ -401,13 +328,10 @@ The command exits 2 if the rule cannot check any input.
 
 ### Require coverage in CI
 
-<!-- TODO(release:0.25.0): Breaking change. Verify the new coverage condition and options. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If necessary, [build the CLI from `main`](/how-to/build-cli/).
-
 Run the first command at the project root.
-It fails if a rule skips every input or a file set has no selected member.
+It fails if an active rule skips every input or a file set has no selected member.
+If overrides disable a rule on every selected file, the audit can still pass.
+Use `--require-complete` to catch that gap.
 Use the second command for a worker that must check every tutorial and report at least one target in total.
 Replace `team/tutorial` with your worker rule.
 
@@ -458,9 +382,7 @@ Look for `unstarted` in the text report or `unstarted_comparisons` in the JSON c
 An unstarted comparison alone does not change the exit code.
 Check a file from the omitted pair to run that comparison.
 
-<!-- TODO(release:0.25.0): Breaking change. Verify unstarted-comparison and coverage for disabled and unselected pairs. -->
-
-**Unreleased.** Check your [release](https://github.com/omnicaliber/omnicaliber/releases). Version 0.24.0 could omit pairs from coverage when no selected file used their options.
+Version 0.24.0 could omit pairs from coverage when no selected file used their options.
 Coverage and saved runs now include every declared pair, even in disabled overrides.
 
 Run this step from the checkout root on every CI run, including deletions that give a hook no filenames.
@@ -486,6 +408,9 @@ For a glossary, set `language.require_match` to `true` to require a sentence acr
 The [sentence counts](#sentence-selection-counts) show how many sentences the filter excluded.
 
 ## Test the project policy
+
+Run only trusted suites. Configured rules can run programs and call remote services.
+Use `--budget FILE` to share a budget across cases.
 
 Run `omnicaliber test suite.json`.
 By default, the CLI checks each example with all the rules for its path.
@@ -534,8 +459,6 @@ Both cases should pass when you run `omnicaliber test suite.json`.
 
 The CLI resolves `config` from the suite directory and `path` from the configuration directory.
 It keeps the example in memory. Other files come from disk.
-Run only trusted suites. Configured rules can run programs and call remote services.
-Use `--budget FILE` to share a budget across cases.
 
 List every primary line for each rule you want to check. Repeat a number for two findings on one line.
 An empty list requires evidence that the rule checked a target.
@@ -603,9 +526,6 @@ Path overrides still apply.
 For the comparison below, add `"rules": ["omnicaliber/name-sets"]` to check only the setting names.
 Use `"rules": ["omnicaliber/name-sets", "omnicaliber/no-em-dash"]` to check both names and prose.
 
-<!-- TODO(release:0.25.0): Verify comparison selection in policy cases. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
 To [test one pair](https://github.com/omnicaliber/omnicaliber/blob/main/examples/name-sets/README.md#test-one-comparison), give it a unique `"id": "routes"`.
 Set `"comparison": "routes"` and `"rules": ["omnicaliber/name-sets"]` on the case.
 
@@ -635,12 +555,6 @@ This example puts the configuration at that root and compares settings in the RE
   ]
 }
 ```
-
-<!-- TODO(release:0.25.0): Breaking change. Verify primary paths in project test assertions. -->
-
-**Unreleased.** This notice applies before publication.
-Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If your release lacks this feature, [build the CLI from `main`](/how-to/build-cli/).
 
 If you check only `README.md`, an extra setting in `config.ts` can still trigger a finding.
 Previously, `"lines": [1]` on the README could match line 1 in the server file.
@@ -734,20 +648,6 @@ Check failures, abstentions and budget skips before trusting a low error count.
 
 The glossary in `examples/docs/trials/policy.json` distinguishes the app Orbit from planetary orbits.
 Each case asks one question about one sentence.
-Run the first command only after approving the charges and checking the example prices.
-Set `OPENROUTER_API_KEY` in your shell.
-
-```sh
-omnicaliber test examples/docs/trials/suite.json --budget examples/budget.json5 \
-  --fresh-trials 3 --trial-json --ledger-json > trials.json
-python3 examples/docs/trials/sweep.py trials.json \
-  omnicaliber/ubiquitous-language-decision-model terminology --configured 0.8 0.5 0.95
-```
-
-Check the test exit code before running Python.
-A mismatch can still produce useful scores.
-The CLI writes test failures to standard error.
-
 To preview three rounds without model requests, run this command before the paid test.
 
 ```sh
@@ -756,6 +656,24 @@ omnicaliber test examples/docs/trials/suite.json --budget examples/budget.json5 
 ```
 
 The CLI shows each round and compares the sum with one spending limit.
+
+Run the paid test only after approving the charges and checking the example prices.
+Set `OPENROUTER_API_KEY` in your shell.
+
+```sh
+omnicaliber test examples/docs/trials/suite.json --budget examples/budget.json5 \
+  --fresh-trials 3 --trial-json --ledger-json > trials.json
+```
+
+Check the test exit code before running Python.
+A mismatch can still produce useful scores.
+The CLI writes test failures to standard error.
+
+```sh
+python3 examples/docs/trials/sweep.py trials.json \
+  omnicaliber/ubiquitous-language-decision-model terminology --configured 0.8 0.5 0.95
+```
+
 Budgeted tests now print a short cost summary on standard error.
 Use `--ledger-json` for the full ledger on standard output.
 With both JSON options, read the scores from the `trials` field.
@@ -771,12 +689,11 @@ Each JSON row gives the case, rule, round, expected label, outcome, decision cou
 For batched reviews, inspect each entry in `decisions`.
 Its `answers` list pairs each question with a score.
 Match `request_id` to the ledger for that run.
+
 For a single glossary or Unslop sentence, `target` gives the document word count and a byte range in extracted prose.
 The end offset is exclusive.
 Other decisions have a null `target`.
-
-For a glossary batch, `target` is null.
-Use the question ID in `targets` to find the byte range for each answer.
+For a glossary batch, use the question ID in `targets` to find the byte range for each answer.
 
 The Python script compares cutoffs without calling the model.
 Pass the policy threshold with `--configured` to check that it reproduces each judged outcome.
@@ -982,11 +899,11 @@ Partial results retain valid occurrences. Configuration errors go to standard er
 
 ## Find a case and inspect declarations
 
-For CLI 0.24.0, install the matching Python worker.
+For CLI 0.25.0, install the matching Python worker.
 Get the examples from the same tag and open the file-set directory.
 
 ```sh
-git clone --branch v0.24.0 --depth 1 https://github.com/omnicaliber/omnicaliber.git
+git clone --branch v0.25.0 --depth 1 https://github.com/omnicaliber/omnicaliber.git
 cd omnicaliber/examples/file-sets
 ```
 
@@ -1117,6 +1034,8 @@ The counts start over on each watch cycle. Progress can appear even when the
 report stays the same. JSON and SARIF on standard output stay separate from
 these lines. Use `--quiet` or `--min-severity error` to hide progress and
 findings below error severity.
+
+## Skipped rules and files without an applicable rule
 
 CLI 0.14.0 hides routine rule skips by default. To try the example, put this
 configuration in `omnicaliber.json` in the directory with your files.
@@ -1431,6 +1350,14 @@ changes some of this text to make the output safe to read:
 
 JSON and SARIF reports contain the full text without these changes.
 
+## Whole-file findings in SARIF
+
+Whole-file findings now omit `physicalLocation.region`.
+Earlier versions reported an empty range on line 1 for source files.
+Read the path from `physicalLocation.artifactLocation.uri` and treat a missing
+region as a file link. Check the output with `--output-format sarif` on
+a document missing a required section.
+
 ## Command status in reports
 
 A JSON or SARIF report tells you if the command failed. Thus a program that reads
@@ -1530,3 +1457,77 @@ exits 2 before it writes a report.
 SDK, browser, MCP and watch reports can omit `command`. In that case the
 command status is unknown. See the
 [command outcome contract](https://github.com/omnicaliber/omnicaliber/blob/main/docs/requirements/cli.md#command-outcome).
+
+## Upgrade from 0.18.0 to 0.19.0
+
+If your script reads the JSON ledger from standard error, add `--accounting-report costs.json` and read that file.
+Ordinary [budgeted checks](#cost-estimate) now print a summary on standard error.
+Choose a path outside the files you check. Create its parent directory first.
+The CLI rejects a ledger path that matches a selected file, configuration, budget or another output.
+
+The PNG and SVG visual rules now check only for defects.
+To keep warnings about pie and doughnut charts, enable `omnicaliber/image-pie-chart-decision-model` for PNG or `omnicaliber/svg-pie-chart-decision-model` for SVG.
+Each rule makes a separate request. Check the estimate with `--plan` before running both rules.
+
+## Upgrade from 0.17.0 to 0.18.0
+
+Check your policy case names for line breaks and terminal control characters.
+The CLI rejects these names even when you select another case.
+
+A hook that checks one file can now report a name missing from the other file.
+Review [name comparisons](/how-to/sync-values/#compare-the-names-in-two-files) before you update a baseline.
+If you use `omnicaliber/version-pins`, check the [development dependencies](/how-to/pre-commit/#check-development-dependencies-and-a-script-lock) in every group.
+A malformed requirement gives exit code 2 even when the known pins agree.
+
+## Upgrade from 0.16.0 to 0.17.0
+
+Replace these rule IDs in configuration files, `--rule` arguments and suppression comments.
+Keep the `omnicaliber/` prefix. The CLI rejects an old ID in a configuration file with exit code 2.
+
+| Old ID                                | New ID                                           |
+| ------------------------------------- | ------------------------------------------------ |
+| `omnicaliber/documentation-jev`       | `omnicaliber/documentation-decision-model`       |
+| `omnicaliber/image-alt-jev`           | `omnicaliber/image-alt-decision-model`           |
+| `omnicaliber/image-visual-jev`        | `omnicaliber/image-visual-decision-model`        |
+| `omnicaliber/svg-visual-jev`          | `omnicaliber/svg-visual-decision-model`          |
+| `omnicaliber/ubiquitous-language-jev` | `omnicaliber/ubiquitous-language-decision-model` |
+| `omnicaliber/unslop-jev`              | `omnicaliber/unslop-decision-model`              |
+
+[Compare the baselines](#check-a-baseline-after-an-upgrade) before you accept findings under the new IDs.
+A change of ID can make a previous finding appear new.
+
+## Upgrade from 0.9.0 to 0.10.0
+
+- Review [rule tests](/how-to/python-rule/#assert-the-location-and-reason) that match text across comment lines.
+  Replace joined words such as `laterphase` with `later phase`.
+- Check expectations for `omnicaliber/json-schema` findings on individual records.
+  For a missing field, match text unique to the affected record, such as `id: missing`.
+  For an unexpected key or an empty array, match the key or `[]`.
+- Before accepting findings again, review changes to
+  [worker dependencies](/how-to/python-rule/#keep-accepted-findings-when-another-rule-changes).
+  Adding `implementation_files` changes which baseline entries apply.
+
+### Source locations
+
+Comment checks can read TypeScript declaration files with a redundant `declare` inside an ambient module when parsing finishes.
+Declaration extraction still reports `TS1038`.
+
+The HTML reader treats Django conditions between table rows as static text.
+It keeps the original positions of table cells and suppression comments.
+If the reader cannot map the text back to the file, the check remains incomplete.
+
+## Upgrade scripts from 0.8.0 to 0.9.0
+
+Use `check --no-env-file` to skip reading `.env` in 0.9.0.
+Remove the option from `describe`, `plugin test-suite` and `run-diff`.
+These commands reject it with exit code 2. Moving it before the command
+also fails because the CLI has no global `--no-env-file` option.
+
+| 0.8.0                                                       | 0.9.0                                         |
+| ----------------------------------------------------------- | --------------------------------------------- |
+| `omnicaliber --no-env-file README.md`                       | `omnicaliber check --no-env-file README.md`   |
+| `omnicaliber describe --no-env-file README.md`              | `omnicaliber describe README.md`              |
+| `omnicaliber plugins test --no-env-file suite.json`         | `omnicaliber plugin test-suite suite.json`    |
+| `omnicaliber run-diff --no-env-file before.json after.json` | `omnicaliber run-diff before.json after.json` |
+
+For Git hooks, see [Update a custom hook](/how-to/pre-commit/#update-a-custom-hook).

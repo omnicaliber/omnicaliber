@@ -4,20 +4,16 @@ title: Design choices and prior art
 description: How OmniCaliber chooses among established approaches to linting and static analysis.
 ---
 
-Every linter chooses how to represent inputs, execute rules, and report results.
-These choices affect which checks are possible and how much they cost to maintain.
+The command-line interface (CLI) and the language bindings share one Rust core.
+A rule author can use another language when a check needs a library in that language.
+The choice affects who maintains the parser, how often a file gets read, and what users must install.
 
 OmniCaliber is experimental. Its interfaces can change between revisions.
-It applies linting concepts to documents and other artifacts beyond source code.
-Established code linters remain useful for their specialized checks.
-
-[Key concepts](/explanation/key-concepts/) shows how
-rules use views, overlays, and workers to check a project.
+[Key concepts](/explanation/key-concepts/) describes how rules use views, overlays, and workers.
 
 ## Dimensions of the design
 
-The comparisons below concern specific design choices. Some tools directly
-informed OmniCaliber. Others illustrate alternatives.
+Some tools influenced our decisions. Others show how a different design would work.
 
 ### Implementation language
 
@@ -107,6 +103,10 @@ Precedence and response can also limit the gap in bytes, milliseconds, or frames
 Run `cargo run --example ordering-metric` in the repository to see a transcript
 check with a 30-second limit.
 
+Set `complete` only when you have the whole scope. Report inconclusive
+results separately. For example, a missing
+timestamp can prevent a decision even when the text is complete.
+
 Python and TypeScript workers can use the native SDK to evaluate several checks
 on one trace. This example reports a teardown that has no earlier setup:
 
@@ -131,10 +131,6 @@ package alone cannot run these helpers.
 Keep the source location of each event. Use the returned indices to create
 findings at those locations. A missing required occurrence has no index
 (`None` in Python or `null` in TypeScript).
-
-Set `complete` only when you have the whole scope. Report inconclusive
-results separately. For example, a missing
-timestamp can prevent a decision even when the text is complete.
 
 ### Extension execution
 
@@ -312,11 +308,8 @@ Removing a finding does not establish that an edit preserves meaning.
 fixed a case where automatic cleanup let tests pass with new pending snapshots.
 The release stopped that cleanup from removing pending snapshots.
 
-OmniCaliber's `baseline-diff` reads two baselines without accepting findings or
-writing either input. A removed acceptance does not mean that the defect was
+In CLI 0.13.0 and later, `baseline-diff` reads two baselines without accepting findings or writing either input. A removed acceptance does not mean that the defect was
 fixed. Errors and uncertain correspondence remain visible.
-
-Use CLI 0.13.0 or later.
 
 Run `omnicaliber baseline-diff old.json new.json`. Start with the count of
 affected files for each rule. Go to the first group for that rule to see

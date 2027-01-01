@@ -4,19 +4,8 @@ title: Keep a value the same in two files
 description: Link a constant to a setting in another file and check that the values agree.
 ---
 
-The command-line interface, or CLI, is necessary for this procedure.
-[Install the CLI](/how-to/install/) shows how to put
-the `omnicaliber` program on your `PATH`. Both files must be in one
-repository.
-
-The rule reads links in Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML,
-TOML, Markdown, and MDX files. In MDX, write a directive as `{/* omnicaliber-sync: path#name */}`. JSON has no comments, so a JSON key can only be a target.
-
-In TypeScript, the CLI reads `.d.ts`, `.d.mts` and `.d.cts` as declaration files.
-For example, `const limit: number` can omit its value there.
-The same declaration in a regular `.ts` file causes a parse error.
-If the parser gives a location, use the line and byte column to find the error.
-The check is incomplete even if the parser found some declarations.
+Keep both files in one repository.
+[Install the command-line interface (CLI)](/how-to/install/) to compare the values each time you change a file.
 
 ## Link the two values
 
@@ -89,6 +78,17 @@ or name that does not exist gives a finding. A value that the rule cannot read,
 for example an expression, gives a `not-literal` finding. These findings do not
 show that the values agree.
 
+## File formats and parse errors
+
+The rule reads links in Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML,
+TOML, Markdown, and MDX files. In MDX, write a directive as `{/* omnicaliber-sync: path#name */}`. JSON has no comments, so a JSON key can only be a target.
+
+In TypeScript, the CLI reads `.d.ts`, `.d.mts` and `.d.cts` as declaration files.
+For example, `const limit: number` can omit its value there.
+The same declaration in a regular `.ts` file causes a parse error.
+If the parser gives a location, use the line and byte column to find the error.
+The check is incomplete even if the parser found some declarations.
+
 ## Compare lists and object entries
 
 Use CLI 0.13.0 or later.
@@ -154,9 +154,6 @@ Names match exactly by default. Set `"case_sensitive": false` beside
 in every tuple component. See the [side-by-side comparisons](https://github.com/omnicaliber/omnicaliber/blob/main/examples/name-sets/README.md#choose-case-sensitivity-per-comparison)
 for examples.
 
-<!-- TODO(release:0.25.0): Verify per-capture case settings and digit prefixes. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
 Use `"case_sensitive": [false, true]` for a method followed by a case-sensitive path.
 Give one Boolean per capture. Both sides and their exceptions use the same order.
 

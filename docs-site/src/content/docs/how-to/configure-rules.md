@@ -4,9 +4,8 @@ title: Select rules for a file
 description: Make a configuration file and use it to check a file.
 ---
 
-The command-line interface, or CLI, is necessary for this procedure.
-[Install the CLI](/how-to/install/) shows how to put
-the `omnicaliber` program on your `PATH`.
+Use a configuration file to select rules for one file or a directory.
+[Install the command-line interface (CLI)](/how-to/install/) to test the configuration.
 
 With 0.8.0, omit `check` after `omnicaliber`.
 
@@ -123,11 +122,6 @@ Read `rule_coverage` for the run. Check the guide alone for evidence about
 that file. A guide without a `## Usage` heading should have a finding.
 
 ## Require a check on every guide
-
-<!-- TODO(release:0.25.0): Verify the required sections example with a disabled override. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-If necessary, [build the CLI from `main`](/how-to/build-cli/).
 
 Use the configuration above. Give `docs/guide.md` a `## Usage` heading.
 Run these commands separately.

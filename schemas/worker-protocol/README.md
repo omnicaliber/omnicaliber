@@ -119,11 +119,16 @@ on each document check and prose adapter result. Use
 `"dependencies": {"values": {}}` for a document-only check.
 Omitting the field leaves the scope unknown.
 
+## File-set coverage
+
+When a comparison checks a target, include the paths of the members it examined in `examined_files`.
+A target can span several files. Keep the target count separate.
+A test that expects no findings on one member needs evidence that the worker checked that member.
+In Rust, add `examined_files: Default::default()` to `Compared` and `FileSetRecord` literals that lack this evidence.
+
 ## Markdown nodes
 
-<!-- TODO(release:0.25.0): Breaking change. Verify Markdown node constructors and collapsed ranges. -->
-
-**Unreleased.** Workers requesting `markdown_tree@1` with `source` receive
+Workers requesting `markdown_tree@1` with `source` receive
 [link and image destinations](../../docs/requirements/rules.md#where-does-a-markdown-link-point)
 in both check and collect requests. Regenerate strict validators. Rust
 `MarkdownNode` literals need `destination`, `link_kind` and `definition_span`.
@@ -135,12 +140,16 @@ two bytes to the parser range.
 ## Structural capabilities
 
 Exports requiring `omnicaliber/fact-inputs@1` receive `InputCheckRequest` with
-operation `check-inputs@1`. Each named input carries `HeadingFacts` or
-`StructuredFields` using host-qualified capability names. `InputsChecked` echoes
+operation `check-inputs@1`. Each named input carries `HeadingFacts`,
+`StructuredFields` or `SourceText` using host-qualified capability names. `InputsChecked` echoes
 every input's identity, capability, and snapshot; each `InputReference` qualifies
 its local fact ID with the input name and projection digest. Generated Python
 dataclasses and TypeScript interfaces describe shapes without runtime validation.
 Prose uses the separate `CheckRequest` and `Checked` models.
+
+For whole files, request `omnicaliber/source-text@1`.
+In Rust, handle `InputCheckRequestInputsValue::SourceText` and `InputIdentityCapability::OmnicaliberSourceText1` in exhaustive matches.
+Run `cargo check` to find missing arms and fields.
 
 See [ADR 0034](../../docs/decisions/0034-named-worker-inputs.md) and the
 [sale-price example](../../examples/plugins/README.md#sale-price-comparison).

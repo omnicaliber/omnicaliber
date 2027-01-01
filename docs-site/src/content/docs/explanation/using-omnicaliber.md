@@ -4,9 +4,9 @@ title: How OmniCaliber uses OmniCaliber
 description: See which rules we use for code, workflows, and documentation, when we use a model, and how to read the cache report.
 ---
 
-When we add a linked-file sample to the playground, a rule looks for its name in the browser tests.
-When we write a tutorial, a different rule looks for a result that the reader can see.
-Both checks can find an omission. They need different evidence.
+Our command reference omitted `--unsafe-fixes`.
+A rule now compares option names in the command-line interface (CLI) with the reference.
+A different check asks a model whether a tutorial tells readers how to verify the result.
 
 ## What we check without a model
 
@@ -26,7 +26,7 @@ selects rules by file and directory. These are examples of the checks we use dur
 
 The [CLI and site checks](https://github.com/omnicaliber/omnicaliber/tree/main/scripts/project_checks)
 run on public pull requests and on `main`.
-They compare command-line interface (CLI) examples with the parser and check help text and option names.
+They compare CLI examples with the parser and check help text and option names.
 They validate configuration examples and check navigation and links to headings in the built site.
 The runner lists shell expressions and JSON5 examples that it skips.
 
@@ -46,16 +46,38 @@ We give it a specific question and the text it needs for that question.
 - **Tutorials.** Does the tutorial give readers a way to tell if the procedure worked?
   The model can find an expected result in a paragraph or in example output.
 
-The prose findings are advisory. We run the naming and prose checks separately from the public tutorial check.
+The terms and style checks give advice. We run them separately from the public tutorial check.
 The public workflow
 runs the tutorial model on pushes to `main` with a budget of $0.10.
 Pull requests run the tutorial test cases with a local provider that supplies fixed answers.
 
+## When a page review blocks a change
+
+Our [command reference](/reference/command-line/#compare-score-cutoffs-offline) once showed two commands in one block.
+Only after the block did we tell readers to check the exit code of the first command.
+By then, the second command had replaced it.
+We split the block and put the instruction between the commands.
+
+Our editorial check treats that sequence as an error.
+It also flags headings that hide essential information, repeated explanations and details that need context the reader gets later.
+The model reads the full page and examples of what to flag and what to accept.
+A tutorial needs a clear path through the steps.
+A reference can repeat a warning beside each option that needs it.
+
+We review Markdown tutorials, how-to guides, explanations and reference pages before publication.
+We exclude the generated rule catalog.
+A finding with a score of 0.80 or higher blocks the change.
+If a finding is incorrect, we record the reason for an exception beside the two source locations.
+
+We save one review with the page for all four questions.
+The build checks the saved answers without calling the model.
+A missing or incomplete review fails the check.
+Changes to the text, page type, prompt or model require a new review.
+
 ## How we found a missing CLI option
 
-The CLI accepted `--unsafe-fixes`, but the command reference did not describe it.
-This option lets the CLI make changes that need review.
-How could a reader examine those changes first?
+The `--unsafe-fixes` option lets the CLI make changes that need review.
+Readers need to know how to examine those changes first.
 
 The [project policy](https://github.com/omnicaliber/omnicaliber/blob/main/scripts/project_checks/policy.json)
 makes a finding from `project-checks/option-reference` an error.
@@ -91,13 +113,13 @@ If a tutorial was skipped, look for the reason beside the rule in the coverage r
 
 ## How to read the savings report
 
-In the [first public run](https://github.com/omnicaliber/omnicaliber/actions/runs/53163861884),
-the worker reported three completed tutorial checks. The CLI reported three cache misses.
-The provider reported a cost of $0.00012524. Estimated savings were $0.
-
 GitHub Actions keeps the cache files between builds.
 OmniCaliber looks for a matching decision for each request.
 If the tutorial text, question or model changes, the previous answer no longer applies.
+
+In the [first public run](https://github.com/omnicaliber/omnicaliber/actions/runs/53163861884),
+the worker reported three completed tutorial checks. The CLI reported three cache misses.
+The provider reported a cost of $0.00012524. Estimated savings were $0.
 
 Look at the coverage and the cache counts together.
 
@@ -112,10 +134,7 @@ A zero request count alone cannot tell you whether the check ran.
 
 ## Use the tutorial rule in your project
 
-<!-- TODO(release:0.25.0): Verify the whole-file tutorial rule with the released CLI and Python worker. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
-Use the CLI and Python worker from the same source checkout.
+Use version 0.25.0 of both the CLI and the Python worker.
 
 The [rule cases](https://github.com/omnicaliber/omnicaliber/blob/main/scripts/project_checks/cases.json)
 include a tutorial that says only "Run the check."

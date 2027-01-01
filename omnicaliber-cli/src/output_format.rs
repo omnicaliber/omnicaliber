@@ -369,10 +369,12 @@ fn run_location(
     fragment: &omnicaliber_core::execution::run_results::Fragment,
     path: &str,
 ) -> Value {
-    use omnicaliber_core::artifacts::evidence::{Location, RepresentationKind};
+    use omnicaliber_core::artifacts::evidence::{Location, Precision, RepresentationKind};
     let mut location = json!({"physicalLocation": {"artifactLocation": {
         "uri": fragment.path.as_deref().unwrap_or(path)}}});
-    if fragment.evidence.representation().kind() == RepresentationKind::Source {
+    if fragment.evidence.representation().kind() == RepresentationKind::Source
+        && fragment.evidence.precision() != Precision::WholeArtifact
+    {
         location["physicalLocation"]["region"] = json!({"byteOffset": fragment.span.start,
             "byteLength": fragment.span.len(), "startLine": fragment.line});
     } else {

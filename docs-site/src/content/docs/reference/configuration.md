@@ -211,11 +211,6 @@ Each configured action must appear at least once across the YAML files you check
 Set `"require_match": false` on a pin to allow a subset without that action.
 Each matching step still needs its input.
 
-<!-- TODO(release:0.25.0): Breaking change. Verify workflow pin precision and file diagnostics. -->
-
-**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for partial versions and required runtime files.
-If your release lacks these checks, [build the CLI from main](/how-to/build-cli/).
-
 To make every setup step read the same files, put `24` in `.nvmrc` and `3.14` in `.python-version`.
 Save this policy in `omnicaliber.json`.
 

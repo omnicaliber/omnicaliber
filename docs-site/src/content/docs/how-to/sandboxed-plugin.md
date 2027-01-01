@@ -14,6 +14,10 @@ The CLI checks the repository, tag and workflow for each file.
 
 ## Set the host policy
 
+With `sandbox_only` or `--sandbox-only`, the CLI rejects command plugins, named sources and configured executable paths.
+Built-in rules can still use host services.
+For an untrusted checkout, use a trusted `PATH` and remove provider credentials.
+
 1. Save this example as `$HOME/notes-policy.json` outside the project.
 
    ```json
@@ -100,10 +104,6 @@ also gives instructions for a runner without network access.
 To compile the plugin only once, check all the files in one command.
 For example, use `omnicaliber check first.notes second.notes` for two notes.
 Each new command that runs the plugin [compiles it again](/explanation/design-choices/#extension-execution).
-
-With `sandbox_only` or `--sandbox-only`, the CLI rejects command plugins, named sources and configured executable paths.
-Built-in rules can still use host services.
-For an untrusted checkout, use a trusted `PATH` and remove provider credentials.
 
 ## Test a local build
 

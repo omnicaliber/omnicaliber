@@ -809,7 +809,9 @@ and [ADR 0032](../decisions/0032-machine-readable-output.md).
   Markdown, and end with that link. Custom and unknown rules shall omit both.
   A finding's `artifactLocation.uri` shall mirror the
   input path argument, so callers shall pass repo-relative paths for GitHub
-  code-scanning upload. A source finding's `region` shall carry exact byte offsets
+  code-scanning upload. For whole-artifact evidence, omit `region` and retain the
+  evidence in location properties. The empty source span at the start of a
+  file is a whole-artifact marker. A source finding's `region` shall carry exact byte offsets
   and the one-based `startLine`; it shall omit the column, because a finding's
   column is a UTF-8 byte column while SARIF columns are character-based. The
   baseline fingerprint shall be carried in `partialFingerprints` so GitHub alert
