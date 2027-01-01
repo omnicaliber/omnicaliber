@@ -129,7 +129,13 @@ fn reference_definitions_and_link_forms() {
         .nodes()
         .iter()
         .filter_map(|n| match n.kind() {
-            NodeKind::Link(link) | NodeKind::Image(link) => Some(link.kind),
+            NodeKind::Link(link) | NodeKind::Image(link) => {
+                if link.kind == LinkKind::Collapsed {
+                    assert_eq!(doc.source_text(n.span()), Some("[id][]"));
+                    assert_eq!(link.destination, definitions[0].destination);
+                }
+                Some(link.kind)
+            }
             _ => None,
         })
         .collect();

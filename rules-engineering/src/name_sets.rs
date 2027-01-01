@@ -40,27 +40,46 @@ pub(crate) struct Options {
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Comparison {
+    /// Stable selector for a focused project policy case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     left: Side,
     right: Side,
     relation: Relation,
-    /// Set to false to ignore ASCII case in every component on both sides.
+    /// Use one Boolean for all components or one per component in capture order.
     #[serde(default = "default_case_sensitive")]
-    case_sensitive: bool,
+    case_sensitive: CaseSensitivity,
 }
 
 fn default_max_files() -> usize {
     MAX_LINKED_FILES
 }
 
-fn default_case_sensitive() -> bool {
-    true
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+enum CaseSensitivity {
+    All(bool),
+    Components(Vec<bool>),
 }
 
-fn comparison_key(name: &[String], case_sensitive: bool) -> Cow<'_, [String]> {
-    if case_sensitive {
-        Cow::Borrowed(name)
-    } else {
-        Cow::Owned(name.iter().map(|part| part.to_ascii_lowercase()).collect())
+fn default_case_sensitive() -> CaseSensitivity {
+    CaseSensitivity::All(true)
+}
+
+impl CaseSensitivity {
+    fn key<'a>(&self, name: &'a [String]) -> Cow<'a, [String]> {
+        if matches!(self, Self::All(true)) {
+            return Cow::Borrowed(name);
+        }
+        Cow::Owned(
+            name.iter()
+                .enumerate()
+                .map(|(index, part)| match self {
+                    Self::Components(flags) if flags[index] => part.clone(),
+                    _ => part.to_ascii_lowercase(),
+                })
+                .collect(),
+        )
     }
 }
 
@@ -137,7 +156,7 @@ enum Selector {
 }
 
 struct Scope {
-    case_sensitive: bool,
+    case_sensitive: CaseSensitivity,
     file: String,
     allowed: HashSet<Vec<String>>,
     select: Extractor,
@@ -168,11 +187,16 @@ impl Side {
             && matches!(Format::from_path(&self.file), None | Some(Format::Text))
     }
 
-    fn compile(self, case_sensitive: bool) -> Result<Scope, String> {
+    fn compile(self, case_sensitive: &CaseSensitivity) -> Result<Scope, String> {
         let path = &self.file;
         let leaf = path.rsplit('/').next().unwrap_or_default();
-        if path.contains(['?', '[', ']'])
-            || (path.contains('*') && (!leaf.starts_with("*.") || path.matches('*').count() != 1))
+        let pattern = leaf.trim_start_matches("[0-9]");
+        let directory = &path[..path.len() - leaf.len()];
+        if directory.contains(['?', '[', ']', '*'])
+            || pattern.contains(['?', '[', ']'])
+            || (pattern != leaf && !pattern.starts_with("*."))
+            || (path.contains('*')
+                && (!pattern.starts_with("*.") || path.matches('*').count() != 1))
             || path.contains(['\\', ':'])
             || path.split('/').any(|s| matches!(s, "" | "." | ".."))
             || (!has_source_facts(path) && !self.plain_text())
@@ -232,8 +256,17 @@ impl Side {
                 (Extractor::Capture(regex, section.clone()), label)
             }
         };
+        if let CaseSensitivity::Components(flags) = case_sensitive
+            && flags.len() != select.width()
+        {
+            return Err(format!(
+                "expected one case_sensitive flag per component (got {}, expected {})",
+                flags.len(),
+                select.width()
+            ));
+        }
         Ok(Scope {
-            case_sensitive,
+            case_sensitive: case_sensitive.clone(),
             file: self.file,
             require_match: self.require_match,
             allowed: self
@@ -241,7 +274,7 @@ impl Side {
                 .into_iter()
                 .map(|exception| {
                     let name = exception.into_name(select.width())?;
-                    Ok::<_, String>(comparison_key(&name, case_sensitive).into_owned())
+                    Ok::<_, String>(case_sensitive.key(&name).into_owned())
                 })
                 .collect::<Result<_, _>>()?,
             select,
@@ -308,8 +341,8 @@ impl RuleDefinition for Definition {
                 rationale: "A registry and its documentation can drift even when they list names in different orders.",
                 fix: "Update either list or allow a deliberate extra on the side where it occurs.",
                 limitations: &[
-                    "Check any member to compare both sets. A path such as `specs/*.md` combines all matching files in that directory. Findings cite the file where the name occurs. Set `options.max_files` from 1 to 64 (default 32) to bound each group and the distinct peers across comparisons for one checked file.",
-                    "Use `equal`, `subset` or `superset` from left to right. Names match exactly by default. Set `case_sensitive` to false on a comparison to ignore ASCII case in every component, including exceptions. On each side, `allow_extra` accepts strings, arrays of captures or objects with `name` and `reason`.",
+                    "Check any member to compare both sets. A path such as `specs/*.md` combines all matching files in that directory. Each ASCII digit range before the star requires one leading digit. Findings cite the file where the name occurs. Set `options.max_files` from 1 to 64 (default 32) to bound each group and the distinct peers across comparisons for one checked file.",
+                    "Use `equal`, `subset` or `superset` from left to right. Names match exactly by default. Set `case_sensitive` to false on a comparison to ignore ASCII case in every component, including exceptions. For mixed case rules, supply one Boolean per capture in order. Give a comparison an `id` to select it in a policy case. On each side, `allow_extra` accepts strings, arrays of captures or objects with `name` and `reason`.",
                     "An exact path with a pattern and no section can read plain UTF-8 text, including .env.example or an extensionless inventory. Name either file explicitly to start the comparison when discovery skips it.",
                     "Compare all regex captures in order per match, optionally under a unique Markdown heading. Use `items_at` or `keys_at` with a JSON Pointer in YAML or JSON. Use `keys` for a named JavaScript, TypeScript or TSX object or Python dictionary. Later writes through a simple alias can make the registry ambiguous. Unresolved keys prevent claims of absence on that side.",
                 ],
@@ -351,9 +384,17 @@ impl RuleDefinition for Definition {
         if options.comparisons.is_empty() {
             return Err("expected at least one comparison".into());
         }
+        let mut ids = HashSet::new();
         for pair in &options.comparisons {
-            let left = pair.left.clone().compile(pair.case_sensitive)?;
-            let right = pair.right.clone().compile(pair.case_sensitive)?;
+            if let Some(id) = &pair.id
+                && (id.trim().is_empty() || !ids.insert(id))
+            {
+                return Err(format!(
+                    "expected distinct nonblank comparison IDs, got {id:?}"
+                ));
+            }
+            let left = pair.left.clone().compile(&pair.case_sensitive)?;
+            let right = pair.right.clone().compile(&pair.case_sensitive)?;
             if left.select.width() != right.select.width() {
                 return Err("both sides must select the same number of components".into());
             }
@@ -367,8 +408,8 @@ impl RuleDefinition for Definition {
                 limit: options.max_files,
                 index,
                 options: serde_json::to_value(&pair).map_err(|error| error.to_string())?,
-                left: pair.left.compile(pair.case_sensitive)?,
-                right: pair.right.compile(pair.case_sensitive)?,
+                left: pair.left.compile(&pair.case_sensitive)?,
+                right: pair.right.compile(&pair.case_sensitive)?,
                 relation: pair.relation,
             });
         }
@@ -622,7 +663,7 @@ impl Scope {
                 evidence
                     .names
                     .iter()
-                    .map(|(name, _)| comparison_key(name, self.case_sensitive).into_owned()),
+                    .map(|(name, _)| self.case_sensitive.key(name).into_owned()),
             );
             inventory.members.push(Member { link, evidence });
         }
@@ -639,7 +680,10 @@ impl Scope {
         first_error: usize,
         report: &mut CheckResult,
     ) {
-        let selector = format!("comparisons[{}].{side}", pair.index);
+        let selector = match pair.options.get("id") {
+            Some(id) => format!("comparisons[{id}].{side}"),
+            None => format!("comparisons[{}].{side}", pair.index),
+        };
         let configuration = comparison_digest(&pair.options);
         if let Some(error) = report.errors.get_mut(first_error) {
             error.selection_failure = Some(Box::new(SelectionFailure::Unavailable {
@@ -706,6 +750,28 @@ struct PreparedPair {
     options: serde_json::Value,
 }
 
+impl PreparedPair {
+    fn runs_with(&self, settings: &serde_json::Value, required: usize) -> bool {
+        settings["max_files"]
+            .as_u64()
+            .is_some_and(|limit| limit >= required as u64)
+            && settings["comparisons"].as_array().is_some_and(|pairs| {
+                pairs
+                    .iter()
+                    .any(|other| same_evaluation(&self.options, other))
+            })
+    }
+}
+
+// Both objects have the same normalized fields except for the optional test ID.
+fn same_evaluation(left: &serde_json::Value, right: &serde_json::Value) -> bool {
+    left.as_object().is_some_and(|fields| {
+        fields
+            .iter()
+            .all(|(key, value)| key == "id" || right.get(key) == Some(value))
+    })
+}
+
 fn required_files(left: &Inventory, right: &Inventory) -> usize {
     let peers = left
         .members
@@ -727,14 +793,7 @@ fn compare(
     let right = pair.right.collect(file, files, pair, "right", report);
     let required = required_files(&left, &right);
     let checked = |path: &str| {
-        files.checks_separately(path, ID, &|settings| {
-            settings["max_files"]
-                .as_u64()
-                .is_some_and(|limit| limit >= required as u64)
-                && settings["comparisons"]
-                    .as_array()
-                    .is_some_and(|pairs| pairs.contains(&pair.options))
-        })
+        files.checks_separately(path, ID, &|settings| pair.runs_with(settings, required))
     };
     // The first checked member owns occurrences in files outside the run.
     let members = left.members.iter().chain(&right.members);
@@ -835,7 +894,7 @@ fn differences(
     mut emit: impl FnMut(Finding),
 ) {
     for (name, span) in &observed.names {
-        let key = comparison_key(name, local.case_sensitive);
+        let key = local.case_sensitive.key(name);
         if opposite.known.contains(key.as_ref()) || local.allowed.contains(key.as_ref()) {
             continue;
         }

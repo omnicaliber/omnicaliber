@@ -115,6 +115,8 @@ already know the requirement, go straight to the policy skill.
 > recommend when to block a change.
 
 See the [trial](skills/omnicaliber-policy/trial.md) for a Python worker and a baseline example.
+To require explicit review of exceptions, use the [local approval gate](scripts/approvals/README.md)
+with a separate JSON file in Git.
 
 ## Build and test
 

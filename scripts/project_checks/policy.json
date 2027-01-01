@@ -1,0 +1,33 @@
+{
+  "plugins": [
+    {
+      "manifest": "plugin.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {
+    "project-checks/cli-examples": {
+      "severity": "error"
+    },
+    "project-checks/cli-design": {
+      "severity": "error",
+      "options": {
+        "exceptions": [
+          "omnicaliber plugin test-suite --case"
+        ]
+      }
+    },
+    "project-checks/option-reference": {
+      "severity": "error"
+    },
+    "project-checks/navigation": {
+      "severity": "error"
+    },
+    "project-checks/fragments": {
+      "severity": "error"
+    },
+    "project-checks/configuration": {
+      "severity": "error"
+    }
+  }
+}

@@ -195,6 +195,9 @@ mod tests {
         check(
             CheckRequest {
                 markdown_tree: vec![MarkdownNode {
+                    definition_span: None,
+                    destination: None,
+                    link_kind: None,
                     kind: MarkdownNodeKind::Document,
                     span: Span { start: 0, end: 5 },
                     parent: None,
@@ -333,6 +336,9 @@ mod tests {
         check(
             CollectRequest {
                 markdown_tree: vec![MarkdownNode {
+                    definition_span: None,
+                    destination: None,
+                    link_kind: None,
                     kind: MarkdownNodeKind::Document,
                     span: Span { start: 0, end: 5 },
                     parent: None,

@@ -48,7 +48,7 @@ fn markdown_tree(
     source: &str,
 ) -> Result<Vec<protocol::MarkdownNode>, String> {
     use crate::{
-        artifacts::markdown::{Document, NodeKind as N},
+        artifacts::markdown::{Document, LinkKind, NodeKind as N},
         formats::Format,
     };
     use protocol::MarkdownNodeKind as K;
@@ -63,7 +63,8 @@ fn markdown_tree(
     document
         .nodes()
         .iter()
-        .map(|node| {
+        .enumerate()
+        .map(|(id, node)| {
             let mut level = None;
             let kind = match node.kind() {
                 N::Document => K::Document,
@@ -101,8 +102,32 @@ fn markdown_tree(
                 | N::InlineExpression(_)
                 | N::Esm(_) => return Err("unexpected MDX node in Markdown".into()),
             };
+            let (destination, link_kind) = match node.kind() {
+                N::Link(link) | N::Image(link) => {
+                    use protocol::MarkdownNodeLinkKind as L;
+                    let syntax = match link.kind {
+                        LinkKind::Inline => L::Inline,
+                        LinkKind::Reference => L::Reference,
+                        LinkKind::Collapsed => L::Collapsed,
+                        LinkKind::Shortcut => L::Shortcut,
+                        LinkKind::Autolink => L::Autolink,
+                        LinkKind::Email => L::Email,
+                    };
+                    (Some(link.destination.to_string()), Some(syntax))
+                }
+                _ => (None, None),
+            };
             let span = node.span();
             Ok(protocol::MarkdownNode {
+                destination,
+                link_kind,
+                definition_span: document
+                    .definition_spans
+                    .get(&id)
+                    .map(|span| protocol::Span {
+                        start: span.start as u64,
+                        end: span.end as u64,
+                    }),
                 kind,
                 level,
                 parent: node.parent().map(|index| index as u64),

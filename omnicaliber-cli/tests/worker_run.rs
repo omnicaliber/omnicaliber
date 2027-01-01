@@ -2142,7 +2142,7 @@ async fn project_policy_reports_names_at_their_occurrences() {
         "expect":[{"rule":rule,"lines":[3]}]}]);
     let errors = project.policy(cases.clone(), 1).await;
     for detail in [
-        "expected lines [3], actual [3, 3, 4]",
+        "expected lines [3], actual [line 3 error, registry.py:3 error, registry.py:4 error]",
         "\"extra\" is missing",
         "registry.py:3:",
         "\"other\" is missing",
@@ -2151,7 +2151,52 @@ async fn project_policy_reports_names_at_their_occurrences() {
         assert!(errors.contains(detail), "{errors}");
     }
     cases[0]["expect"][0]["lines"] = json!([3, 3, 4]);
-    assert_eq!(project.policy(cases, 0).await, "");
+    project.policy(cases.clone(), 1).await;
+    cases[0]["expect"] = json!([{"rule":rule,"findings":[
+        {"line":3,"severity":"error"},
+        {"path":"registry.py","line":3,"severity":"error"},
+        {"path":"registry.py","line":4,"severity":"error"}
+    ]}]);
+    project.policy(cases.clone(), 0).await;
+    cases[0]["expect"][0]["findings"][1]["path"] = json!("names.md");
+    project.policy(cases, 1).await;
+}
+
+#[tokio::test]
+async fn project_policy_checks_primary_paths_even_with_one_target() {
+    let rule = "omnicaliber/name-sets";
+    let side = |file: &str| json!({"file":file,"select":{"pattern":"(PORT|OLD)"}});
+    let project = Project::new(
+        &json!({"rules":{(rule):{"options":{"comparisons":[{
+            "left":side("config.ts"),"relation":"equal","right":side(".env.example")
+        }]}}}}),
+        FIND_NOTHING,
+    );
+    for check in [json!(["config.ts"]), json!(["config.ts", ".env.example"])] {
+        let mut cases = json!([{"name":"keys","check":check,"files":[
+            {"path":"config.ts","text":"env.PORT"},
+            {"path":".env.example","text":"PORT=1\nOLD=2"}
+        ],"expect":[{"path":"config.ts","rule":rule,"lines":[2]}]}]);
+        let errors = project.policy(cases.clone(), 1).await;
+        assert!(errors.contains(".env.example:2"), "{errors}");
+        cases[0]["expect"][0] = json!({"path":"config.ts","rule":rule,
+            "findings":[{"line":2,"severity":"error"}]});
+        project.policy(cases.clone(), 1).await;
+        if check.as_array().unwrap().len() == 1 {
+            cases[0]["expect"][0]["findings"][0]["path"] = json!(".env.example");
+        } else {
+            let mut failures = cases.clone();
+            failures[0]["expect"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"path":".env.example","rule":rule,"lines":[]}));
+            let errors = project.policy(failures, 1).await;
+            assert_eq!(errors.matches("FAIL ").count(), 2, "{errors}");
+            assert_eq!(errors.matches(".env.example:2:").count(), 1, "{errors}");
+            cases[0]["expect"][0]["path"] = json!(".env.example");
+        }
+        project.policy(cases, 0).await;
+    }
 }
 
 #[tokio::test]
@@ -2172,7 +2217,7 @@ async fn project_policy_escapes_messages_on_severity_mismatch() {
         "{errors}"
     );
     assert!(
-        errors.contains(r"line 1:1 warning: bad\n\u{1b}[31mword"),
+        errors.contains(r"a.md:1:1 warning: bad\n\u{1b}[31mword"),
         "{errors}"
     );
     assert_eq!(errors.lines().count(), 1);
@@ -2670,6 +2715,80 @@ else:
         let failed = project.json(&[file]);
         assert_eq!(failed.code, Some(2), "{}", failed.stdout);
         assert_eq!(failed.rules(), ["team/code"]);
+    }
+}
+
+#[tokio::test]
+async fn markdown_tree_preserves_link_uses_and_effective_definitions() {
+    let project = Project::new(
+        &json!({"rules":{"team/tree":{}}}),
+        r"
+source = r['source'].encode()
+def raw(span):
+    return source[span['start']:span['end']].decode()
+nodes = r['markdown_tree']
+links = [n for n in nodes if 'destination' in n]
+assert [(n['kind'], n['link_kind'], n['destination']) for n in links] == [
+    ('link', 'inline', 'gone.md'),
+    ('image', 'inline', 'a(b)&c'),
+    ('link', 'reference', 'one&two'),
+    ('image', 'collapsed', 'one&two'),
+    ('link', 'shortcut', 'one&two'),
+    ('link', 'inline', ''),
+    ('link', 'autolink', 'https://example.invalid/'),
+    ('link', 'email', 'a@example.org'),
+], links
+assert [raw(n['span']) for n in links[:5]] == [
+    '[bad](gone.md)', r'![x](a\(b\)&amp;c)', '[a][ID]', '![id][]', '[id]'], [raw(n['span']) for n in links]
+assert [raw(n['definition_span']) for n in nodes if 'definition_span' in n] == [
+    '[Id]: one&amp;two'] * 3, links
+result = {'findings':[{'message':'retired page','location':{'kind':'source','span':n['span']}}
+                      for n in links if n['destination']=='gone.md']}
+",
+    );
+    let source = r"---
+name: page
+---
+🐝 \`[bad](gone.md)\` ![x](a\(b\)&amp;c)
+[a][ID] ![id][] [id] [missing] [empty]()
+<https://example.invalid/> <a@example.org>
+`[sample](gone.md)`
+
+    [sample](gone.md)
+
+~~~
+[sample](gone.md)
+~~~
+
+[Id]: one&amp;two
+[id]: ignored
+";
+    project.write("page.md", source);
+    project.write("llms.txt", source);
+    for (args, status) in [
+        (&["page.md"][..], 1),
+        (&["llms.txt"], 2),
+        (&["--format", "markdown", "llms.txt"], 1),
+    ] {
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(project.path())
+                .args(["check", "--no-env-file", "--output-format", "json"])
+                .args(args)
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("Markdown worker timed out")
+        .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        if status == 1 {
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            let findings = report["artifacts"][0]["findings"].as_array().unwrap();
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0]["rule_id"], "team/tree");
+        }
     }
 }
 

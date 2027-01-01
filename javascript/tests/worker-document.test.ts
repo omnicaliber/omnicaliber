@@ -364,3 +364,27 @@ test('Markdown parents and UTF-16 indexes belong to this source', () => {
     );
   }
 });
+
+test('Markdown definitions use UTF-16 offsets', () => {
+  const document = new Document(
+    requestFor(['rule'], {
+      source: '🐝[a]\n\n[a]: b',
+      markdown_tree: [
+        { kind: 'document', span: { start: 0, end: 15 } },
+        {
+          kind: 'link',
+          parent: 0,
+          span: { start: 4, end: 7 },
+          link_kind: 'shortcut',
+          destination: 'b',
+          definition_span: { start: 9, end: 15 },
+        },
+      ],
+    }),
+  );
+  const node = document.markdownTree[1];
+  assert.ok(node);
+  assert.equal(node.destination, 'b');
+  assert.equal(node.linkKind, 'shortcut');
+  assert.deepEqual(node.definitionSpan, [7, 13]);
+});

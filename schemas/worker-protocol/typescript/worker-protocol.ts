@@ -342,6 +342,12 @@ export interface MarkdownNode {
   span: Span;
   parent?: number;
   level?: number;
+  /**
+   * Decoded target on every link and image, including empty destinations.
+   */
+  destination?: string;
+  definition_span?: Span;
+  link_kind?: 'inline' | 'reference' | 'collapsed' | 'shortcut' | 'autolink' | 'email';
 }
 export interface DocumentComments {
   supported: boolean;
@@ -632,6 +638,10 @@ export interface Compared {
    * Number of distinct targets this rule examined during this call.
    */
   targets_examined?: number;
+  /**
+   * Paths of members on which the comparison evaluated at least one target.
+   */
+  examined_files?: string[];
   findings: SetFinding[];
   /**
    * What the rule couldn't decide. The rule is incomplete, and its findings stay.

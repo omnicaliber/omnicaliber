@@ -1,0 +1,19 @@
+{
+  "plugins": [
+    {
+      "manifest": "plugin.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {
+    "project-checks/tutorial-outcome": {
+      "severity": "warning",
+      "options": {
+        "threshold": 0.85
+      }
+    }
+  },
+  "decisions": {
+    "model": "typesafe/jev-1.14"
+  }
+}

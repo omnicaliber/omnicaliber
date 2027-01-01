@@ -227,6 +227,7 @@ pub struct Document<'a> {
     prose_fields: BTreeSet<String>,
     decoded: Option<Box<ProseView>>,
     nodes: Vec<Node<'a>>,
+    pub(crate) definition_spans: std::collections::HashMap<NodeId, Range<usize>>,
     definitions: Vec<ReferenceDefinition<'a>>,
     line_index: SourceIndex,
 }

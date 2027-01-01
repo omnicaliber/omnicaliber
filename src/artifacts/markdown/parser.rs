@@ -38,8 +38,10 @@ pub(super) fn parse_body(source: &str, body_start: usize) -> Document<'_> {
         subtree_end: 1,
     }];
     let mut stack = vec![0];
-    for (event, span) in parser.into_offset_iter() {
-        let span = span.start + body_start..span.end + body_start;
+    let mut definition_spans = std::collections::HashMap::new();
+    let mut events = parser.into_offset_iter();
+    while let Some((event, span)) = events.next() {
+        let mut span = span.start + body_start..span.end + body_start;
         if matches!(event, Event::End(_)) {
             if let Some(id) = stack.pop() {
                 nodes[id].subtree_end = nodes.len();
@@ -60,6 +62,17 @@ pub(super) fn parse_body(source: &str, body_start: usize) -> Document<'_> {
             _ => unreachable!("event from a disabled extension"),
         };
         let id = nodes.len();
+        if let NodeKind::Link(link) | NodeKind::Image(link) = &kind
+            && !link.label.is_empty()
+            && let Some(definition) = events.reference_definitions().get(&link.label)
+        {
+            // pulldown-cmark ends collapsed ranges at the label's closing bracket.
+            if link.kind == LinkKind::Collapsed && source[span.end..].starts_with("[]") {
+                span.end += 2;
+            }
+            let span = &definition.span;
+            definition_spans.insert(id, span.start + body_start..span.end + body_start);
+        }
         nodes.push(Node {
             kind,
             span,
@@ -79,6 +92,7 @@ pub(super) fn parse_body(source: &str, body_start: usize) -> Document<'_> {
         decoded: None,
         nodes,
         definitions,
+        definition_spans,
         line_index: SourceIndex::default(),
     }
 }

@@ -51,6 +51,13 @@ Enter the skill name and its example request together.
 | `$omnicaliber-policy-audit` | Rank instructions by risk and identify those that are easy to check without changing files.                   |
 | `$omnicaliber-regression`   | Record a regression test for this finding and a similar example that should pass.                             |
 
+To test a policy across files, try this request.
+
+> $omnicaliber-regression Check whether our guide and stylesheet agree on
+> each documented color. Plan edits before running the rule. Include two
+> variables with the same value. Show which tests fail if we compare values
+> alone and return the test patch.
+
 The calibration helper needs Python 3.10 or newer.
 Use CLI 0.21.0 or later for [glossary batching](/how-to/configure-rules/#limit-a-glossary-check-to-specific-terms).
 

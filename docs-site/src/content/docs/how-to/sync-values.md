@@ -152,7 +152,20 @@ checking either file reports the missing `beta`. The pattern reads the raw text,
 Names match exactly by default. Set `"case_sensitive": false` beside
 `"relation": "equal"` to match `GET` with `get`. This ignores ASCII case
 in every tuple component. See the [side-by-side comparisons](https://github.com/omnicaliber/omnicaliber/blob/main/examples/name-sets/README.md#choose-case-sensitivity-per-comparison)
-and the [worker for case-sensitive route paths](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#normalize-framework-methods).
+for examples.
+
+<!-- TODO(release:0.25.0): Verify per-capture case settings and digit prefixes. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+Use `"case_sensitive": [false, true]` for a method followed by a case-sensitive path.
+Give one Boolean per capture. Both sides and their exceptions use the same order.
+
+Use `"file": "adr/[0-9]*.md"` to skip the index. Each `[0-9]` requires one leading digit.
+
+When several checks need the same parser, [publish a semantic view](/how-to/python-rule/#share-a-semantic-view).
+Check whether a built-in rule already accepts that view before writing a consumer.
+For example, the [glossary plugin](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/glossary-policy.json) supplies `omnicaliber/glossary@1` to the built-in terminology rule.
+The name rule reads files directly. Use a file-set worker to compare [parsed operations](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#share-route-evidence-across-languages).
 
 The quickstart's `allow_extra` list gives a reason for `--demo`.
 Run this command from the repository root to see the reason.

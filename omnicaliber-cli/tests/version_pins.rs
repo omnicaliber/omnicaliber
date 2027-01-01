@@ -684,7 +684,7 @@ fn shared_project_error_keeps_every_failed_workflow_input() {
     let source = dir.path().join(".nvmrc");
     for (format, cause) in [
         ("text", "cannot read project version"),
-        ("json", "expected one exact X.Y.Z version"),
+        ("json", "expected one X, X.Y or X.Y.Z version"),
     ] {
         if format == "json" {
             fs::write(&source, "v24.12.0").unwrap();
@@ -914,7 +914,7 @@ fn workflow_requirements_count_actions_across_files_and_check_each_step() {
     );
     let reference = source.replace("node-version: 24.12.0", "node-version-file: .nvmrc");
     check(&reference, 0);
-    check(&reference.replace(".nvmrc", ".wrong"), 2);
+    check(&reference.replace(".nvmrc", ".wrong"), 1);
     let both = reference.replace(".nvmrc}", ".nvmrc, node-version: 20.0.0}");
     check(&both, 1);
     for inputs in ["", "    with: {cache: npm}\n"] {
@@ -1015,4 +1015,166 @@ fn yaml_override_keeps_distinct_spans_and_line_scoped_exceptions() {
     assert_ne!(findings[0]["fragments"], findings[1]["fragments"]);
     fs::write(&path, format!("# omnicaliber-disable-next-line omnicaliber/workflow-pins: Both jobs target the older runtime\n{source}")).unwrap();
     check_yaml(0);
+}
+
+#[test]
+fn workflow_literals_may_narrow_the_project_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = json!([{"action":"actions/setup-node","input":"node-version","file":".nvmrc"}]);
+    for (project, actual, code) in [
+        ("24", "24", 0),
+        ("24", "24.12.0", 0),
+        ("24.12.0", "24", 1),
+        ("24.12", "24.13.0", 1),
+        ("24.12", "24.12.0", 0),
+        ("24", "'25'", 1),
+        ("24", "'240'", 1),
+        ("24.12.0", "24.12.1", 1),
+        ("24", "24.10", 2),
+        ("24", "'024'", 2),
+        ("24", "'24.x'", 2),
+        ("24", "latest", 2),
+        ("24", "'24.1.2.3'", 2),
+    ] {
+        fs::write(dir.path().join(".nvmrc"), project).unwrap();
+        fs::write(
+            dir.path().join("ci.yml"),
+            format!("steps: [{{uses: actions/setup-node@v4, with: {{node-version: {actual}}}}}]"),
+        )
+        .unwrap();
+        check_pins(&dir, &pin, &["ci.yml"], "json", code);
+    }
+}
+
+#[test]
+fn setup_actions_can_require_the_shared_file() {
+    let dir = tempfile::tempdir().unwrap();
+    for (runtime, file, version) in [
+        ("node", ".nvmrc", "24"),
+        ("python", ".python-version", "3.14"),
+    ] {
+        let action = format!("actions/setup-{runtime}");
+        let literal = format!("{runtime}-version");
+        let reference = format!("{literal}-file");
+        fs::write(dir.path().join(file), version).unwrap();
+        for (input, fields, code) in [
+            (&literal, format!("{reference}: {file}"), 0),
+            (
+                &literal,
+                format!("{literal}: '{version}', {reference}: {file}"),
+                0,
+            ),
+            (&literal, format!("{literal}: '20', {reference}: {file}"), 1),
+            (&reference, format!("{reference}: {file}"), 0),
+            (&reference, format!("{reference}: .other"), 1),
+            (&reference, format!("{literal}: '{version}'"), 1),
+            (
+                &reference,
+                format!("{literal}: '{version}', {reference}: {file}"),
+                1,
+            ),
+            (
+                &reference,
+                format!("{reference}: '${{{{ inputs.file }}}}'"),
+                2,
+            ),
+            (
+                &reference,
+                format!("{reference}: {file}, {}: {file}", reference.to_uppercase()),
+                2,
+            ),
+            (&reference, "cache: npm".to_owned(), 2),
+        ] {
+            let pins = json!([{"action":action,"input":input,"file":file}]);
+            fs::write(
+                dir.path().join("ci.yml"),
+                format!("steps: [{{uses: {action}@v6, with: {{{fields}}}}}]"),
+            )
+            .unwrap();
+            let out = check_pins(&dir, &pins, &["ci.yml"], "json", code);
+            if code == 1 && input == &reference {
+                assert!(
+                    String::from_utf8(out.stdout)
+                        .unwrap()
+                        .contains(&format!("Use only {reference}: {file}"))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn python_precision_and_independent_jobs_survive_incomplete_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = "omnicaliber/workflow-pins";
+    let config = common::only(json!({"rules":{(id):{"enabled":true,"options":{"pins":[{
+        "action":"actions/setup-python","input":"python-version","file":".python-version"
+    }]}}}}));
+    fs::write(dir.path().join(".python-version"), "3.10").unwrap();
+    fs::write(
+        dir.path().join("ci.yml"),
+        r"jobs:
+  ok:
+    steps: [{uses: actions/setup-python@v6, with: {python-version: '3.10'}}]
+  drift:
+    steps: [{uses: actions/setup-python@v6, with: {python-version: '3.1'}}]
+  ambiguous:
+    steps: [{uses: actions/setup-python@v6, with: {python-version: 3.10}}]
+",
+    )
+    .unwrap();
+    let report = run_config(&dir, &["ci.yml"], &config, &["--rule-coverage"], 2);
+    assert_eq!(
+        report["rule_coverage"][id]["target_selections"][0]["selected"],
+        3
+    );
+    let file = &report["artifacts"][0];
+    assert_eq!(file["findings"].as_array().unwrap().len(), 1);
+    assert!(
+        file["findings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Use '3.10'")
+    );
+    assert_eq!(file["failures"][0]["location"]["line"], 7);
+}
+
+#[test]
+fn a_file_expression_cannot_match_a_literal_checkout_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = "${{ inputs.file }}";
+    fs::write(dir.path().join(path), "24").unwrap();
+    fs::write(
+        dir.path().join("ci.yml"),
+        format!("steps: [{{uses: actions/setup-node@v6, with: {{node-version-file: '{path}'}}}}]"),
+    )
+    .unwrap();
+    let pins = json!([{"action":"actions/setup-node","input":"node-version-file","file":path}]);
+    let out = check_pins(&dir, &pins, &["ci.yml"], "json", 2);
+    assert!(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .contains("needs a literal path")
+    );
+}
+
+#[test]
+fn custom_actions_require_identical_numeric_declarations() {
+    let dir = tempfile::tempdir().unwrap();
+    let pins = json!([{"action":"example/setup","input":"version","file":"runtime.txt"}]);
+    for (project, actual, code) in [
+        ("2026", "2026", 0),
+        ("2026", "2026.4", 1),
+        ("2026.4", "2026.4", 0),
+        ("2026.04", "2026.04", 2),
+        ("2026", "2026-04", 2),
+    ] {
+        fs::write(dir.path().join("runtime.txt"), project).unwrap();
+        fs::write(
+            dir.path().join("ci.yml"),
+            format!("steps: [{{uses: example/setup@v1, with: {{version: '{actual}'}}}}]"),
+        )
+        .unwrap();
+        check_pins(&dir, &pins, &["ci.yml"], "json", code);
+    }
 }

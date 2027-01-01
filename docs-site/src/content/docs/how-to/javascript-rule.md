@@ -272,6 +272,24 @@ Both positions count UTF-16 code units in `document.source`.
 For a file-set rule, put the same requirements on the set.
 Read `member.markdownTree` when you collect facts.
 
+### Read Markdown destinations
+
+<!-- TODO(release:0.25.0): Breaking change. Verify Markdown node fields in the JavaScript worker. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+
+For links and images, read `node.destination` and `node.linkKind` in the same loop.
+For example, `[page](a&amp;b)` gives `a&b` and `inline`.
+Use `start` and `end` for the whole use.
+References also supply `node.definitionSpan`, a pair of UTF-16 code units offsets covering the first matching definition.
+The parser never checks whether the target exists.
+
+Collapsed references like `[page][]` now include the trailing `[]` in the range.
+Remove any adjustment that added those two characters.
+If you construct Markdown nodes yourself, supply the new fields alongside the existing location and parent.
+Update strict message validators from the protocol schema.
+Check that `[page]` followed by a blank line and `[page]: a` yields destination `a`.
+
 ## Convert a regex match to bytes
 
 If you build a protocol message yourself, use `LocatedText` on the exact string

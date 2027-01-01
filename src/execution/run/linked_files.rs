@@ -277,9 +277,9 @@ impl Checkout {
         }
         let root = self.root()?;
         let (dir, leaf) = pattern.rsplit_once('/').unwrap_or(("", pattern));
-        let Some(suffix) = leaf.strip_prefix('*') else {
+        if !leaf.trim_start_matches("[0-9]").starts_with('*') {
             return Ok(vec![pattern.to_owned()]);
-        };
+        }
         let parent = root.join(dir);
         self.log.note(&parent);
         self.log.note_below(root, dir);
@@ -287,7 +287,7 @@ impl Checkout {
         let mut matched = std::collections::BTreeSet::new();
         let mut consider = |name: &std::ffi::OsStr| -> Result<(), String> {
             let name = name.to_str().ok_or("non-UTF-8 name in directory")?;
-            if name.ends_with(suffix) && !name.starts_with('.') {
+            if crate::execution::linked_source::matches_member(leaf, name) {
                 if name.contains(['\\', ':']) {
                     return Err(format!("invalid file name {name}"));
                 }

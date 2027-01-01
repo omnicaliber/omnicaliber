@@ -16,6 +16,7 @@ use std::{
 #[derive(clap::Args)]
 pub(super) struct Options {
     /// Write dependency evidence to a new FILE. Use a .json suffix for JSON.
+    /// Conflicts with --watch, --plan.
     #[arg(long = "dependency-report", value_name = "FILE", conflicts_with_all = ["enabled", "plan"])]
     pub(super) report: Option<PathBuf>,
     /// Show only this exact rule ID in the dependency report.

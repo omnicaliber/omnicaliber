@@ -24,6 +24,9 @@ class MarkdownNode:
     end: int
     parent: int | None
     level: int | None
+    destination: str | None
+    link_kind: str | None
+    definition_span: tuple[int, int] | None
 
 
 @dataclass(frozen=True)
@@ -217,6 +220,7 @@ class Document(_TargetCount, _Dependencies):
                     raise ValueError("expected a Markdown document root")
             elif type(parent) is not int or not 0 <= parent < len(nodes):
                 raise ValueError("invalid Markdown parent")
+            definition = item.get("definition_span")
             nodes.append(
                 MarkdownNode(
                     item["kind"],
@@ -224,6 +228,11 @@ class Document(_TargetCount, _Dependencies):
                     index(span["end"]),
                     parent,
                     item.get("level"),
+                    item.get("destination"),
+                    item.get("link_kind"),
+                    (index(definition["start"]), index(definition["end"]))
+                    if definition is not None
+                    else None,
                 )
             )
         if not nodes:

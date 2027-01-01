@@ -415,6 +415,7 @@ struct Evaluation<'a> {
     withheld: usize,
     suppressed: usize,
     worker_targets: Option<u32>,
+    examined_files: BTreeSet<String>,
     rule: &'a FileSetRule,
     /// The result of each member by set, in member order.
     sets: BTreeMap<&'a str, Vec<Option<MemberResult>>>,
@@ -686,6 +687,7 @@ impl Host {
                 withheld: 0,
                 suppressed: 0,
                 worker_targets: None,
+                examined_files: BTreeSet::new(),
                 rule,
                 sets: rule
                     .sets
@@ -1094,6 +1096,11 @@ impl Host {
                 Ok(comparison) => {
                     evaluation.comparison = Some(comparison_evidence(&comparison));
                     evaluation.worker_targets = comparison.targets_examined;
+                    evaluation.record_examined_files(
+                        comparison.examined_files,
+                        options,
+                        &mut failures,
+                    );
                     let mut reported = HashSet::new();
                     let mut withholding = HashSet::new();
                     for (index, compared) in comparison.findings.into_iter().enumerate() {
@@ -1475,6 +1482,7 @@ impl Host {
             suppressed: evaluation.suppressed,
             withheld: evaluation.withheld,
             worker_targets: evaluation.worker_targets,
+            examined_files: evaluation.examined_files,
             rule: rule.id.clone(),
             sets: rule
                 .sets
@@ -1537,6 +1545,29 @@ impl Host {
 }
 
 impl Evaluation<'_> {
+    fn record_examined_files(
+        &mut self,
+        mut paths: BTreeSet<String>,
+        options: &FileSetOptions<'_>,
+        failures: &mut Vec<String>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        if self.worker_targets.unwrap_or_default() == 0 {
+            failures.push("examined_files requires positive targets_examined".into());
+        }
+        for member in self.rule.sets.values().flat_map(|set| &set.members) {
+            if paths.remove(&member.path) {
+                self.examined_files
+                    .insert((options.display)(&member.absolute));
+            }
+        }
+        if let Some(unknown) = paths.first() {
+            failures.push(format!("examined_files names unknown member {unknown:?}"));
+        }
+    }
+
     /// Resolve the files and facts that a finding names.
     fn place(&self, finding: protocol::SetFinding) -> Result<Pending, String> {
         let primary = match finding.primary {

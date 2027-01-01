@@ -143,8 +143,11 @@ The review comments are only on lines that the pull request adds. The job summar
 gives the findings in all the files that the CLI checked. If the summary becomes
 too large, it gives the number of findings that it does not show.
 
-An error finding in a line that did not change also fails the job. To accept the
-findings that are in your files at this time, use a baseline:
+## Block new findings while you correct existing files
+
+An error finding on an unchanged line also fails the job.
+Use a baseline to record the existing findings.
+This lets you block new errors while you correct the old ones.
 
 1. Write the baseline. Use the same paths as the workflow:
 
@@ -155,6 +158,30 @@ findings that are in your files at this time, use a baseline:
 2. Add `--baseline baseline.json` to the `omnicaliber` command in the workflow.
 
 3. Commit `baseline.json` and the workflow file.
+
+After each set of corrections, [compare the baselines](/reference/command-line/#check-a-baseline-after-an-upgrade).
+Remove the entries for the errors that you corrected.
+This procedure is a ratchet. If an error returns, the job fails again.
+A baseline entry gives no evidence that a reviewer approved an exception.
+
+## Record an intentional exception
+
+If possible, put a [suppression comment](/reference/configuration/#suppression-comments) next to the affected code.
+A maintainer can read the reason and the code together.
+For example, keep the original punctuation in a quotation.
+
+Use a separate approval when you must identify the reviewer.
+You can also use this method for an image or a blog post that cannot contain a comment.
+In the [source repository](https://github.com/omnicaliber/omnicaliber), see `scripts/approvals/README.md` and `examples/docs/approvals/`.
+
+1. Check the finding and its evidence.
+2. Record the reviewer, reason, time and review reference in `reviews.json`.
+3. Verify the name against the review history before you accept the file.
+4. Use a trusted copy of the file for the check.
+
+The approval script runs a separate check.
+With `--require`, a baseline entry alone cannot let the finding pass.
+A baseline update leaves the review record unchanged.
 
 ## Require a complete file search
 

@@ -672,12 +672,14 @@ impl<'a> Tree<'a> {
     }
 
     fn finish(mut self, front_matter: Option<super::FrontMatter>) -> Document<'a> {
+        let mut definition_spans = std::collections::HashMap::new();
         for (id, identifier) in self.references {
             let target = self.targets.get(&identifier);
             if let (Some(index), NodeKind::Link(link) | NodeKind::Image(link)) =
                 (target, &mut self.nodes[id].kind)
             {
                 let definition = &self.definitions[*index];
+                definition_spans.insert(id, definition.span.clone());
                 link.destination.clone_from(&definition.destination);
                 link.title = definition.title.clone().unwrap_or_default();
             }
@@ -690,6 +692,7 @@ impl<'a> Tree<'a> {
             decoded: None,
             nodes: self.nodes,
             definitions: self.definitions,
+            definition_spans,
             line_index: SourceIndex::default(),
         }
     }

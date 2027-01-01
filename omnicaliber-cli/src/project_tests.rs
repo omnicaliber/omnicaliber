@@ -12,7 +12,10 @@ use omnicaliber_core::{
         validate_fixture, validate_path,
     },
 };
-use omnicaliber_core::{execution::run_results::Completion, reporting::escape_line};
+use omnicaliber_core::{
+    execution::run_results::{Completion, FileSetRecord},
+    reporting::escape_line,
+};
 use serde::Deserialize;
 use std::path::Path;
 use std::{
@@ -29,7 +32,10 @@ struct Suite {
     cases: Vec<Case>,
 }
 
+const NAME_SETS: &str = "omnicaliber/name-sets";
+
 pub(super) struct Policy<'a> {
+    config: super::Config,
     root: PathBuf,
     pub(super) workers: SuiteWorkers<'a>,
     pub(super) providers: model_services::Providers,
@@ -41,8 +47,9 @@ impl<'a> Policy<'a> {
         let root = root
             .canonicalize()
             .map_err(|e| format!("{}: {e}", root.display()))?;
-        let (host, providers) = super::compile_policy(config, &root)?;
+        let (host, providers) = super::compile_policy(config.clone(), &root)?;
         Ok(Self {
+            config,
             root,
             workers: SuiteWorkers::new(host, ids)?,
             providers,
@@ -52,7 +59,7 @@ impl<'a> Policy<'a> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Case {
+pub(super) struct Case {
     name: String,
     #[serde(default, deserialize_with = "present")]
     path: Option<PathBuf>,
@@ -65,7 +72,9 @@ struct Case {
     #[serde(default, deserialize_with = "present")]
     files: Option<Vec<InlineFile>>,
     #[serde(default, deserialize_with = "case_rules")]
-    rules: Option<Vec<String>>,
+    pub(super) rules: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "present")]
+    comparison: Option<String>,
     #[serde(default)]
     expect: Vec<Expectation>,
     #[serde(default, deserialize_with = "case_stops")]
@@ -90,11 +99,15 @@ struct Expectation {
     out_of_scope: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     filtered: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    clean_comparison: Option<bool>,
 }
 
 #[derive(Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
 struct Level {
+    #[serde(default, deserialize_with = "present")]
+    path: Option<PathBuf>,
     line: usize,
     severity: Severity,
 }
@@ -106,19 +119,34 @@ fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
 }
 
 fn case_stops<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<ExpectedStop>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Stops {
-        One(ExpectedStop),
-        Many(Vec<ExpectedStop>),
+    use serde::de::{Error, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer};
+
+    struct Stops;
+
+    impl<'de> Visitor<'de> for Stops {
+        type Value = Vec<ExpectedStop>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a stop object or a nonempty array of stop objects")
+        }
+
+        fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+            ExpectedStop::deserialize(MapAccessDeserializer::new(map)).map(|stop| vec![stop])
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut stops = Vec::new();
+            while let Some(stop) = seq.next_element()? {
+                stops.push(stop);
+            }
+            if stops.is_empty() {
+                return Err(A::Error::custom("stop requires at least one assertion"));
+            }
+            Ok(stops)
+        }
     }
-    match Stops::deserialize(d)? {
-        Stops::One(stop) => Ok(vec![stop]),
-        Stops::Many(stops) if stops.is_empty() => Err(serde::de::Error::custom(
-            "stop requires at least one assertion",
-        )),
-        Stops::Many(stops) => Ok(stops),
-    }
+
+    d.deserialize_any(Stops)
 }
 
 fn case_rules<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
@@ -132,7 +160,10 @@ fn case_rules<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<Strin
 fn levels(items: &[Level]) -> String {
     items
         .iter()
-        .map(|f| format!("line {} {}", f.line, f.severity))
+        .map(|f| match &f.path {
+            Some(path) => format!("{}:{} {}", path.display(), f.line, f.severity),
+            None => format!("line {} {}", f.line, f.severity),
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -193,12 +224,83 @@ fn target_coverage<'a>(
     Ok(())
 }
 
+fn member_coverage(set: &FileSetRecord, target: &Path, enabled: bool) -> Result<(), &'static str> {
+    if !set
+        .sets
+        .values()
+        .flat_map(|group| &group.members)
+        .any(|member| Path::new(&member.path) == target)
+    {
+        return Err("path is not a member of this comparison");
+    }
+    if !enabled {
+        return Err("file-set rule is not enabled on this member");
+    }
+    if set.worker_targets.unwrap_or_default() == 0 {
+        return Err("report positive targets_examined during compare");
+    }
+    if !set
+        .examined_files
+        .iter()
+        .any(|file| Path::new(file) == target)
+    {
+        return Err(
+            "comparison did not confirm this member. Report examined_files with sets.report_targets(count, files=[member]) or use clean_comparison: true without a path for the whole comparison",
+        );
+    }
+    Ok(())
+}
+
+fn comparison_failure(
+    report: &RunReport,
+    comparison: Option<&FileSetRecord>,
+    rule: &str,
+    label: &str,
+) -> Option<String> {
+    let problem = match comparison {
+        Some(set) if !set.failures.is_empty() => {
+            let detail = with_findings(format!("{rule}: comparison did not finish"), report, rule);
+            eprintln!("UNASSESSED {label}: {}", escape_line(&detail));
+            return None;
+        }
+        None => Some("no file-set comparison ran"),
+        Some(set) if set.worker_targets.unwrap_or_default() == 0 => {
+            Some("report positive targets_examined during compare")
+        }
+        Some(set) if set.suppressed > 0 || set.withheld > 0 => {
+            Some("comparison suppressed or withheld findings")
+        }
+        Some(_)
+            if report
+                .artifacts()
+                .iter()
+                .any(|file| file.findings().iter().any(|f| f.rule_id.as_str() == rule)) =>
+        {
+            Some("comparison reported findings")
+        }
+        Some(_) => None,
+    }?;
+    Some(with_findings(
+        format!("{rule}: expected clean comparison, {problem}"),
+        report,
+        rule,
+    ))
+}
+
 fn finding_levels(
+    target: &Path,
     findings: &[&omnicaliber_core::execution::run_results::Diagnostic],
 ) -> Vec<Level> {
     let mut actual: Vec<_> = findings
         .iter()
         .map(|finding| Level {
+            path: finding
+                .primary()
+                .path
+                .as_deref()
+                .map(Path::new)
+                .filter(|path| *path != target)
+                .map(Path::to_owned),
             line: finding.primary().line,
             severity: finding.severity(),
         })
@@ -207,25 +309,25 @@ fn finding_levels(
     actual
 }
 
-fn with_findings(
-    mut summary: String,
-    findings: &[&omnicaliber_core::execution::run_results::Diagnostic],
-) -> String {
+fn with_findings(mut summary: String, report: &RunReport, rule: &str) -> String {
     use std::fmt::Write;
-    for finding in findings {
-        let primary = finding.primary();
-        let location = primary
-            .path
-            .as_deref()
-            .map_or_else(|| "line ".to_owned(), |path| format!("{path}:"));
-        let _ = write!(
-            summary,
-            "; {location}{}:{} {}: {}",
-            primary.line,
-            primary.column,
-            finding.severity(),
-            finding.message
-        );
+    for file in report.artifacts() {
+        for finding in file
+            .findings()
+            .iter()
+            .filter(|f| f.rule_id.as_str() == rule)
+        {
+            let primary = finding.primary();
+            let location = primary.path.as_deref().unwrap_or(file.path());
+            let _ = write!(
+                summary,
+                "; {location}:{}:{} {}: {}",
+                primary.line,
+                primary.column,
+                finding.severity(),
+                finding.message
+            );
+        }
     }
     summary
 }
@@ -233,14 +335,13 @@ fn with_findings(
 fn clean_failure(
     rule: &str,
     blank: bool,
-    checked: bool,
-    reason: &str,
+    coverage: Result<(), &str>,
     candidates: Option<&Candidates>,
 ) -> Option<String> {
     if blank {
         return Some("empty fixture".into());
     }
-    if !checked {
+    if let Err(reason) = coverage {
         return Some(format!("no confirmed targets ({reason})"));
     }
     if candidates.is_none()
@@ -265,7 +366,7 @@ fn clean_failure(
 
 #[test]
 fn completed_sentence_rules_need_selection_evidence() {
-    let missing = |rule| clean_failure(rule, false, true, "", None);
+    let missing = |rule| clean_failure(rule, false, Ok(()), None);
     for rule in [
         "omnicaliber/unslop-decision-model",
         "omnicaliber/ubiquitous-language-decision-model",
@@ -279,6 +380,38 @@ fn completed_sentence_rules_need_selection_evidence() {
 }
 
 impl Expectation {
+    fn finding_mismatch(&self, actual: &[Level]) -> Option<String> {
+        if let Some(expected) = &self.findings {
+            return (actual != expected).then(|| {
+                format!(
+                    "expected [{}], actual [{}]",
+                    levels(expected),
+                    levels(actual)
+                )
+            });
+        }
+        let lines = self.lines.as_ref()?;
+        if actual.iter().any(|f| f.path.is_some()) {
+            return Some(format!(
+                "expected lines {lines:?}, actual [{}]. Use findings with path for peer locations",
+                levels(actual)
+            ));
+        }
+        let local: Vec<_> = actual.iter().map(|f| f.line).collect();
+        (&local != lines).then(|| format!("expected lines {lines:?}, actual {local:?}"))
+    }
+
+    fn is_comparison_only(&self) -> bool {
+        self.clean_comparison == Some(true)
+            && self.path.is_none()
+            && self.lines.is_none()
+            && self.findings.is_none()
+            && self.disabled.is_none()
+            && self.filtered.is_none()
+            && self.out_of_scope.is_none()
+            && self.score_threshold.is_none()
+    }
+
     fn scope_hint(&self, state: RuleScope) -> &'static str {
         if self.out_of_scope.is_some() && state == RuleScope::Disabled {
             r#". Configuration disables this rule. Replace "out_of_scope": true with "disabled": true to assert the exemption."#
@@ -289,6 +422,66 @@ impl Expectation {
 }
 
 impl Case {
+    pub(super) fn case_host(&self, policy: &Policy<'_>) -> Result<super::Host, String> {
+        use omnicaliber_core::execution::{
+            linked_source::matches_member, run::linked_files::Checkout,
+        };
+
+        let host = policy.workers.case_host()?;
+        let Some(id) = &self.comparison else {
+            return Ok(host);
+        };
+        let scoped = host.configuration();
+        let mut matches = scoped
+            .rule_option_sources(NAME_SETS)
+            .flat_map(|(source, options)| {
+                options["comparisons"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|pair| pair["id"].as_str() == Some(id.as_str()))
+                    .map(move |pair| (source, pair))
+            });
+        let Some((source, pair)) = matches.next() else {
+            return Err(format!("unknown comparison {id:?}"));
+        };
+        if matches.next().is_some() {
+            return Err(format!("ambiguous comparison {id:?}"));
+        }
+        let checkout = Checkout::new(policy.root.clone());
+        for target in self.targets() {
+            let path = policy.root.join(target);
+            let relative = path
+                .strip_prefix(checkout.root()?)
+                .map_err(|e| e.to_string())?;
+            let member = ["left", "right"].iter().any(|side| {
+                pair[*side]["file"].as_str().is_some_and(|pattern| {
+                    matches_member(pattern, &relative.to_string_lossy().replace('\\', "/"))
+                })
+            });
+            if !member || !scoped.uses_rule_options(&path, NAME_SETS, source)? {
+                return Err(format!(
+                    "comparison {id:?} does not apply to {}",
+                    target.display()
+                ));
+            }
+        }
+        let mut config = policy.config.clone();
+        let options = match source {
+            Some(index) => config.overrides[index]
+                .rules
+                .get_mut(NAME_SETS)
+                .and_then(|r| r.options.as_mut()),
+            None => config
+                .rules
+                .get_mut(NAME_SETS)
+                .and_then(|r| r.options.as_mut()),
+        }
+        .ok_or_else(|| format!("missing options for comparison {id:?}"))?;
+        options["comparisons"] = serde_json::json!([pair]);
+        super::compile_policy(config, &policy.root).map(|(host, _)| host)
+    }
+
     fn targets(&self) -> &[PathBuf] {
         self.check.as_deref().unwrap_or(self.path.as_slice())
     }
@@ -310,6 +503,14 @@ impl Case {
     }
 
     fn validate_selection(&self) -> Result<(), String> {
+        if let Some(id) = &self.comparison
+            && (id.trim().is_empty()
+                || !matches!(self.rules.as_deref(), Some([rule]) if rule == NAME_SETS))
+        {
+            return Err(format!(
+                "comparison requires a nonblank ID and rules containing only {NAME_SETS}"
+            ));
+        }
         if let Some(ids) = &self.rules {
             let mut unique = HashSet::new();
             if ids.is_empty() {
@@ -394,6 +595,16 @@ impl Case {
         self.validate_selection()?;
         let mut rules = HashSet::new();
         for assertion in &mut self.expect {
+            if assertion.clean_comparison.is_some() {
+                if !assertion.is_comparison_only()
+                    || assertion.rule.trim().is_empty()
+                    || self.stop.iter().any(|s| s.rule == assertion.rule)
+                    || !rules.insert((None, &assertion.rule))
+                {
+                    return Err("use clean_comparison: true once per rule without a path, stop or other assertion fields".into());
+                }
+                continue;
+            }
             let path = match (&assertion.path, targets) {
                 (Some(path), _) if targets.contains(path) => {
                     validate_path(path)?;
@@ -410,7 +621,7 @@ impl Case {
                     return Err("each expectation needs a path when checking multiple files".into());
                 }
             };
-            if assertion.rule.trim().is_empty() || !rules.insert((path, &assertion.rule)) {
+            if assertion.rule.trim().is_empty() || !rules.insert((Some(path), &assertion.rule)) {
                 return Err("each assertion needs a distinct rule per checked path".into());
             }
             if let Some(value) = assertion.score_threshold
@@ -444,6 +655,14 @@ impl Case {
                     }
                     if items.iter().any(|item| item.line == 0) {
                         return Err("line numbers start at 1".into());
+                    }
+                    for item in &mut *items {
+                        if let Some(primary) = &item.path {
+                            validate_path(primary)?;
+                            if primary == path {
+                                item.path = None;
+                            }
+                        }
                     }
                     items.sort_unstable();
                 }
@@ -522,7 +741,7 @@ impl Case {
             None,
             account,
             cache,
-            Some((&texts, policy, self.rules.as_deref().unwrap_or_default())),
+            Some((&texts, policy, self)),
         )
         .await?;
         let selections = models
@@ -534,7 +753,10 @@ impl Case {
             ..Evidence::default()
         };
         for assertion in &self.expect {
-            if assertion.disabled.is_some() || assertion.out_of_scope.is_some() {
+            if assertion.disabled.is_some()
+                || assertion.out_of_scope.is_some()
+                || assertion.lines.as_ref().is_some_and(Vec::is_empty)
+            {
                 let path = assertion.path.as_ref().unwrap_or(&self.targets()[0]);
                 evidence.scopes.insert(
                     (path.clone(), assertion.rule.clone()),
@@ -600,7 +822,17 @@ impl Case {
         matched_rules: &BTreeSet<String>,
     ) -> Vec<String> {
         let mut errors = Vec::new();
+        let mut detailed = HashSet::new();
         for assertion in &self.expect {
+            let rule = &assertion.rule;
+            let comparison = report
+                .file_sets()
+                .iter()
+                .find(|set| set.rule.as_str() == rule);
+            if assertion.clean_comparison.is_some() {
+                errors.extend(comparison_failure(report, comparison, rule, label));
+                continue;
+            }
             let target = assertion.path.as_ref().unwrap_or(&self.targets()[0]);
             let path = target.display();
             let key = (target.clone(), assertion.rule.clone());
@@ -611,14 +843,12 @@ impl Case {
                     message
                 }
             };
-            let rule = &assertion.rule;
             let mut findings = Vec::new();
-            let mut checked = false;
-            let mut unfinished = report
-                .file_sets()
-                .iter()
-                .any(|set| set.rule.as_str() == rule && !set.failures.is_empty());
-            let mut reason = "disabled or not selected";
+            let mut unfinished = comparison.is_some_and(|set| !set.failures.is_empty());
+            let mut coverage = comparison.map_or(Err("disabled or not selected"), |set| {
+                let enabled = matches!(evidence.scopes.get(&key), Some(Ok(RuleScope::Enabled)));
+                member_coverage(set, target, enabled)
+            });
             for file in report
                 .artifacts()
                 .iter()
@@ -630,28 +860,36 @@ impl Case {
                         .iter()
                         .filter(|f| f.rule_id.as_str() == rule),
                 );
-                match target_coverage(file, rule) {
-                    Ok(()) => checked = true,
-                    Err(detail) => reason = detail,
+                if comparison.is_none() && coverage.is_err() {
+                    coverage = target_coverage(file, rule);
                 }
             }
-            let actual = finding_levels(&findings);
-            let mismatch = |summary| with_findings(describe(summary), &findings);
-            if let Some(scope) = evidence.scopes.get(&key) {
+            let actual = finding_levels(target, &findings);
+            let mut mismatch = |summary| {
+                let summary = describe(summary);
+                if detailed.insert(rule) {
+                    with_findings(summary, report, rule)
+                } else {
+                    summary
+                }
+            };
+            if let Some(Err(error)) = evidence.scopes.get(&key) {
+                errors.push(error.clone());
+                continue;
+            }
+            if (assertion.disabled.is_some() || assertion.out_of_scope.is_some())
+                && let Some(Ok(state)) = evidence.scopes.get(&key)
+            {
                 let (expected, label) = if assertion.disabled.is_some() {
                     (RuleScope::Disabled, "disabled by configuration")
                 } else {
                     (RuleScope::OutOfScope, "out of scope")
                 };
-                match scope {
-                    Err(error) => errors.push(error.clone()),
-                    Ok(state) if *state != expected || !actual.is_empty() => {
-                        let hint = assertion.scope_hint(*state);
-                        errors.push(mismatch(format!(
-                            "{rule}: expected {label} for {path}{hint}"
-                        )));
-                    }
-                    Ok(_) => {}
+                if *state != expected || !actual.is_empty() {
+                    let hint = assertion.scope_hint(*state);
+                    errors.push(mismatch(format!(
+                        "{rule}: expected {label} for {path}{hint}"
+                    )));
                 }
                 continue;
             }
@@ -662,7 +900,7 @@ impl Case {
             }
             let candidates = evidence.candidates.get(&key);
             if assertion.filtered.is_some() {
-                if !checked
+                if coverage.is_err()
                     || !actual.is_empty()
                     || !candidates.is_some_and(|c| c.selected == 0 && c.excluded > 0)
                 {
@@ -672,26 +910,11 @@ impl Case {
                 }
                 continue;
             }
-            if let Some(expected) = &assertion.findings {
-                if &actual != expected {
-                    errors.push(mismatch(format!(
-                        "{rule}: expected [{}], actual [{}]",
-                        levels(expected),
-                        levels(&actual)
-                    )));
-                }
-                continue;
-            }
-            let actual: Vec<_> = actual.iter().map(|f| f.line).collect();
-            if let Some(lines) = &assertion.lines
-                && &actual != lines
-            {
-                errors.push(mismatch(format!(
-                    "{rule}: expected lines {lines:?}, actual {actual:?}"
-                )));
+            if let Some(problem) = assertion.finding_mismatch(&actual) {
+                errors.push(mismatch(format!("{rule}: {problem}")));
             } else if actual.is_empty()
                 && let Some(problem) =
-                    clean_failure(rule, blank.contains(target), checked, reason, candidates)
+                    clean_failure(rule, blank.contains(target), coverage, candidates)
             {
                 errors.push(describe(format!("{rule}: expected clean, {problem}")));
             }
@@ -702,8 +925,23 @@ impl Case {
 
 fn load_suite(path: &Path, selected: Option<&str>) -> Result<Suite, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let mut suite: Suite =
-        serde_json::from_slice(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut json = serde_json::Deserializer::from_slice(&bytes);
+    let mut suite: Suite = serde_path_to_error::deserialize(&mut json).map_err(|error| {
+        use serde_path_to_error::Segment;
+
+        let message = escape_line(&error.to_string());
+        let mut segments = error.path().iter();
+        if matches!(segments.next(), Some(Segment::Map { key }) if key == "cases")
+            && let Some(Segment::Seq { index }) = segments.next()
+            && let Ok(root) = serde_json::from_slice::<serde_json::Value>(&bytes)
+            && let Some(name) = root["cases"][*index]["name"].as_str()
+        {
+            return format!("{}: case {name:?}, {message}", path.display());
+        }
+        format!("{}: {message}", path.display())
+    })?;
+    json.end()
+        .map_err(|error| format!("{}: {error}", path.display()))?;
     if suite.cases.is_empty() {
         return Err(format!("{}: expected at least one case", path.display()));
     }

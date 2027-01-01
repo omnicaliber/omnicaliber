@@ -371,6 +371,24 @@ Both positions count Python characters in `document.source`.
 For a file-set rule, put the same requirements on the set.
 Read `member.markdown_tree` when you collect facts.
 
+### Read Markdown destinations
+
+<!-- TODO(release:0.25.0): Breaking change. Verify Markdown node fields in the Python worker. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+
+For links and images, read `node.destination` and `node.link_kind` in the same loop.
+For example, `[page](a&amp;b)` gives `a&b` and `inline`.
+Use `start` and `end` for the whole use.
+References also supply `node.definition_span`, a pair of Python characters offsets covering the first matching definition.
+The parser never checks whether the target exists.
+
+Collapsed references like `[page][]` now include the trailing `[]` in the range.
+Remove any adjustment that added those two characters.
+If you construct Markdown nodes yourself, supply the new fields alongside the existing location and parent.
+Update strict message validators from the protocol schema.
+Check that `[page]` followed by a blank line and `[page]: a` yields destination `a`.
+
 ## Report a Python call
 
 Python's abstract syntax tree (AST) gives a line number and a byte column for

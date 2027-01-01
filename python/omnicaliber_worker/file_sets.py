@@ -206,6 +206,7 @@ class CollectedSets(_TargetCount, _Dependencies, Mapping[str, CollectedSet]):
     def __init__(self, sets: Mapping[str, Mapping]) -> None:
         self._subject_dependencies: dict[str, dict] | None = None
         self._subjects: list[str] | None = None
+        self._examined_files: list[str] = []
         self._sets = {
             name: CollectedSet(
                 given["complete"],
@@ -213,6 +214,16 @@ class CollectedSets(_TargetCount, _Dependencies, Mapping[str, CollectedSet]):
             )
             for name, given in sets.items()
         }
+
+    def report_targets(
+        self, count: int, *, files: Iterable[CollectedFile] = ()
+    ) -> None:
+        """Count distinct targets and name the files where you checked them."""
+        paths = sorted({file.path for file in files})
+        if paths and count == 0:
+            raise ValueError("examined files require a positive target count")
+        super().report_targets(count)
+        self._examined_files = paths
 
     def report_subjects(
         self,
@@ -341,6 +352,8 @@ class FileSetRule:
             **sets._coverage(),
             **sets._declaration(),
         }
+        if sets._examined_files:
+            result["examined_files"] = sets._examined_files
         if sets._subjects is not None:
             result["subjects"] = sets._subjects
         if sets._subject_dependencies is not None:

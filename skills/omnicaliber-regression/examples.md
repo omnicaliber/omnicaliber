@@ -169,7 +169,10 @@ cat > suite.json <<'JSON'
         {"path": "README.md", "text": "APP_PORT"},
         {"path": "apps/server/src/config.ts", "text": "env.APP_PORT; env.APP_HOST;"}
       ],
-      "expect": [{"rule": "omnicaliber/name-sets", "lines": [1]}]
+      "expect": [{
+        "rule": "omnicaliber/name-sets",
+        "findings": [{"path": "apps/server/src/config.ts", "line": 1, "severity": "error"}]
+      }]
     },
     {
       "name": "allow exactly the documented settings",
@@ -196,3 +199,83 @@ temporarily expecting silence in a copy. The faulty policy checks only
 whether the server has every documented name. It misses `APP_HOST`, so
 only the first case should fail. If the reviewer allows private settings,
 ask which names qualify before adding an exception.
+
+## Check colors by name
+
+The design owner requires every documented variable to have the stated
+value in the theme. The guide permits extra variables and shared values.
+Here each name occurs once per file, with lowercase hex and one space
+after the colon. Other syntax and duplicate definitions need separate tests.
+
+Predict the results first. Changing only ink should flag the first guide
+line even though text still supplies the old value. Sharing the original
+value is legal. Changing halo is outside the agreement. Losing the theme
+leaves the comparison incomplete.
+
+Run in a fresh shell outside any checkout with a CLI built from main.
+Run each command even after the expected failures.
+
+```sh
+trial=$(mktemp -d) || exit 1
+cd "$trial" || exit 1
+cat > policy.json <<'JSON'
+{
+  "rules": {"omnicaliber/name-sets": {"options": {"comparisons": [{
+    "left": {"file": "guide.md", "select": {"pattern": "(--[a-z]+): (#[a-f0-9]+)"}, "require_match": true},
+    "relation": "subset",
+    "right": {"file": "theme.css", "select": {"pattern": "(--[a-z]+): (#[a-f0-9]+)"}, "require_match": true}
+  }]}}}
+}
+JSON
+cat > colors.json <<'JSON'
+{
+  "config": "policy.json",
+  "cases": [
+    {
+      "name": "two names can share a value",
+      "check": ["guide.md"],
+      "files": [
+        {"path": "guide.md", "text": "--ink: #111\n--text: #111"},
+        {"path": "theme.css", "text": ":root { --ink: #111; --text: #111; --halo: #aaa; }"}
+      ],
+      "expect": [{"rule": "omnicaliber/name-sets", "lines": []}]
+    },
+    {
+      "name": "text cannot supply ink",
+      "check": ["guide.md"],
+      "files": [
+        {"path": "guide.md", "text": "--ink: #111\n--text: #111"},
+        {"path": "theme.css", "text": ":root { --ink: #222; --text: #111; --halo: #aaa; }"}
+      ],
+      "expect": [{"rule": "omnicaliber/name-sets", "lines": [1]}]
+    },
+    {
+      "name": "halo is outside the guide",
+      "check": ["guide.md"],
+      "files": [
+        {"path": "guide.md", "text": "--ink: #111\n--text: #111"},
+        {"path": "theme.css", "text": ":root { --ink: #111; --text: #111; --halo: #bbb; }"}
+      ],
+      "expect": [{"rule": "omnicaliber/name-sets", "lines": []}]
+    }
+  ]
+}
+JSON
+omnicaliber test colors.json
+cp policy.json pairs.json
+sed 's/(--\[a-z\]+): //g' pairs.json > policy.json
+omnicaliber test colors.json --verbose
+cp pairs.json policy.json
+omnicaliber test colors.json
+sed '/"path": "guide.md"/s/,$//; /"path": "theme.css"/d' colors.json > missing.json
+omnicaliber test missing.json --case 'two names can share a value'
+omnicaliber test colors.json
+```
+
+Keep the suite fixed. Removing both name captures should fail only
+`text cannot supply ink` with expected line 1 and no actual finding
+(exit 1). The violation escaped even though the comparison ran.
+Restoring the pairs should pass all three. The missing fixture should
+name `theme.css` and leave the assertion unassessed (exit 2).
+Keep the paired configuration and complete suite. Discard the scratch
+copies after the final pass.

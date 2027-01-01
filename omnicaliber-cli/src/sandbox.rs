@@ -30,6 +30,7 @@ pub(crate) enum Command {
     Update(release::Selection),
     /// Verify pinned assets and prepare the offline cache.
     Fetch {
+        /// Use the exact versions in omnicaliber.plugins.lock.
         #[arg(long, required = true)]
         locked: bool,
         /// Directory with both assets and their attestation bundles.
@@ -41,6 +42,7 @@ pub(crate) enum Command {
     /// Run an unsigned local component against named fixtures.
     TestComponent {
         manifest: PathBuf,
+        /// Choose the output format for the report.
         #[arg(long, value_enum)]
         output_format: Option<crate::OutputFormat>,
         #[arg(required = true, last = true)]

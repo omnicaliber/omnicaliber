@@ -28,31 +28,36 @@ Bundled adr@1 has no digest. Approve executable plugins separately with plugin a
     Test {
         suite: PathBuf,
         /// List case names without loading the policy or reading fixtures.
+        /// Conflicts with --case, --budget.
         #[arg(long, conflicts_with_all = ["case", "budget"])]
         list: bool,
         /// Show completed and skipped rules for each case on stderr.
+        /// Conflicts with --list.
         #[arg(long, conflicts_with = "list")]
         verbose: bool,
         /// Run only the case with this exact name.
         #[arg(long)]
         case: Option<String>,
         /// Repeat each case with uncached decisions (1 to 100). Requires a USD limit.
+        /// Conflicts with --list.
         #[arg(long, requires = "budget", conflicts_with = "list", value_parser = clap::value_parser!(u8).range(1..=100))]
         fresh_trials: Option<u8>,
         /// Write individual labeled rounds and question scores as JSON on stdout.
         #[arg(long, requires = "fresh_trials")]
         trial_json: bool,
         /// Estimate selected cases and rounds without host model calls or assertions. Warn over budget.
+        /// Conflicts with --trial-json, --ledger-json, --list.
         #[arg(long, requires = "budget", conflicts_with_all = ["trial_json", "ledger_json", "list"])]
         plan: bool,
         /// Show selected cases, round estimates and budget limits without individual requests.
         #[arg(long, requires = "plan")]
         summary: bool,
         /// Write the execution ledger to stdout. Add --trial-json to include scores.
+        /// Conflicts with --list.
         #[arg(long, requires = "budget", conflicts_with = "list")]
         ledger_json: bool,
         /// Share a model budget across cases.
-        #[arg(long)]
+        #[arg(long, value_name = "FILE.json5")]
         budget: Option<PathBuf>,
     },
     /// Preview configured reference matches without validating targets.
@@ -88,10 +93,11 @@ pub(crate) enum ReferenceCommand {
     /// returns exit 2 and keeps available matches alongside errors.
     Preview {
         file: PathBuf,
-        #[arg(long)]
+        /// Read rule configuration from a JSON or JSON5 file.
+        #[arg(long, value_name = "FILE.json")]
         config: Option<PathBuf>,
         /// Override the project from the configuration.
-        #[arg(long)]
+        #[arg(long, value_name = "FILE.json")]
         project: Option<PathBuf>,
     },
 }
@@ -140,7 +146,8 @@ pub(crate) enum PluginCommand {
         /// Show values and source locations without digests or byte ranges.
         #[arg(long)]
         summary: bool,
-        #[arg(long)]
+        /// Read rule configuration from a JSON or JSON5 file.
+        #[arg(long, value_name = "FILE.json")]
         config: Option<PathBuf>,
     },
     /// Print declaration facts and UTF-8 byte ranges as JSON without running rules.
@@ -151,7 +158,7 @@ pub(crate) enum PluginCommand {
         /// Read this file directly, even if discovery excludes it.
         file: PathBuf,
         /// Select the declaration provider with this configuration file.
-        #[arg(long)]
+        #[arg(long, value_name = "FILE.json")]
         config: Option<PathBuf>,
     },
     /// Read one URL with a trusted command worker and print its result as JSON.
@@ -160,7 +167,7 @@ pub(crate) enum PluginCommand {
         #[arg(long)]
         enumerate: bool,
         /// Configuration that pins the worker.
-        #[arg(long)]
+        #[arg(long, value_name = "FILE.json")]
         config: PathBuf,
         /// Qualified plugin-id/export-name.
         fetcher: String,
@@ -171,7 +178,7 @@ pub(crate) enum PluginCommand {
     /// browser or a plugin.
     BrowserPlan {
         /// Configuration file that pins the plugins.
-        #[arg(long)]
+        #[arg(long, value_name = "FILE.json")]
         config: PathBuf,
         /// Plan only these enabled rules; repeat or separate IDs with commas.
         #[arg(long = "rule", value_name = "ID", value_delimiter = ',')]

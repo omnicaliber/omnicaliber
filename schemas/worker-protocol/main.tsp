@@ -197,6 +197,11 @@ model MarkdownNode {
   @minValue(1)
   @maxValue(6)
   level?: integer;
+  /** Decoded target on every link and image, including empty destinations. */
+  destination?: string;
+  /** Full source range of the effective reference definition. */
+  definition_span?: Span;
+  link_kind?: "inline" | "reference" | "collapsed" | "shortcut" | "autolink" | "email";
 }
 
 /**
@@ -517,6 +522,8 @@ model Compared {
   @minValue(0)
   @maxValue(4294967295)
   targets_examined?: integer;
+  /** Paths of members on which the comparison evaluated at least one target. */
+  examined_files?: string[];
   findings: SetFinding[];
 
   /** What the rule couldn't decide. The rule is incomplete, and its findings stay. */

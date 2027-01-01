@@ -81,6 +81,7 @@ pub(crate) struct Comparison {
     pub(crate) subject_dependencies: Option<BTreeMap<String, protocol::DependencyDeclaration>>,
     pub(crate) subjects: Option<Vec<String>>,
     pub(crate) targets_examined: Option<u32>,
+    pub(crate) examined_files: BTreeSet<String>,
     pub(crate) findings: Vec<Result<Compared, String>>,
     pub(crate) validation_errors: Vec<String>,
     pub(crate) errors: Vec<String>,
@@ -342,6 +343,8 @@ impl Host {
             .ok_or("invalid compare result: a findings array is required")?;
         let mut errors = Vec::new();
         let targets_examined = super::adapters::take_count(&mut result, &mut errors);
+        let examined_files =
+            evidence(&mut result, "examined_files", &mut errors).unwrap_or_default();
         let dependencies = evidence(&mut result, "dependencies", &mut errors);
         let subject_dependencies = evidence(&mut result, "subject_dependencies", &mut errors);
         let subjects = evidence(&mut result, "subjects", &mut errors);
@@ -370,6 +373,7 @@ impl Host {
             subject_dependencies,
             subjects,
             targets_examined,
+            examined_files,
             findings,
             validation_errors: errors,
             errors: rest.errors,

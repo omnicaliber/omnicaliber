@@ -551,11 +551,26 @@ reject unrelated workflows.
 Every matching step must supply the input under `with`, even when
 `require_match` is false. Report a missing declaration at `uses` and
 exit 2. A valid step cannot satisfy a second step's obligation.
-For [setup-node](https://github.com/actions/setup-node/blob/main/docs/advanced-usage.md),
-accept `node-version-file` in place of `node-version` when it names
-the configured single-version file exactly. Read and validate that file.
-Reject other paths, expressions and tool selectors for this alternative.
-Check both inputs when present so a file reference cannot hide a stale literal.
+For [setup-node](https://github.com/actions/setup-node/blob/main/docs/advanced-usage.md)
+and [setup-python](https://github.com/actions/setup-python/blob/main/docs/advanced-usage.md),
+the literal takes precedence over the file. Use the existing input name
+to say whether a job may choose a version itself.
+
+| Action                 | Version policy   | Require the file      | Project file      | Example contents |
+| ---------------------- | ---------------- | --------------------- | ----------------- | ---------------- |
+| `actions/setup-node`   | `node-version`   | `node-version-file`   | `.nvmrc`          | `24`             |
+| `actions/setup-python` | `python-version` | `python-version-file` | `.python-version` | `3.14`           |
+
+With the version input, check the literal and any explicit file reference.
+Accept a file alone. Checking both catches a stale path even if the action
+ignores it today. With the file input, flag even a matching literal because
+it overrides the file. A different concrete path also earns a `source`
+finding under either policy. Compare paths exactly and never open the
+alternative. Validate each reference to the configured single-version file.
+A tool row can supply a comparison value for a literal, but cannot stand
+in for a single-version file. Reject a file policy with `tool` and reject
+two policies for the same pair of inputs. Other actions have no inferred
+file input. A suffix alone cannot establish how an action reads a file.
 
 Like [zizmor](https://docs.zizmor.sh/audits/#unpinned-uses) and
 [GitHub's action policies](https://docs.github.com/en/organizations/managing-organization-settings/disabling-or-limiting-github-actions-for-your-organization),
@@ -590,18 +605,56 @@ The rule knows which read or version selection failed. Their study measured
 Haskell type errors and leaves open how quickly developers fix workflow pins
 with grouped diagnostics.
 
-Require an exact numeric `X.Y.Z` on both sides, without leading zeros
-in a component. Decode YAML quotes before comparing. Follow the focus on
-structured differences in [SelfStarter](https://www.usenix.org/conference/nsdi20/presentation/kakarla),
-but use the configured version instead of inferring outliers. Every job
-could be wrong. Set equality would also accept two conflicting versions
-if both sides contained both values.
+Read one to three decimal components without leading zeros. For the Node and Python inputs above, each omitted
+component can vary. The workflow must retain every component the project
+specifies, in order. Compare components so that `240` cannot satisfy `24`.
+
+| Project file | Workflow literal | Result                    |
+| ------------ | ---------------- | ------------------------- |
+| `24`         | `24`             | Pass                      |
+| `24`         | `24.12.0`        | Pass, narrower            |
+| `24.12.0`    | `24`             | Mismatch, broader         |
+| `24.12`      | `24.13.0`        | Mismatch, different minor |
+| `24`         | `25`             | Mismatch, different major |
+| `24.12.0`    | `24.12.1`        | Mismatch, different patch |
+| `3.10`       | `'3.10'`         | Pass                      |
+| `3.10`       | `3.10`           | Incomplete, YAML number   |
+
+Follow [npm partial versions](https://github.com/npm/node-semver#x-ranges-12x-1x-12-)
+for these numeric lines. [setup-python](https://github.com/actions/setup-python)
+also uses semver. [Python package equality](https://packaging.python.org/en/latest/specifications/version-specifiers/#version-matching)
+pads missing components with zeros and uses an explicit wildcard for prefix
+matching. Applying that convention here would turn `3.14` into a patch pin.
+[HCP Terraform](https://developer.hashicorp.com/terraform/cloud-docs/workspaces/settings)
+allows an exact version or a constraint for a workspace.
+[Renovate](https://docs.renovatebot.com/configuration-options/#allowedversions)
+filters candidate updates. Here the workflow itself can admit many releases.
+One shared candidate cannot prove containment. Identical spelling would
+reject a job testing one patch inside the permitted line and still allow a
+copy of the file's value to drift later. The file input covers that case
+without a separate switch or a range language.
+
+Decode YAML strings and accept bare decimal integers for majors. Reject
+floats because YAML can erase the last zero in `3.10`. Treat duplicate
+case variants of an input as ambiguous.
+[SelfStarter](https://www.usenix.org/conference/nsdi20/presentation/kakarla)
+identifies outliers in network configurations. Here every job could be
+wrong, so the configured file decides. An agent can help a maintainer choose the intended line
+and write cases. The check never infers intent or resolves a release.
+Action documentation cannot establish which versions a runner has available
+or how an arbitrary third-party action interprets partial versions.
+
+For other inputs require identical numeric declarations. A custom action
+can treat `2026` as one release, so accepting `2026.4` could hide drift.
+[Calendar versioning](https://calver.org/) also allows zero-padded months
+such as `26.04`. Leave those declarations incomplete. Removing zeros
+could change the release identifier.
 
 Like [actionlint](https://github.com/rhysd/actionlint/blob/main/docs/checks.md),
 distinguish expressions from literal inputs. Even a well-typed expression
 cannot establish the runtime version without its evaluation context.
 Report a failed check at each undecodable input, including expressions,
-ranges and non-string values. Keep findings for other inputs. A regex
+ranges and non-scalar values. Keep findings for other inputs. A regex
 capture alone would discard the evidence needed to report this failure.
 
 Report one error per mismatch at the YAML value and cite the project
@@ -1874,10 +1927,10 @@ comparison reports one error on the handler and none on the spec.
   each group runs once. Other members supply context only. Rule globs
   match the supplied inventory. Never expand a checked path as a glob
   or discover extra targets from a directory.
-- Give each expectation a checked `path` when several paths run. With one
+- Give each member expectation a checked `path` when several paths run. With one
   target the path is optional. Compare each rule once per checked path.
-  Use the report artifact for ownership and the primary fragment for
-  the line, even when it points into a context file. Check coverage,
+  The report artifact owns the check. Compare the primary path and line
+  together. An omitted primary path means the checked path. Check coverage,
   nonblank input and sentence selection separately for each target.
   Reject `stop` and `--fresh-trials` for multiple targets. A document stop
   has no checked path and trial summaries group by case and rule. Either
@@ -1960,9 +2013,11 @@ finding expectation.
 An empty `lines` array requires nonblank text, a completed check with no
 findings and [evidence of a target](cli.md#rule-coverage-for-one-run).
 A disabled, skipped or empty rule cannot pass.
-A worker must report a positive `targets_examined` for the file. The host
-cannot verify that count independently. A count for a whole comparison
-cannot establish coverage of one member.
+A document worker must report a positive `targets_examined` for the file.
+A file-set worker must [name the examined member](#how-workers-count-targets)
+during a completed comparison with a positive count. Apply the member's
+effective configuration even when the host only reads the file for the
+comparison. The host cannot verify the worker's claims independently.
 
 For Unslop and glossary decision rules, `lines: []` requires at least one
 [selected sentence](accounting.md#planning) for that rule on the case path.
@@ -1991,6 +2046,59 @@ Each expectation shall use exactly one of `lines` or the following assertions.
   compares a nonempty multiset of primary lines paired with emitted levels
   (`info`, `warning` or `error`). Repeat a pair for each occurrence. A change
   in level fails even if the primary line stays the same. Show both lists.
+
+### When the finding points to a peer
+
+Suppose only `config.ts` runs and `OLD` occurs on line 2 of `.env.example`.
+The outer path names the check. Give the occurrence its own path in
+`findings` even if both files have a line 2.
+
+```json
+{
+  "path": "config.ts",
+  "rule": "omnicaliber/name-sets",
+  "findings": [{ "path": ".env.example", "line": 2, "severity": "error" }]
+}
+```
+
+Compare every occurrence under that check. Any peer finding fails
+`lines`, including `lines: []`. If both files run and the example file
+owns the finding, assert `lines: [2]` on `.env.example`. Coverage and
+baseline matching still belong to the [reporting check](#report-differences).
+Reading a peer gives it no coverage.
+
+Follow [Semgrep](https://docs.semgrep.dev/writing-rules/testing-rules)
+in tying a line to its source file. Inline annotations would change the
+test input. Like [GitHub code scanning](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support),
+use the primary location. A related location could point to the other
+side of the comparison. Apply [CheckList](https://aclanthology.org/2020.acl-main.442/)'s
+controlled changes by moving only the primary path while holding the
+line and level fixed. That research tests language models and gives no
+rule for assigning baseline ownership.
+
+### Test a clean comparison
+
+Use `{"rule":"links/check","clean_comparison":true}` once without a path
+to check a file-set rule across the entire run. Require a completed
+comparison, a positive target count and no findings anywhere for the
+rule, including suppressed or withheld findings. Reject a stop for that
+rule. An interruption leaves the assertion unassessed.
+
+Suppose a worker checks one link in `a.html` and skips `b.html`. A total
+of one can establish that the comparison ran. To assert `lines: []` on
+`a.html`, the worker must also name it in `examined_files`. Fail the same
+assertion on `b.html`. A collected fact proves only that the worker had
+something to check. If the comparison reports a problem in `b.html`,
+the clean assertion on a covered `a.html` can still pass.
+
+[Azure Pipelines](https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/vstest-v3)
+can enforce a minimum number of tests. Use that threshold for the whole
+comparison. For a member, follow [coverage.py](https://coverage.readthedocs.io/en/latest/contexts.html)
+in recording what ran in a specific context. A total loses that association.
+[Schuler and Zeller](https://www.st.cs.uni-saarland.de/publications/details/schuler-icst-2011/)
+distinguish executed statements from those that influence a test verdict.
+That distinction motivates rejecting collection alone. Their experiments
+do not show that a worker named every file correctly or tested every link.
 
 ### Why test the filter separately?
 
@@ -2046,6 +2154,31 @@ in the prose check fails the case.
   set outside the checked paths can skip the case. A missing required
   member still interrupts the comparison. Keep the same
   target evidence, interruption and finding checks as a full case.
+
+#### Focus a name comparison
+
+A case may set `"comparison": "routes"` with `"rules": ["omnicaliber/name-sets"]`.
+Resolve the exact nonblank string against the optional `id` on each comparison.
+Reject blank or duplicate IDs within one list at configuration time.
+At execution, require exactly one declaration across base and override lists.
+Every checked path must belong to that pair and use its enabled options.
+Validate the full policy before narrowing the list for planning and execution.
+Keep the pair's limits, required peers and primary finding locations.
+Omit `comparison` to exercise all applicable pairs and omit both fields for
+the full policy. A focused pass cannot establish [project coverage](#scope-and-evidence).
+
+The [example](../../examples/name-sets/README.md#test-one-comparison) omits
+a fixture for a second comparison on the same file. This addresses the
+blog's hook tests, where adding a comparison made existing cases require
+unrelated fixtures. Preserve evidence and uncertainty by making each
+omission explicit. Adapt [dbt's named tests](https://docs.getdbt.com/reference/resource-properties/data-tests)
+so moving a pair cannot redirect a case by index.
+[Semgrep's rule annotations](https://semgrep.dev/docs/writing-rules/testing-rules)
+identify the rule but both pairs have the same rule ID.
+Keep integration cases because [interaction testing](https://www.nist.gov/publications/practical-combinatorial-testing)
+can expose faults that isolated inputs miss. These sources don't measure
+how many cases a project needs. Authors or their agents choose examples
+and exceptions. The runner never infers them from missing files.
 
 #### Why list rules separately?
 
@@ -2202,6 +2335,25 @@ each call through the last yielded finding. Count module entries as launches.
 Both suites accept a single `stop` object. A project case can also use a
 nonempty array of these objects under `stop`. Each entry asserts one
 interruption. The same rule can appear more than once.
+
+For a malformed project `stop`, report the case name when available,
+the JSON path and the decoder's reason. For example, an unsupported
+`path` belongs in the diagnostic as `cases[0].stop.path` or
+`cases[0].stop[1].path` for the second assertion. Decode the object or
+array directly. Trying both shapes hides the unknown field behind a
+generic mismatch. A valid stop on multiple checked paths fails a separate
+check. Tell the author that `stop` requires one checked path.
+
+We use [serde_path_to_error](https://docs.rs/serde_path_to_error/) to
+keep the original error alongside the field path. Like
+[AWS IAM Access Analyzer](https://docs.aws.amazon.com/access-analyzer/latest/APIReference/API_Location.html),
+we pair a JSON path with a source location. The decoder supplies a line
+and column, so we report a point instead of guessing a span.
+[Becker and colleagues](https://doi.org/10.1145/3344429.3372508)
+discuss how the same message can describe different errors. We name the
+case as well as the field so authors can distinguish repeated assertions.
+The review covers compiler diagnostics and does not test this format
+with suite authors.
 
 If a plugin case supplies an array, the loader shall report the error at
 `cases[i].stop`, even for one entry. It shall explain that a plugin case
@@ -2476,6 +2628,37 @@ For a [file-set rule](#rules-over-file-sets), choose how to supply the members.
 A `files` case shall reject a case-level `path`, `format` or `fixed` and fail
 if the rule doesn't compare files. The host writes nothing. A worker opening
 a path itself sees the real filesystem. Omit a file to model absence.
+
+A source member such as `content/extras/.htaccess` needs no document
+format. If no format applies and the path belongs to none of the selected
+sets, the harness shall name the path and suggest correcting the fixture
+path or the set pattern. Keep any separate error for a required pattern
+that matched nothing. If all patterns are optional and no member matches,
+name the supplied paths and fail the case because the rule cannot run.
+An unmatched optional pattern alone is no error. If discovery stopped early,
+report that uncertainty.
+Never suggest `--format` in a `files` case. The command has no such flag.
+
+- [ESLint](https://eslint.org/docs/latest/use/configure/ignore#ignored-file-warnings)
+  names an explicitly requested file that it ignored. We also name the
+  file so authors can locate the offending entry in a multi-file case.
+  We reject a warning or a flag to silence it because a case could pass without
+  checking its fixture.
+- [JetBrains Qodana](https://www.jetbrains.com/help/qodana/configuration-reference.html)
+  lets authors adjust inspection scope by path. We follow that approach
+  by pointing to the rule's set pattern. We suggest correcting the fixture
+  path first because widening a set can affect real project runs.
+  We reject a suite-only scope override because it would test a different
+  set from the one the project uses.
+- [Denny et al.](https://doi.org/10.1145/3411764.3445696) identified length
+  and jargon as factors in how novices read programming errors. We keep
+  the advice short and omit the list of format options, which cannot
+  change set membership. We keep the separate required-pattern error
+  because it tells the author which input the rule still needs.
+
+These sources do not compare repair times for plugin fixtures. The
+[CLI regression test](../../omnicaliber-cli/tests/file_sets.rs) checks
+the advice and exit status. It cannot tell us which repair authors prefer.
 
 We follow the fresh inputs of [pytest function fixtures](https://docs.pytest.org/en/stable/how-to/fixtures.html#fixture-scopes)
 and the path map in [Jest's manual file mock](https://jestjs.io/docs/manual-mocks#examples).
@@ -3394,7 +3577,18 @@ unknown. Zero means the rule examined no targets.
   for an empty collection.
 - A file-set rule counts each subject of comparison, such as a dependency
   across files. Discovery, planning and collection supply inputs and
-  contribute no counts.
+  contribute no counts. In `compare`, return `examined_files` as an array
+  of member paths from the request. Include a file only if the rule
+  evaluated a target there. One subject can span several files. Count it
+  once and list each file. Treat repeated paths as one. Reject unknown
+  paths, malformed arrays and nonempty lists without a positive count.
+  Preserve valid findings on error. The run's file-set record uses the
+  displayed paths and omits an empty list.
+
+For example, after checking one link in a Python comparison, call
+`sets.report_targets(1, files=[member])` with the `CollectedFile` that
+contains it. Omit `files` for a judgment that applies only to the group.
+Calling `report_targets` during collection is an error.
 
 In Python, call `report_targets(count)` once on the document, input
 invocation or collected sets. Each export gets its own count.
@@ -3409,6 +3603,29 @@ The host can check the number's representation and associate it with the
 request and export. It cannot verify the worker's selection or detect a
 fabricated count. A rule can report a missing section even when it found
 zero headings. Finding counts therefore cannot validate target counts.
+
+#### What counts as coverage?
+
+For built-ins and plugins, make each coverage claim at the scope the
+host can verify. Identify the expected work independently of the results.
+Match evidence to the same rule, configuration and unit of work. Keep
+an unstarted check distinct from a failed attempt and from a successful
+check that found no targets. A total cannot establish which units ran.
+
+- For [name comparisons](#scope-and-evidence), the host knows each pair
+  and records selector results or failures against that pair.
+- For [file sets](#completeness), the host knows the requested sets, their
+  members and whether collection and comparison succeeded. A completed
+  comparison with ten reported targets gives no count for a particular
+  member. No requested member means the comparison never started.
+- A document worker can count the links it checked. Without an independent
+  list of expected links and results for each, the host cannot certify
+  that the worker checked every link.
+
+Keep the CLI comparison gate specific to name comparisons. Extending it
+to arbitrary worker checks would require a way to declare expected targets
+before selection and associate each result or failure with its target.
+A worker that never runs cannot supply its own missing expectations.
 
 #### Why keep a count per call?
 
@@ -3887,6 +4104,55 @@ through a small tree.
   jobs in one member read. These scopes are separate. Native checks and
   prose can parse independently. Each plugin and input group pays for one
   copy, encoding, transfer and decode. Each collect call pays separately.
+
+##### Where does a Markdown link point?
+
+For each `link` or `image`, send the parser's decoded `destination` (even
+`""`) and `link_kind` (`inline`, `reference`, `collapsed`, `shortcut`,
+`autolink` or `email`). Keep percent escapes. The node's `span` covers the
+whole use. For full, collapsed and shortcut references, also send
+`definition_span` for the whole effective definition, including any title.
+Slice the source for raw spelling. Neither range isolates the URL token.
+Each use has its own location, even when several share the first matching
+definition. Missing labels yield ordinary Markdown, with no invented
+destination. Code samples and raw HTML tags supply no links.
+
+Follow [pulldown-cmark's label lookup](https://docs.rs/pulldown-cmark/latest/pulldown_cmark/struct.RefDefs.html)
+so that case folding and duplicate handling agree with native checks.
+[mdast](https://github.com/syntax-tree/mdast#linkreference) represents
+references separately from definitions. Keep the two locations but do the
+join in the host. A worker can then distinguish a stale use from a mistake
+in a shared definition. The blog trial
+missed a link between escaped backticks with a regex. Keeping one grammar
+also avoids deciding twice which syntax wins. [Ford's parsing research](https://bford.info/pub/lang/peg/)
+shows how ordered choice affects recognition in parsing expression grammars.
+It makes no claim about this Markdown implementation.
+
+[Buneman, Khanna and Tan](https://www.pure.ed.ac.uk/ws/files/16509989/Why_and_Where_A_Characterization_of_Data_Provenance.pdf)
+distinguish where a value came from and what influenced a query result.
+We apply that distinction to the brief's evidence requirement.
+The definition locates the value. The whole source snapshot determines reuse,
+since an earlier definition can change the answer. The paper prescribes
+no Markdown cache key.
+
+Keep [configured reference matches](references.md#matches-for-file-set-workers)
+separate. They depend on project policy and only serve sets.
+[Mintlify](https://www.mintlify.com/library/how-to-keep-documentation-up-to-date-with-regular-reviews)
+documents internal and external link checks, without specifying parser spans.
+Leave existence checks to [file references](references.md#file-references).
+Building the tree never opens a target or fetches a URL.
+
+The repository uses this distinction in its index checks. The requirements
+index counts links inside the first top-level table. The decision index
+accepts links throughout the document. Both collectors use the same
+destinations and remove fragments. Skip code examples and links inside
+image descriptions. Count a link that wraps an image.
+The comparison reports which records it checked against a complete index.
+
+Keep `llms.txt` as text by default. A caller can select Markdown for a
+dedicated run with `--format markdown`. A per-set override would need to
+decide which parser supplies other inputs for the same file. Leave that
+choice outside the tree contract.
 
 ##### Why use a common tree shape and separate vocabularies?
 
@@ -6429,8 +6695,11 @@ one distinct name before applying `allow_extra`. For example, an empty
 left side satisfies `subset` by default. Requiring the left side catches
 a stale capture pattern even if the right side has many names. Count
 repeated names once for membership and retain each occurrence for findings.
-Report a failed requirement by comparison index and side, keep evaluating
-the other comparisons and [report the counts](cli.md#what-a-selector-matched).
+Identify each side by comparison ID when present and by index otherwise.
+A focused case therefore keeps the same failure message after a reorder.
+IDs distinguish declarations in coverage. Ignore them when deciding which
+checked member reports an occurrence across equivalent overrides.
+Keep evaluating the other comparisons and [report the counts](cli.md#what-a-selector-matched).
 
 [pytest](https://docs.pytest.org/en/stable/reference/exit-codes.html)
 distinguishes collecting no tests from passing them. Keep that distinction
@@ -6445,6 +6714,24 @@ describe how an implication can hold when its premise never applies.
 Here the path tells us directly whether a comparison applies. None of
 these sources defines coverage for paired selectors. Requiring a captured
 name by default would reject valid comparisons of empty sets.
+
+For [full comparison coverage](cli.md#what-a-selector-matched), every
+declared pair must run. Identical normalized comparisons at the same
+index share evidence across overrides. Different selectors at that index
+need separate evidence. Exclusions, ignore files, disabled or replaced
+options and `--rule` can prevent execution but never remove a declaration.
+One enabled member can still start the whole comparison. The gate does
+not override discovery or enable rules.
+
+Keep optional pairs in a separate configuration or run a focused check
+without the gate. An optional empty list still requires a successful
+extraction. A failed extraction leaves the count unknown. A required
+selector returning zero has a known count and fails. Both exit 2. A
+completed disagreement follows normal finding policy (exit 1 by default).
+Exit 0 establishes coverage of the loaded declarations and no blocking
+findings. It cannot detect a declaration removed from the configuration,
+a missing former glob member when others remain, or a selector that still
+captures some unintended names.
 
 #### Audit configured paths
 
@@ -6488,7 +6775,7 @@ Report each unmatched occurrence once at its original path and span.
 Honor suppressions there. If only `specs/a.md` runs and `app.ts` declares
 an undocumented `GET /b`, the primary fragment points to `/b` in `app.ts`.
 Cite the opposite selector as related evidence and name the missing side
-in the message. Project tests use the occurrence line for assertions.
+in the message. Project tests compare the [occurrence path and line](#when-the-finding-points-to-a-peer).
 
 Keep the finding under the checked path for coverage and baseline matching.
 Include the peer path and occurrence context in the baseline fingerprint.
@@ -6574,10 +6861,18 @@ describe how folding can erase meaningful distinctions in retrieval.
 That's a reason to keep exact matching as the default. These sources
 don't measure false matches in code and documentation.
 
-Folding a tuple also equates `/Projects` and `/projects`. For a framework
-that spells GET as `get`, use the [Python worker](../../examples/file-sets/README.md#normalize-framework-methods)
-to publish an uppercase method with the original path. Keep field rules
-in the parser where authors can test the framework convention.
+For the mixed-case routes that Spec Studio checks,
+use `"case_sensitive": [false, true]` with method first and path second.
+Require one Boolean per component in capture order on both sides.
+A structured name has one component. Reject any other length.
+Apply each flag to that component in every key, including exceptions and
+coverage counts. Keep the tuple intact. Swapping the methods on
+`/Projects` and `/projects` preserves both columns but changes both routes.
+
+Adapt [PostgreSQL expression indexes](https://www.postgresql.org/docs/current/indexes-expressional.html)
+by folding only the selected fields. A complete vector makes a new
+capture require an explicit decision. Arbitrary expressions would also
+need a failure model and a way to preserve source spans.
 [HTTP method tokens](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.1)
 are case-sensitive on the wire. A general method rewrite would lose that
 distinction.
@@ -6613,8 +6908,11 @@ Write a tuple exception as an array of that width, for example
 [Codd's relational model](https://cs.uwaterloo.ca/~david/cs848s14/codd-relational.pdf)
 by comparing entire tuples. Independent method and path sets would accept
 a swap between `GET /projects` and `PUT /users`. Concatenation could
-confuse component boundaries. Typed numeric fields, method-only case conversion
-and framework-specific route templates need a worker.
+confuse component boundaries. Use a plugin for typed numeric fields or framework-specific route templates.
+Publish a [semantic view](#semantic-views) when other checks reuse the parsing.
+Prefer a built-in consumer when its contract fits, as with a
+[glossary reference](#native-text-references). The name comparison has no
+binding for operation facts. Use a file-set worker to compare those views.
 
 [42Crunch](https://docs.42crunch.com/latest/content/concepts/api_firewall.htm)
 checks undocumented methods against a contract.
@@ -6628,8 +6926,17 @@ nothing, even if a developer intended it to declare a route. Use the
 declarations or share parsing across checks. That requires a worker
 runtime and an SDK version to maintain.
 
-Use one leading star before a literal dot suffix in the last component,
-such as `specs/*.md`. Take the union of non-hidden direct matches, including
+Use one star before a literal dot suffix in the last component, such as
+`specs/*.md`. Allow zero or more literal `[0-9]` tokens immediately before
+that star. Each consumes one ASCII digit. The star matches any remaining
+stem, so `adr/[0-9]*.md` includes `2-plan.md` and excludes `index.md`.
+Like [GitHub Actions filters](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#filter-pattern-cheat-sheet)
+and override globs, a range consumes one character. Overrides start at
+the configuration directory and accept other classes and recursive paths.
+Keep checkout-relative groups to one literal directory so adding a
+subtree cannot expand a read. Reject other classes and parent traversal.
+
+Take the union of non-hidden direct matches, including
 ignored files. Apply the [comparison file limits](#comparison-file-limits)
 and require a match as in
 [Bazel glob](https://bazel.build/reference/be/functions#glob) with

@@ -2364,6 +2364,110 @@ fn name_sets_use_the_same_directory_pairs_in_focused_override_audits() {
 }
 
 #[test]
+fn strict_comparisons_cover_declarations_even_without_selected_members() {
+    use serde_json::json;
+    let f = Fixture::new("strict-comparisons", "");
+    let id = "omnicaliber/name-sets";
+    let rules = |left, right| {
+        json!({(id):{"options":{"comparisons":[{
+            "left":names_in(left),"relation":"equal","right":names_in(right)
+        }]}}})
+    };
+    let mut config = json!({
+        "rules":rules("a.md","b.md"),
+        "overrides":[{"files":["c.md","d.md"],"rules":rules("c.md","d.md")}]
+    });
+    config["rules"]["omnicaliber/sync"] = json!({});
+    config["overrides"][0]["rules"][id]["options"]["comparisons"][0]["left"]["require_match"] =
+        json!(true);
+    let save = |config: &serde_json::Value| f.write("omnicaliber.json", &config.to_string());
+    save(&config);
+    for path in ["a.md", "b.md", "c.md", "d.md"] {
+        f.write(path, "alpha");
+    }
+    let strict = "--error-on=unstarted-comparison";
+    let full = || f.check(&[strict, "--rule-coverage"], &["."]);
+    let expect_gap = |out: Output| {
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(2), "{log}");
+        assert!(
+            log.contains("never started") && log.contains("c.md") && log.contains("d.md"),
+            "{log}"
+        );
+    };
+    let out = full();
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        f.check(&["--pre-commit", "--force-exclude"], &["a.md"])
+            .status
+            .success()
+    );
+    expect_gap(f.check(&[strict], &["a.md"]));
+    let focused = ["--rule", "omnicaliber/sync"];
+    assert!(f.check(&focused, &["."]).status.success());
+    expect_gap(f.check(&[strict, focused[0], focused[1]], &["."]));
+
+    config["exclude"] = json!(["c.md", "d.md"]);
+    save(&config);
+    expect_gap(full());
+    config["exclude"] = json!([]);
+    config["overrides"][0]["rules"][id]["enabled"] = json!(false);
+    save(&config);
+    expect_gap(full());
+    fs::rename(f.0.join("d.md"), f.0.join("renamed.md")).unwrap();
+    let paths_only = f.check(&["--error-on=missing-comparison-file"], &["."]);
+    assert!(paths_only.status.success(), "{}", text(&paths_only));
+    f.write("b.md", "beta");
+    let report = f.json_with(&[strict, "--rule-coverage"], &["."]);
+    assert_eq!(report["command"]["outcome"], "failed", "{report}");
+    let notes = report["command"]["notifications"].to_string();
+    assert!(
+        notes.contains("overrides[0].omnicaliber/name-sets comparisons[0].right.file"),
+        "{report}"
+    );
+    assert!(notes.contains("Check exclusions and overrides"), "{report}");
+    let row = &report["rule_coverage"][id];
+    assert_eq!(row["status"], "partial", "{report}");
+    assert_eq!(row["unstarted_comparisons"][0]["left"], "c.md");
+    assert!(
+        report["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["findings"][0]["rule_id"] == id),
+        "{report}"
+    );
+
+    fs::rename(f.0.join("renamed.md"), f.0.join("d.md")).unwrap();
+    config["overrides"][0]["rules"][id]["enabled"] = json!(true);
+    save(&config);
+    assert_eq!(full().status.code(), Some(1));
+    f.write("c.md", "nothing");
+    let out = full();
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert!(
+        text(&out).contains("require_match selected 0 names")
+            && !text(&out).contains("never started")
+    );
+    f.write("b.md", "alpha");
+    f.write("c.md", "alpha");
+    fs::rename(f.0.join("d.md"), f.0.join("renamed.md")).unwrap();
+    let out = full();
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert!(
+        text(&out).contains("right.file") && text(&out).contains("d.md"),
+        "{}",
+        text(&out)
+    );
+    fs::rename(f.0.join("renamed.md"), f.0.join("d.md")).unwrap();
+    f.git(&["init", "-q"]);
+    f.commit("both pairs agree");
+    f.git(&["rm", "-q", "c.md", "d.md"]);
+    f.git(&["diff", "--cached", "--quiet", "--diff-filter=ACMRT"]);
+    expect_gap(full());
+}
+
+#[test]
 fn name_sets_distinguish_overrides_with_the_same_comparison_index() {
     use serde_json::json;
     let id = "omnicaliber/name-sets";
@@ -3934,4 +4038,192 @@ fn name_sets_keep_a_peer_finding_when_an_earlier_member_exceeds_its_limit() {
         assert_eq!(log.matches("is missing from").count(), 1, "{log}");
         assert!(log.contains("docs/b.md") && log.contains("beta"), "{log}");
     }
+}
+
+#[test]
+fn name_sets_keep_paths_and_method_associations() {
+    use serde_json::json;
+    let side = |file| json!({"file":file,"select":{"pattern":"(\\w+) (/\\w+)"}});
+    let mut pair = json!({"case_sensitive":[false,true],"relation":"equal",
+        "left":side("a.md"),"right":side("b.md")});
+    pair["left"]["allow_extra"] = json!([["post", "/Local"]]);
+    let f = Fixture::new("capture-case", "");
+    let configure = |pair: &serde_json::Value| {
+        f.write(
+            "omnicaliber.json",
+            &json!({"rules":{"omnicaliber/name-sets":{"options":{"comparisons":[pair]}}}})
+                .to_string(),
+        );
+    };
+    configure(&pair);
+    f.write("a.md", "POST /Local\nGeT /Users\nPUT /users");
+    f.write("b.md", "get /Users\nput /users");
+    let run = || f.check(&[], &["a.md", "b.md"]);
+    let ok = run();
+    assert!(ok.status.success(), "{}", text(&ok));
+    f.write("b.md", "get /users\nput /users");
+    let log = text(&run());
+    assert_eq!(log.matches("is missing from").count(), 2, "{log}");
+    assert!(
+        log.contains("a.md:2:1:") && log.contains(r#"["GeT", "/Users"]"#),
+        "{log}"
+    );
+    f.write("b.md", "get /users\nput /Users");
+    let log = text(&run());
+    assert_eq!(log.matches("is missing from").count(), 4, "{log}");
+    for invalid in [
+        json!([]),
+        json!([false]),
+        json!([true, true, true]),
+        json!([1, 2]),
+    ] {
+        pair["case_sensitive"] = invalid;
+        configure(&pair);
+        let output = run();
+        assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    }
+}
+
+#[test]
+fn name_sets_numbered_members_exclude_the_index() {
+    use serde_json::json;
+    let f = Fixture::new("numbered", "");
+    let configure = |pattern| {
+        let side =
+            |file| json!({"file":file,"select":{"pattern":"ADR-(\\d+)"},"require_match":true});
+        let pair = json!({"left":side("adr/index.md"),"relation":"equal","right":side(pattern)});
+        f.write(
+            "omnicaliber.json",
+            &json!({"rules":{"omnicaliber/name-sets":{"options":{"comparisons":[pair]}}}})
+                .to_string(),
+        );
+    };
+    configure("adr/[0-9][0-9]*.md");
+    f.write("adr/index.md", "ADR-01");
+    f.write("adr/1.md", "ADR-99");
+    let run = || f.check(&[], &["adr/index.md"]);
+    let empty = run();
+    assert_eq!(empty.status.code(), Some(2), "{}", text(&empty));
+    assert!(text(&empty).contains("no files match"));
+    f.write("adr/01-first.md", "ADR-01");
+    let ok = run();
+    assert!(ok.status.success(), "{}", text(&ok));
+    f.write("adr/02-next.md", "ADR-02");
+    for output in [run(), f.check(&[], &["adr/02-next.md"])] {
+        let log = text(&output);
+        assert!(
+            log.contains("adr/02-next.md:1:5:") && log.contains("is missing from"),
+            "{log}"
+        );
+    }
+    for invalid in [
+        "../[0-9]*.md",
+        "/adr/[0-9]*.md",
+        "[0-9]/a.md",
+        "adr/[a-z]*.md",
+        "adr/[0-9]**.md",
+    ] {
+        configure(invalid);
+        let log = text(&run());
+        assert!(log.contains("checkout-relative"), "{log}");
+    }
+}
+
+#[test]
+fn name_sets_policy_case_selects_one_stable_comparison() {
+    use serde_json::json;
+    let f = Fixture::new("focus-pair", "");
+    let rule = "omnicaliber/name-sets";
+    let pair = |id, file| {
+        json!({"id":id,"left":{"file":"hooks.md","select":{"pattern":"(alpha)"}},"relation":"equal",
+        "right":{"file":file,"select":{"pattern":"(alpha)"}}})
+    };
+    let hooks = pair("hooks", "a.md");
+    let other = pair("other", "missing.md");
+    let configure = |pairs| {
+        f.write(
+            "omnicaliber.json",
+            &json!({"rules":{(rule):{"options":{"comparisons":pairs}}}}).to_string(),
+        );
+    };
+    let mut case = json!({"name":"hooks","comparison":"hooks","rules":[rule],"check":["hooks.md"],
+        "files":[{"path":"hooks.md","text":"alpha"},{"path":"a.md","text":"alpha"}],
+        "expect":[{"rule":rule,"lines":[]}]});
+    let run = |case: &serde_json::Value, status| {
+        f.write(
+            "suite.json",
+            &json!({"config":"omnicaliber.json","cases":[case]}).to_string(),
+        );
+        let output = f.invoke(&["test", "suite.json"]);
+        assert_eq!(output.status.code(), Some(status), "{}", text(&output));
+        text(&output)
+    };
+    for pairs in [json!([hooks, other]), json!([other, hooks])] {
+        configure(pairs);
+        run(&case, 0);
+    }
+    let mut required = hooks.clone();
+    required["left"]["require_match"] = json!(true);
+    configure(json!([other, required]));
+    case["files"][0]["text"] = json!("");
+    let failure = run(&case, 2);
+    assert!(
+        failure.contains(r#"comparisons["hooks"].left"#),
+        "{failure}"
+    );
+    case["files"][0]["text"] = json!("alpha");
+    let mut full = case.clone();
+    full.as_object_mut().unwrap().remove("comparison");
+    assert!(run(&full, 2).contains("missing.md"));
+    case["comparison"] = json!("unknown");
+    assert!(run(&case, 2).contains("unknown comparison"));
+    for invalid in [json!(0), json!(" "), json!(null)] {
+        case["comparison"] = invalid;
+        run(&case, 2);
+    }
+    case["comparison"] = json!("hooks");
+    let override_pair = |base| {
+        f.write("omnicaliber.json", &json!({
+            "rules":{(rule):{"options":{"comparisons":[base]}}},
+            "overrides":[{"files":["hooks.md"],"rules":{(rule):{"options":{"comparisons":[hooks]}}}}]
+        }).to_string());
+    };
+    override_pair(&hooks);
+    assert!(run(&case, 2).contains("ambiguous comparison"));
+    override_pair(&other);
+    run(&case, 0);
+    case["comparison"] = json!("other");
+    assert!(run(&case, 2).contains("does not apply"));
+    case["comparison"] = json!("hooks");
+    case["files"].as_array_mut().unwrap().pop();
+    assert!(run(&case, 2).contains("missing fixture for a.md"));
+    configure(json!([hooks, hooks]));
+    assert!(run(&case, 2).contains("distinct nonblank"));
+}
+
+#[test]
+fn name_sets_ids_do_not_duplicate_findings_across_overrides() {
+    use serde_json::json;
+    let f = Fixture::new("comparison-ownership", "");
+    let rule = "omnicaliber/name-sets";
+    let settings = |id| {
+        json!({"options":{"comparisons":[{
+            "id":id, "relation":"equal",
+            "left":{"file":"a.md","select":{"pattern":"(alpha)"}},
+            "right":{"file":"b.md","select":{"pattern":"(alpha)"}}
+        }]}})
+    };
+    f.write(
+        "omnicaliber.json",
+        &json!({
+            "rules":{(rule):settings("base")},
+            "overrides":[{"files":["a.md"],"rules":{(rule):settings("override")}}]
+        })
+        .to_string(),
+    );
+    f.write("a.md", "alpha");
+    f.write("b.md", "");
+    let log = text(&f.check(&[], &["a.md", "b.md"]));
+    assert_eq!(log.matches("is missing from").count(), 1, "{log}");
+    assert!(log.contains("a.md:1:1:"), "{log}");
 }

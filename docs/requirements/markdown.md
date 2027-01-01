@@ -38,7 +38,9 @@ paragraph. Cell links still appear in link traversal.
   input. Container spans include syntax delimiters and may contain gaps or
   list/quote prefixes. They are source envelopes, not decoded-text edit maps.
 - Text shall expose decoded entities and escapes. Links and images shall expose
-  resolved destinations, titles, labels, and link syntax kinds. Fenced code
+  resolved destinations, titles, labels, and link syntax kinds. Collapsed
+  references include the final `[]` in the link or image span. The
+  [worker tree](rules.md#markdown-tree-input) uses these same spans. Fenced code
   shall expose its decoded info string.
 - Effective reference definitions shall appear in source order. Duplicate
   definitions shall use the first definition, while source text retains all

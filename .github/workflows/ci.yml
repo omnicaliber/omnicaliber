@@ -49,7 +49,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
-      PYTHONPATH: ${{ github.workspace }}/python
+      PYTHONPATH: ${{ github.workspace }}/python:${{ github.workspace }}/scripts
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,6 +73,25 @@ jobs:
       - run: bash tools/rule-codegen/generate.sh --check
       - run: cargo build --locked -p omnicaliber-core --example plugin_rule
       - run: cargo test --locked --workspace
+      - name: Check CLI help, examples and documentation with OmniCaliber
+        run: |
+          npm --prefix docs-site ci
+          npm --prefix docs-site run build
+          uv run --locked --only-group dev python scripts/project_checks/test_rules.py
+          uv run --locked --only-group dev python scripts/project_checks/report.py
+      - name: Restore tutorial decisions
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'omnicaliber/omnicaliber'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/project-checks-cache
+          key: tutorial-decisions-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: tutorial-decisions-v1-
+      - name: Check tutorial outcomes with OmniCaliber
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'omnicaliber/omnicaliber'
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OMNICALIBER_OPENROUTER_API_KEY }}
+        run: uv run --locked --only-group dev python scripts/project_checks/report.py model
+      - run: python3 -m unittest discover -s scripts/approvals -v
       # The documented MessagePack workers need a package in each language.
       - run: npm --prefix javascript ci --ignore-scripts
       - run: uv run --locked --only-group dev cargo test --locked --package omnicaliber-cli --test docs_examples -- --ignored

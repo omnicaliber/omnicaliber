@@ -54,6 +54,23 @@ def unframe(data):
 
 
 class DocumentTests(unittest.TestCase):
+    def test_markdown_destination(self):
+        source = "🐝[a]\n\n[a]: b"
+        tree = [
+            {"kind": "document", "span": {"start": 0, "end": 15}},
+            {
+                "kind": "link",
+                "parent": 0,
+                "span": {"start": 4, "end": 7},
+                "link_kind": "shortcut",
+                "destination": "b",
+                "definition_span": {"start": 9, "end": 15},
+            },
+        ]
+        node = Document({"source": source, "markdown_tree": tree}).markdown_tree[1]
+        self.assertEqual((node.link_kind, node.destination), ("shortcut", "b"))
+        self.assertEqual(node.definition_span, (6, 12))
+
     def test_markdown_tree(self):
         root = {"kind": "document", "span": {"start": 0, "end": 7}}
         text = {"kind": "text", "parent": 0, "span": {"start": 4, "end": 7}}

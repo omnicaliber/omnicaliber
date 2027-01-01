@@ -1,0 +1,147 @@
+{
+  "protocol": 2,
+  "id": "project-checks",
+  "version": "1.0.0",
+  "command": [
+    "python3",
+    "./rules.py"
+  ],
+  "rules": {
+    "cli-examples": {
+      "requires": [
+        "source"
+      ],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "guidance": "Use literal argument values that the CLI accepts in shell examples.",
+      "implementation_files": [
+        "cli_examples.py",
+        "fences.py",
+        "paths.py",
+        "cli.py",
+        "../../omnicaliber-cli/src/project_checks.rs"
+      ]
+    },
+    "cli-design": {
+      "requires": [
+        "source"
+      ],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "exceptions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "guidance": "Describe every public command and option, including conflicts. Use the same names and units for shared values.",
+      "implementation_files": [
+        "cli_design.py",
+        "cli.py",
+        "../../omnicaliber-cli/src/project_checks.rs"
+      ]
+    },
+    "option-reference": {
+      "requires": [
+        "source"
+      ],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "guidance": "Document each public long option in the command reference.",
+      "implementation_files": [
+        "option_reference.py",
+        "paths.py",
+        "cli.py",
+        "../../omnicaliber-cli/src/project_checks.rs"
+      ]
+    },
+    "navigation": {
+      "requires": [
+        "source"
+      ],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "guidance": "Add each content page to the main site navigation.",
+      "implementation_files": [
+        "navigation.py",
+        "pages.py",
+        "paths.py"
+      ]
+    },
+    "fragments": {
+      "requires": [
+        "source"
+      ],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "guidance": "Link to an ID in the rendered destination page.",
+      "implementation_files": [
+        "fragments.py",
+        "pages.py",
+        "paths.py"
+      ]
+    },
+    "configuration": {
+      "requires": [
+        "source"
+      ],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "guidance": "Validate complete policy examples against the configuration schema.",
+      "implementation_files": [
+        "configuration.py",
+        "fences.py",
+        "paths.py",
+        "cli.py",
+        "../../docs-site/check-examples.mjs",
+        "../../schemas/omnicaliber.schema.json"
+      ]
+    },
+    "tutorial-outcome": {
+      "requires": [
+        "omnicaliber/fact-inputs@1"
+      ],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "threshold": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      },
+      "services": [
+        "omnicaliber/decisions@1"
+      ],
+      "inputs": {
+        "tutorial": {
+          "capability": "omnicaliber/structured-fields@1",
+          "fields": {
+            "text": "$.text",
+            "path": "$.path"
+          }
+        }
+      },
+      "guidance": "Tell readers what result confirms that they completed the task.",
+      "implementation_files": [
+        "tutorial_outcome.py"
+      ]
+    }
+  }
+}

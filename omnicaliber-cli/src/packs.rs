@@ -36,6 +36,7 @@ pub(crate) enum Command {
         #[arg(long)]
         summary: bool,
         /// Show findings and rule coverage as text. Omit for the JSON report.
+        /// Conflicts with --summary.
         #[arg(long, conflicts_with = "summary")]
         text: bool,
         /// Print the entire selected section in the summary.

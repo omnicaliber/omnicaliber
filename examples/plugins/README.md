@@ -163,6 +163,32 @@ quote. Inline code has kind `inline_code`. For a table, follow `parent` to
 separately. This check matches exact spelling within one text node.
 It misses names split by emphasis or written with character references.
 
+### Find a retired Markdown destination
+
+With the same requirements, replace the callback with this one. The parser
+handles escapes, code and reference labels. The worker compares the decoded
+destination with a known retired path without opening any files.
+
+```python
+def check(document, options):
+    for node in document.markdown_tree:
+        if node.destination == "gone.md":
+            yield document.source_finding(node.start, node.end, "Use current.md.")
+```
+
+```markdown
+🐝 \`[bad](gone.md)\`
+
+    [sample](gone.md)
+
+`![sample](gone.md)`
+```
+
+Only `[bad](gone.md)` produces a finding. For a use like `[bad][old]`,
+`node.definition_span` gives the character indexes of the winning definition.
+A file-set collector can yield
+`member.source_fact(node.start, node.end, node.destination)` for each link.
+
 ### Skip comments when scanning source
 
 A rule can flag `Vendor` in a string or JSX text and allow it in a comment on

@@ -119,7 +119,7 @@ impl Host {
         )
     }
 
-    fn unrecognized(&self, path: &std::path::Path) -> bool {
+    pub(super) fn unrecognized(&self, path: &std::path::Path) -> bool {
         let extension = path.extension().and_then(|ext| ext.to_str());
         Format::from_path(path).is_none()
             && !extension.is_some_and(|ext| {

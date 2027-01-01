@@ -1,6 +1,6 @@
 ---
 name: omnicaliber-regression
-description: Record a regression test for an existing check from a finding, false positive or missed violation. Reduce the input, add a nearby passing case and check that the pair catches a plausible defect.
+description: Record a regression test for an existing check from a finding, false positive or missed violation. Probe cross-file policies for gaps, reduce the input, add a nearby passing case and check that the pair catches a plausible defect.
 ---
 
 # Record a regression test for a finding
@@ -29,6 +29,28 @@ diagnostic, primary excerpt, related evidence and any errors or skips.
 Omit credentials and private text even from logs. Inspect plugins and
 configuration first. Use local deterministic checks only. If reproduction
 requires a paid call or unavailable data, report that limit.
+
+## Probe a cross-file policy
+
+Start with the policy owner's evidence. Map each relationship and required
+direction, including who may omit what. Choose edits that separate the policy
+from plausible weaker checks. Spend the available cases across that map and
+mark gaps. Record each prediction before the first run, including the primary
+path and line or the reason for an exception or unknown. See the
+[shared colors](examples.md#check-colors-by-name).
+
+Run the unchanged inputs first. Restore that copy after each single edit,
+including failed runs. Confirm the intended entries reached the comparison.
+An eligible violation that passes a completed check is a miss. Record
+selection gaps separately. Preserve incomplete runs and any valid findings
+together. A clean exception needs evidence of permission.
+
+For project tests, distinguish the checked path from a finding's primary
+path. Use `findings` for a peer even if the lines coincide. For a file-set
+worker, use `"clean_comparison": true` without a path for silence across
+the comparison. A clean member needs evidence the worker examined that
+path. A total alone cannot establish this. If the pinned harness lacks the
+assertion, retain the full run and flag the gap.
 
 ## Find the trigger
 
@@ -134,6 +156,11 @@ rule condition or configuration option. Keep the tests fixed. Inspect the
 failure for the predicted difference, then rerun with the correct behavior.
 A broken worker proves nothing. Editing only a fixture probes the boundary
 without testing a defective implementation.
+
+Restore the copy after each trial. If a defect survives, look for a legal
+input where the two checks disagree. Record that witness or explain why
+they agree throughout the eligible scope. Leave equivalence open if you
+cannot tell. Report expected and observed evidence by case and path.
 
 Bring back only the reviewed tests and required fixtures. Preserve user
 edits. Report the command and results, including any failures that expose

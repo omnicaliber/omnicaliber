@@ -2,6 +2,137 @@
   "config": "../omnicaliber.json5",
   "cases": [
     {
+      "name": "allow repeated Playwright selections",
+      "check": ["playground/src/samples.ts"],
+      "rules": ["omnicaliber/name-sets"],
+      "files": [
+        {
+          "path": "playground/src/samples.ts",
+          "text": "const syncExamples = {'sync-code': [],\n'sync-config': []};\nconst nameSamples = {'names-code': {},\n'names-options': {}};"
+        },
+        {
+          "path": "playground/tests/sync.spec.js",
+          "text": "await page.locator('#examples').selectOption('sync-code');\nawait page.locator('#examples').selectOption('sync-code');\nawait page.locator('#examples').selectOption('sync-config');\nconst rows = [\n['names-code'],\n['names-options']\n];"
+        }
+      ],
+      "expect": [
+        {
+          "rule": "omnicaliber/name-sets",
+          "lines": []
+        }
+      ]
+    },
+    {
+      "name": "report both sides of a mistyped sync selection",
+      "check": ["playground/src/samples.ts"],
+      "rules": ["omnicaliber/name-sets"],
+      "files": [
+        {
+          "path": "playground/src/samples.ts",
+          "text": "const syncExamples = {'sync-code': [],\n'sync-config': []};\nconst nameSamples = {'names-code': {},\n'names-options': {}};"
+        },
+        {
+          "path": "playground/tests/sync.spec.js",
+          "text": "await page.locator('#examples').selectOption('sync-code');\nawait page.locator('#examples').selectOption('sync-settings');\nconst rows = [\n['names-code'],\n['names-options']\n];"
+        }
+      ],
+      "expect": [
+        {
+          "rule": "omnicaliber/name-sets",
+          "findings": [
+            {
+              "path": "playground/src/samples.ts",
+              "line": 2,
+              "severity": "error"
+            },
+            {
+              "path": "playground/tests/sync.spec.js",
+              "line": 2,
+              "severity": "error"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "report both sides of a renamed name sample",
+      "check": ["playground/src/samples.ts"],
+      "rules": ["omnicaliber/name-sets"],
+      "files": [
+        {
+          "path": "playground/src/samples.ts",
+          "text": "const syncExamples = {'sync-code': [],\n'sync-config': []};\nconst nameSamples = {'names-code': {},\n'names-settings': {}};"
+        },
+        {
+          "path": "playground/tests/sync.spec.js",
+          "text": "await page.locator('#examples').selectOption('sync-code');\nawait page.locator('#examples').selectOption('sync-config');\nconst rows = [\n['names-code'],\n['names-options']\n];"
+        }
+      ],
+      "expect": [
+        {
+          "rule": "omnicaliber/name-sets",
+          "findings": [
+            {
+              "path": "playground/src/samples.ts",
+              "line": 4,
+              "severity": "error"
+            },
+            {
+              "path": "playground/tests/sync.spec.js",
+              "line": 5,
+              "severity": "error"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ignore a commented Playwright selection",
+      "check": ["playground/src/samples.ts"],
+      "rules": ["omnicaliber/name-sets"],
+      "files": [
+        {
+          "path": "playground/src/samples.ts",
+          "text": "const syncExamples = {'sync-code': [],\n'sync-config': []};\nconst nameSamples = {'names-code': {},\n'names-options': {}};"
+        },
+        {
+          "path": "playground/tests/sync.spec.js",
+          "text": "await page.locator('#examples').selectOption('sync-code');\nawait page.locator('#examples').selectOption('sync-code');\n// await page.locator('#examples').selectOption('sync-config');\nconst rows = [\n['names-code'],\n['names-options']\n];"
+        }
+      ],
+      "expect": [
+        {
+          "rule": "omnicaliber/name-sets",
+          "lines": [
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ignore a commented Playwright row",
+      "check": ["playground/src/samples.ts"],
+      "rules": ["omnicaliber/name-sets"],
+      "files": [
+        {
+          "path": "playground/src/samples.ts",
+          "text": "const syncExamples = {'sync-code': [],\n'sync-config': []};\nconst nameSamples = {'names-code': {},\n'names-options': {}};"
+        },
+        {
+          "path": "playground/tests/sync.spec.js",
+          "text": "await page.locator('#examples').selectOption('sync-code');\nawait page.locator('#examples').selectOption('sync-code');\nawait page.locator('#examples').selectOption('sync-config');\nconst rows = [\n['names-code'],\n// ['names-options']\n];"
+        }
+      ],
+      "expect": [
+        {
+          "rule": "omnicaliber/name-sets",
+          "lines": [
+            4
+          ]
+        }
+      ]
+    },
+    {
       "name": "check both runtimes in .github/workflows/test.yml",
       "check": [".github/workflows/test.yml"],
       "rules": ["omnicaliber/workflow-pins"],

@@ -517,6 +517,11 @@ Evidence: [source stage](../../src/execution/linked_source.rs),
 
 ## Baseline storage and matching
 
+A baseline records which occurrences the team allows while it reduces
+existing debt. It supplies no evidence of reviewer intent. Keep any required
+approval separate. See [explicit approvals](finding-approvals.md). Writing or comparing a baseline has no authority to
+grant, renew or withdraw an exception.
+
 `--write-baseline PATH` shall record all current unsuppressed findings.
 `--baseline PATH` shall report only unmatched findings. These options conflict.
 Both require named input files lexically within the current directory; stdin

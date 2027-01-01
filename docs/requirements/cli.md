@@ -919,7 +919,8 @@ still produce only the error.
 
 Include each rule enabled on any input after defaults, explicit settings,
 matching overrides and `--rule` selection, even if the host skips it.
-Omit disabled rules and rules enabled only by overrides that match nothing.
+Omit disabled rules and rules enabled only by overrides that match nothing,
+except for [declared name comparisons](#what-a-selector-matched).
 Keep [unmatched override diagnostics](rules.md#overrides-that-match-no-file)
 separate. Include enabled file-set rules even when no requested member
 triggers them.
@@ -936,7 +937,7 @@ Use the first applicable status for a rule on individual files.
 
 - `incomplete` if any intended check failed or lacks a result, including
   unreadable inputs. Retain counts for other files.
-- `unstarted` if no effective name comparison started, or `partial` if
+- `unstarted` if no declared name comparison started, or `partial` if
   some started and others did not. Keep the empty path count in either case.
 - `unknown` if a worker completed. The host counts completed requests per
   artifact but can't certify which targets the worker examined.
@@ -1015,7 +1016,9 @@ outside all comparison patterns with one count. When every path falls
 outside the patterns, explain how to trigger a comparison. Give each
 sentence selector its own line too.
 
-For each effective name comparison in the plan, match its index and
+Read name comparisons from the base configuration and every override
+[before selecting inputs](rules.md#scope-and-evidence). Include a coverage
+row even if no input selected the rule. Match each comparison's index and
 configuration digest against both selection counts and extraction
 failures. List each pair without either kind of evidence as `unstarted`
 with both paths or patterns. JSON and saved coverage put these entries
@@ -1024,10 +1027,27 @@ Omit the field when empty. Label execution completion separately from
 the count of unstarted comparisons in the text header. A staged check
 may intentionally cover only one pair. Leave the exit status unchanged
 unless the caller passes `--error-on unstarted-comparison`. Then report
-each gap as a discovery error, retain findings and exit 2. Reject this
+each gap as a discovery error, retain findings and exit 2. Include both
+paths and advice about exclusions and overrides in command notifications.
+Also [audit paths](rules.md#audit-configured-paths) for every declaration,
+even if disabled. The path audit alone cannot detect two existing files
+that discovery skipped. Reject this
 audit in watch mode, where each update may select only changed files.
 A failed extraction counts as an attempt and already fails the check.
 
+Run `omnicaliber check --error-on unstarted-comparison --rule-coverage .`
+in CI independently of staged filenames. A deletion can leave the hook
+with no batch. As [GitHub documents](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks),
+path filters can leave a required workflow pending. Run the job on every
+change and let the CLI identify the missing pair. We follow
+[Codecov's failure option for absent reports](https://docs.codecov.com/docs/commit-status)
+at the level of each comparison. Accepting one report for the whole run
+would let a passing pair hide a disabled one.
+
+Adapt [coverage.py's source inventory](https://coverage.readthedocs.io/en/latest/source.html)
+for unexecuted files. Its [collector](https://github.com/nedbat/coveragepy/blob/92a2af54e6bc948a9c536bd9b12bab70fb055904/coverage/control.py)
+can enumerate source files after measurement. Here even a deleted path
+must remain visible, so use declarations instead of a filesystem walk.
 Like [coverage.py](https://coverage.readthedocs.io/en/latest/config.html#report-fail-under),
 let CI set a gate independently of reporting. Skip the small-change
 exemption that [SonarQube Cloud](https://docs.sonarsource.com/sonarqube-cloud/managing-your-projects/project-analysis/changing-quality-gate)
@@ -4427,6 +4447,27 @@ An exclusion assertion supplies no model label. Omit it from trial
 statistics and JSON rows. A clean assertion with zero selected sentences
 still records an abstention when the rule completes without a decision.
 
+### Upgrade from 0.23.0 to 0.24.0
+
+For a case with `files`, replace the case-level `"path": "a.md"` with
+`"check": ["a.md"]`. Keep member paths. The two readers reject each
+other's syntax with exit 2. One checked path makes the expectation path
+optional. With several, each expectation must identify a checked path.
+
+A focused `name-sets` check can locate a missing name outside the selected
+paths. If only the peer contains the name, 0.24.0 points to that occurrence.
+Version 0.23.0 pointed to line 1 of the selected file, where the author
+could not see the unmatched name. To test the location, check both paths together.
+A line alone can match a line in the peer.
+
+The [fixture design](rules.md#why-use-an-explicit-inventory) combines
+[ESLint RuleTester](https://eslint.org/docs/latest/integrate/nodejs-api#ruletester) line assertions
+with the distinction between an open file and its peers in
+[JetBrains project fixtures](https://plugins.jetbrains.com/docs/intellij/test-project-and-testdata-directories.html).
+Explicit paths prevent a change in file order from selecting another target.
+Following the controlled examples in [CheckList](https://aclanthology.org/2020.acl-main.442/),
+keep the inputs fixed when comparing the two CLIs. Those sources do not establish how a location change affects existing baselines.
+
 ### Fresh trials for labeled policy cases
 
 Preview the suite before authorizing requests.
@@ -4662,6 +4703,33 @@ or a live service, run this local HTTP fixture from the repository root.
 ```sh
 cargo test -p omnicaliber-cli --test cli project_policy_fresh_trials
 ```
+
+### Choose cases for a cross-file policy
+
+The [policy skill](../../skills/omnicaliber-policy/SKILL.md) shall derive
+the expected relationships, scope, exceptions and uncertainties from
+the owner's evidence before execution. The
+[regression skill](../../skills/omnicaliber-regression/SKILL.md) shall
+vary one input at a time, then challenge the fixed cases with a faulty
+check in isolation. Require the predicted assertion failure. Report gaps,
+incomplete runs and surviving defects alongside the patch and replay commands.
+
+In the [color example](../../skills/omnicaliber-regression/examples.md#check-colors-by-name),
+a value can survive under another name. Follow the
+[oracle survey](https://ieeexplore.ieee.org/document/6963470) in separating
+input choice from judging the answer. Adapting
+[Diffblue Cover](https://cover-docs.diffblue.com/get-started/what-is-diffblue-cover)'s
+practice of recording actual behavior would preserve that miss if we
+used the output as the expected result.
+
+Like [TestGen-LLM](https://arxiv.org/abs/2402.09171), run proposed tests
+before accepting them. Require evidence of the policy distinction because
+execution coverage alone missed the shared value. Adapt
+[Stryker](https://stryker-mutator.io/docs/mutation-testing-elements/equivalent-mutants/)
+by asking the agent to choose a plausible fault. A fixed list of edits
+cannot decide which differences the owner permits.
+[Schuler and Zeller](https://doi.org/10.1002/stvr.1473) studied coverage
+as a clue to equivalence. Leave uncertain survivors for review.
 
 ## Plugin author commands
 

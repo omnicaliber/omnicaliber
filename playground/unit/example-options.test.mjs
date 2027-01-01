@@ -57,5 +57,5 @@ test('the workflow example checks an uploaded runtime pin', async () => {
     JSON.stringify({rules: {[id]: {enabled: true, options}}}),
     {path: workflow.name, files: {[pins.name]: pins.source}});
   assert.equal(result.findings.length, 1);
-  assert.match(result.findings[0].message, /1\.3\.0 from ci-versions\.txt/);
+  assert.match(result.findings[0].message, /'1\.3\.0' from ci-versions\.txt/);
 });

@@ -75,6 +75,7 @@ test: test-rust test-python test-ts browser-test
 # Rust unit tests and doctests.
 test-rust: javascript-deps
     PYTHONPATH="{{justfile_directory()}}/python" cargo test --locked --workspace
+    uv run --locked --only-group dev python -m unittest discover -s scripts/approvals -v
     uv run --locked --only-group dev cargo test --locked --package omnicaliber-cli --test docs_examples -- --ignored
 
 # Python binding tests on the pinned Python, then on 3.14 with the built wheel.

@@ -16,6 +16,7 @@ pub(crate) struct Options {
     old: PathBuf,
     /// Later --save-run report.
     new: PathBuf,
+    /// Choose the output format for the report.
     #[arg(long, value_parser = ["text", "json"], default_value = "text")]
     output_format: String,
 }

@@ -38,7 +38,28 @@ def check_availability(path: Path, source: str, version: str) -> None:
         raise ValueError(f"{path}: missing future feature notice")
 
 
-def check_guides(root: Path, version: str, installer: str) -> None:
+def check_tag_links(path: Path, source: str, version: str) -> None:
+    """A version PR has to pass URL checks before either tag exists."""
+    target = re.compile(
+        r"https://(?:github\.com/omnicaliber/omnicaliber(?:-pre-commit)?/"
+        r"(?:tree|blob|raw|releases/tag|releases/download|archive)"
+        r"|raw\.githubusercontent\.com/omnicaliber/omnicaliber(?:-pre-commit)?)"
+        r"(?:/refs/tags)?"
+        rf'/v{re.escape(version)}(?=$|[/#?\s)>"\x27]|\.(?:zip|tar\.gz))'
+    )
+    for number, line in enumerate(source.splitlines(), 1):
+        if target.search(line):
+            raise ValueError(
+                f"{path}:{number}: link requires unpublished tag v{version}. "
+                f"Use git clone --branch v{version} --depth 1 "
+                "https://github.com/omnicaliber/omnicaliber.git and a relative path, "
+                "or give the installer revision as text."
+            )
+
+
+def check_guides(
+    root: Path, version: str, installer: str, *, before_tag: bool = False
+) -> None:
     site = root / "docs-site/src/content/docs"
     readme = root / "scripts/publication/README.public.md"
     if not readme.exists():
@@ -67,7 +88,11 @@ def check_guides(root: Path, version: str, installer: str) -> None:
             "cd omnicaliber/examples/file-sets",
         ],
     }
-    for path in sorted({readme, *site.rglob("*.md"), *site.rglob("*.mdx"), *required}):
+    paths = {readme, *site.rglob("*.md"), *site.rglob("*.mdx"), *required}
+    if before_tag:
+        for path in sorted(paths | {root / "README.md"}):
+            check_tag_links(path, path.read_text(encoding="utf-8"), version)
+    for path in sorted(paths):
         source = path.read_text(encoding="utf-8")
         check_availability(path, source, version)
         for pin in required.get(path, []):
@@ -151,7 +176,7 @@ def main() -> None:
     if not installer:
         sys.stdout.write(f"Pages pending publication and verification of v{version}\n")
         return
-    check_guides(Path("."), version, installer)
+    check_guides(Path("."), version, installer, before_tag=bool(args.tag))
     if not args.tag:
         sys.stdout.write("verified\n")
 

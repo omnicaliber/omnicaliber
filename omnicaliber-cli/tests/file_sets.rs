@@ -2010,6 +2010,65 @@ fn files_from_rejects_invalid_lists_and_conflicting_inputs() {
 }
 
 #[test]
+fn suite_explains_extensionless_paths_outside_the_selected_sets() {
+    let path = "content/extras/.htaccess";
+    let rule = "project/check";
+    let project = Project::with_worker(
+        &["source"],
+        &[path],
+        "
+if r['operation'] == 'collect':
+    fact = {'value': 1, 'location': {'kind': 'source', 'span': {'start': 0, 'end': 4}}}
+    result = {'facts': [fact] if r['source'].startswith('Deny') else []}
+else:
+    result = {'findings': [{'message': 'found', 'primary': {'kind': 'file', 'path': f['path']}}
+        for f in r['sets']['all']['files'] if f['facts']]}
+",
+    );
+    let suite = json!({"config": "omnicaliber.json", "cases": [{
+        "name": "clean", "rule": rule, "files": [{"path": path, "text": "Allow from all"}]
+    }, {
+        "name": "dotfile", "rule": rule, "files": [{"path": path, "text": "Deny from all"}],
+        "expect": [{"finding": rule, "path": path, "whole_file": true, "message": "found"}]
+    }]});
+    project.write("cases.json", suite.to_string());
+    let run = || project.invoke_with_timeout(&["plugin", "test-suite", "cases.json"]);
+    let matched = run();
+    assert_eq!(
+        matched.code,
+        Some(0),
+        "{} {}",
+        matched.stdout,
+        matched.stderr
+    );
+
+    for key in ["files", "optional_files"] {
+        project.configure(&json!({rule: {"sets": {"all": {key: ["content/extras/llms.txt"]}}}}));
+        let unmatched = run();
+        let output = format!("{} {}", unmatched.stdout, unmatched.stderr);
+        assert_eq!(unmatched.code, Some(1), "{output}");
+        for detail in [
+            path,
+            "outside the selected file sets",
+            "fixture path",
+            "set pattern",
+        ] {
+            assert!(output.contains(detail), "{output}");
+        }
+        assert!(!output.contains("--format"), "{output}");
+        if key == "files" {
+            assert!(
+                output.contains(r#"set all: "content/extras/llms.txt" matches no file"#),
+                "{output}"
+            );
+        } else {
+            assert!(output.contains("this run has none of them"), "{output}");
+            assert!(!output.contains("matches no file"), "{output}");
+        }
+    }
+}
+
+#[test]
 fn suite_preserves_spaces_in_a_primary_prose_fact() {
     let project = Project::with_worker(
         &["prose"],
@@ -2528,6 +2587,43 @@ fn suites_require_one_incomplete_member_and_report_withheld_findings() {
         "{}",
         outcome.stderr
     );
+}
+
+#[test]
+fn project_policy_reports_the_invalid_stop_field() {
+    let project = Project::example();
+    let stop =
+        json!({"rule":"omnicaliber/name-sets","status":"incomplete","reason_contains":"missing"});
+    let mut invalid = stop.clone();
+    invalid["path"] = json!("config.ts");
+    let run = |check: Value, assertion: Value| {
+        let suite = json!({"config":"omnicaliber.json","cases":[
+            {"name":"first","path":"a.ts","text":"","stop":stop},
+            {"name":"missing selector","check":check,"files":[
+                {"path":"config.ts","text":""},{"path":"other.ts","text":""}
+            ],"stop":assertion}
+        ]});
+        project.write("suite.json", suite.to_string());
+        let result = project.invoke_with_timeout(&["test", "suite.json"]);
+        assert_eq!(result.code, Some(2), "{}", result.stderr);
+        assert!(
+            result.stderr.contains("missing selector"),
+            "{}",
+            result.stderr
+        );
+        result.stderr
+    };
+    for (assertion, field) in [
+        (invalid.clone(), "cases[1].stop.path"),
+        (json!([stop, invalid]), "cases[1].stop[1].path"),
+    ] {
+        let error = run(json!(["config.ts"]), assertion);
+        assert!(error.contains(field), "{error}");
+        assert!(error.contains("unknown field `path`"), "{error}");
+        assert!(!error.contains("untagged enum"), "{error}");
+    }
+    let error = run(json!(["config.ts", "other.ts"]), stop.clone());
+    assert!(error.contains("stop requires one checked path"), "{error}");
 }
 
 #[test]
@@ -4348,6 +4444,40 @@ fn check_collections(
 }
 
 #[test]
+fn markdown_definition_edit_invalidates_collected_destinations() {
+    let (project, mut config, script) = cache_project();
+    let manifest = project.0.path().join("routes.json");
+    let mut routes: Value = serde_json::from_str(&fs::read_to_string(manifest).unwrap()).unwrap();
+    routes["rules"]["read"]["sets"]["reference"]["requires"] = json!(["source", "markdown_tree@1"]);
+    project.write("routes.json", routes.to_string());
+    project.write(
+        "routes.mts",
+        script.replace(
+            "   for (const row",
+            r"   if (member.set === 'reference') {
+     for (const node of member.markdownTree) {
+       if (node.kind === 'link') yield member.sourceFact(node.start, node.end,
+         {method:'GET', path:options.prefix+node.destination, role:member.set});
+     }
+     return;
+   }
+   for (const row",
+        ),
+    );
+    config["semantic_views"]["server"]["roles"]["reference"] = json!({"files":["guide.md"]});
+    project.write("guide.md", "[route]\n\n[route]: /a\n");
+    check_collections(&project, &config, &[], 2, 1);
+    check_collections(&project, &config, &[], 0, 1);
+    project.write("guide.md", "[route]\n\n[route]: /b\n");
+    let changed = check_collections(&project, &config, &[], 1, 1);
+    assert!(
+        changed.stdout.contains("undefined /api/b"),
+        "{}",
+        changed.stdout
+    );
+}
+
+#[test]
 fn semantic_view_reuses_only_complete_independent_members() {
     let (project, config, _) = cache_project();
     let root = project.0.path();
@@ -4948,5 +5078,72 @@ fn project_policy_runs_one_comparison_for_multiple_checked_members() {
     assert_eq!(
         fs::read_to_string(project.0.path().join("starts")).unwrap(),
         "compare\n"
+    );
+}
+
+#[test]
+fn project_policy_requires_evidence_at_the_asserted_scope() {
+    let project = Project::with_worker(
+        &["source"],
+        &["a.txt", ".htaccess"],
+        r"
+if r['operation'] == 'collect':
+    result = {'facts': []}
+else:
+    import json
+    result = json.loads(pathlib.Path('comparison.json').read_text())
+",
+    );
+    let run =
+        |comparison: Value, expect: Value, code| {
+            project.write("comparison.json", comparison.to_string());
+            project.write("suite.json", json!({"config":"omnicaliber.json","cases":[{
+            "name":"clean","check":["a.txt",".htaccess"],
+            "files":[{"path":"a.txt","text":"hello"},{"path":".htaccess","text":"Options All"}],
+            "expect":[expect]
+        }]}).to_string());
+            let result = project.invoke_with_timeout(&["test", "suite.json"]);
+            assert_eq!(result.code, Some(code), "{}", result.stderr);
+            result.stderr
+        };
+    let member = |path: &str| json!({"path":path,"rule":"project/check","lines":[]});
+    let group = json!({"rule":"project/check","clean_comparison":true});
+    let aggregate = json!({"findings":[],"targets_examined":1});
+    run(aggregate.clone(), group.clone(), 0);
+    for path in ["a.txt", ".htaccess"] {
+        let error = run(aggregate.clone(), member(path), 1);
+        assert!(
+            error.contains("examined_files") && error.contains("clean_comparison"),
+            "{error}"
+        );
+        let covered = json!({"findings":[],"targets_examined":1,"examined_files":[path]});
+        run(covered, member(path), 0);
+    }
+    let mut partial = json!({"findings":[],"targets_examined":1,"examined_files":["a.txt"]});
+    run(partial.clone(), member(".htaccess"), 1);
+    partial["errors"] = json!(["comparison interrupted"]);
+    for assertion in [member("a.txt"), group.clone()] {
+        let log = run(partial.clone(), assertion.clone(), 2);
+        assert!(
+            log.contains("UNASSESSED") && log.contains("comparison interrupted"),
+            "{log}"
+        );
+        run(json!({"findings":[],"targets_examined":0}), assertion, 1);
+    }
+    let mixed = json!({"targets_examined":1,"examined_files":["a.txt",".htaccess"],
+        "findings":[{"message":"bad directive","primary":{"kind":"file","path":".htaccess"}}]});
+    run(mixed.clone(), member("a.txt"), 0);
+    assert!(run(mixed, group.clone(), 1).contains("bad directive"));
+    for invalid in [
+        json!({"findings":[],"targets_examined":0,"examined_files":["a.txt"]}),
+        json!({"findings":[],"targets_examined":1,"examined_files":["unknown"]}),
+        json!({"findings":[],"targets_examined":1,"examined_files":null}),
+    ] {
+        assert!(run(invalid, group.clone(), 2).contains("examined_files"));
+    }
+    run(
+        aggregate,
+        json!({"path":"a.txt","rule":"project/check","clean_comparison":true}),
+        2,
     );
 }

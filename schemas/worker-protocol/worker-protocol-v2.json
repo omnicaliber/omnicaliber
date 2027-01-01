@@ -595,6 +595,42 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 6
+        },
+        "destination": {
+          "type": "string",
+          "description": "Decoded target on every link and image, including empty destinations."
+        },
+        "definition_span": {
+          "$ref": "#/$defs/Span",
+          "description": "Full source range of the effective reference definition."
+        },
+        "link_kind": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "inline"
+            },
+            {
+              "type": "string",
+              "const": "reference"
+            },
+            {
+              "type": "string",
+              "const": "collapsed"
+            },
+            {
+              "type": "string",
+              "const": "shortcut"
+            },
+            {
+              "type": "string",
+              "const": "autolink"
+            },
+            {
+              "type": "string",
+              "const": "email"
+            }
+          ]
         }
       },
       "required": [
@@ -1770,6 +1806,13 @@
           "minimum": 0,
           "maximum": 4294967295,
           "description": "Number of distinct targets this rule examined during this call."
+        },
+        "examined_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Paths of members on which the comparison evaluated at least one target."
         },
         "findings": {
           "type": "array",

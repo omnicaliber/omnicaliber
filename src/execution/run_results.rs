@@ -896,6 +896,9 @@ pub struct FileSetRecord {
     pub worker_targets: Option<u32>,
     /// Qualified rule identifier.
     pub rule: RuleId,
+    /// Members where the worker reports checking at least one target.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub examined_files: std::collections::BTreeSet<String>,
     /// Each set by its name in the rule's manifest.
     pub sets: std::collections::BTreeMap<String, FileSetMembers>,
     /// Why the rule has no complete result. A complete rule has none.

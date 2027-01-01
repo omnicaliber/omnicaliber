@@ -6,6 +6,7 @@ import type {
   Span,
   Finding as WireFinding,
   Fix as WireFix,
+  MarkdownNode as WireMarkdownNode,
 } from '../../../schemas/worker-protocol/typescript/worker-protocol.ts';
 import { LocatedText } from '../located-text.ts';
 
@@ -59,11 +60,14 @@ export interface CommentSpan {
 }
 
 export interface MarkdownNode {
-  readonly kind: NonNullable<CheckRequest['markdown_tree']>[number]['kind'];
+  readonly kind: WireMarkdownNode['kind'];
   readonly start: number;
   readonly end: number;
   readonly parent: number | undefined;
   readonly level: number | undefined;
+  readonly destination: string | undefined;
+  readonly linkKind: WireMarkdownNode['link_kind'];
+  readonly definitionSpan: readonly [number, number] | undefined;
 }
 
 /**
@@ -215,7 +219,9 @@ export class Document {
     }
     const text = this.#text('source');
     this.#tree ??= Object.freeze(
-      tree.map(({ kind, span, parent, level }, index) => {
+      tree.map((item, index) => {
+        const { kind, span, parent, level, destination, definition_span } =
+          item;
         if (
           index > 0 &&
           (parent === undefined ||
@@ -231,6 +237,14 @@ export class Document {
           end: text.stringIndex(span.end),
           parent,
           level,
+          destination,
+          linkKind: item.link_kind,
+          definitionSpan: definition_span
+            ? Object.freeze([
+                text.stringIndex(definition_span.start),
+                text.stringIndex(definition_span.end),
+              ] as const)
+            : undefined,
         });
       }),
     );

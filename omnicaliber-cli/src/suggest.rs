@@ -35,19 +35,19 @@ pub(crate) struct Options {
     #[arg(required = true)]
     files: Vec<PathBuf>,
     /// Normal rule configuration (JSON/JSON5); otherwise use directory discovery.
-    #[arg(long)]
+    #[arg(long, value_name = "FILE.json")]
     config: Option<PathBuf>,
     /// Generation model, endpoint, token cap, deadline, and style policy (JSON/JSON5).
     #[arg(long)]
     generation_config: PathBuf,
     /// Price assumptions with a mandatory finite run budget (JSON/JSON5).
-    #[arg(long)]
+    #[arg(long, value_name = "FILE.json5")]
     budget: PathBuf,
     /// Override the model identifier in the generation configuration.
     #[arg(long)]
     model: Option<String>,
     /// Select enabled rules by ID; repeat or separate with commas.
-    #[arg(long = "rule", value_delimiter = ',')]
+    #[arg(long = "rule", value_delimiter = ',', value_name = "ID")]
     selected: Vec<String>,
     /// Maximum generation attempts across the entire run.
     #[arg(long, default_value = "10", value_parser = clap::value_parser!(u32).range(1..=100))]
@@ -65,6 +65,7 @@ pub(crate) struct Options {
     #[arg(long, default_value = "suggest-v1")]
     cache_namespace: String,
     /// Read credentials from this dotenv file (default: .env).
+    /// Conflicts with --no-env-file.
     #[arg(long, conflicts_with = "no_env_file")]
     env_file: Option<PathBuf>,
     /// Read credentials only from the process environment.

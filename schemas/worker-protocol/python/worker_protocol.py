@@ -119,12 +119,24 @@ class Kind(Enum):
     thematic_break = "thematic_break"
 
 
+class LinkKind(Enum):
+    inline = "inline"
+    reference = "reference"
+    collapsed = "collapsed"
+    shortcut = "shortcut"
+    autolink = "autolink"
+    email = "email"
+
+
 @dataclass
 class MarkdownNode:
     kind: Kind
     span: Span
     parent: int | None = None
     level: int | None = None
+    destination: str | None = None
+    definition_span: Span | None = None
+    link_kind: LinkKind | None = None
 
 
 @dataclass
@@ -825,6 +837,7 @@ class Compared:
     subjects: list[str] | None = None
     subject_dependencies: RecordDependencyDeclaration | None = None
     targets_examined: int | None = None
+    examined_files: list[str] | None = None
     errors: list[str] | None = None
 
 

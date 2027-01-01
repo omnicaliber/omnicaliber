@@ -809,8 +809,10 @@ be asynchronous in TypeScript.
 - With `source` and `markdown_tree@1`, documents and file-set members shall
   expose the [Markdown tree](rules.md#markdown-tree-input) as
   `markdown_tree` in Python and `markdownTree` in TypeScript. Each immutable
-  node has `kind`, `parent`, `level`, `start` and `end`. Missing parent or level
-  is `None` or `undefined`. The SDK shall convert byte offsets to Python
+  node has `kind`, `parent`, `level`, `start` and `end`. Links and images also
+  expose `destination`, `link_kind` and the optional pair `definition_span`
+  (`linkKind` and `definitionSpan` in TypeScript). Missing fields are `None`
+  or `undefined`. The SDK shall convert all byte offsets to Python
   character indexes or UTF-16 indexes once per document on first access.
 - With `source` and `comment_spans`, Python's `document.comment_spans` and
   TypeScript's `document.commentSpans` shall give ordered, immutable comment

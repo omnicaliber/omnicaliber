@@ -22,6 +22,41 @@ Put options after the command. Use `omnicaliber check -- -draft.md` for a path t
 Use [`baseline-diff`](#check-a-baseline-after-an-upgrade) to compare accepted findings.
 Use [`run-diff`](#save-and-compare-runs) to compare the results of two checks.
 
+## Options by task
+
+Run `omnicaliber COMMAND --help` for the accepted values and conflicts.
+
+### File checks
+
+- `--base` selects the Git revision for a comparison of synchronization blocks.
+- `--jobs` limits the number of files that the CLI checks in parallel.
+- `--env-file` selects the file with provider credentials.
+- `--unsafe-fixes` includes changes that need review. Use `--fix-dry-run` to inspect them before you use `--fix`.
+- `--watch-poll` checks for changes at intervals. Use it when the file system does not send change events.
+- `--watch-debounce-ms` sets the delay in milliseconds after a change in watch mode.
+
+### Cache and diagnostics
+
+- `--cache-access` tests access to a remote cache for a reader or publisher.
+- `--require-remote` rejects local cache overrides and attempts to bypass the remote cache.
+- `--cache-only` checks the remote cache without provider requests. Use `--accounting-report` to record misses.
+- `--cache-ttl-seconds` limits the age of cached views and decisions.
+- `--cache-namespace` selects a separate set of cache entries.
+- `--decision-trace` records cache lookups for analysis. Use `--trace-salt` to specify the salt file.
+
+### Plugins and policy packs
+
+- `--tag` selects a release. Use `--approve` with the SHA-256 digest that you reviewed.
+- `plugin add` and `plugin update` accept `--export` to select exports by name.
+- `plugin fetch --locked` uses the versions in the lockfile. Use `--from` for a local directory with assets and attestations.
+- `check --plugin-override` tests an unsigned build for one run.
+
+### Suggestions and servers
+
+- `suggest --generation-config` selects the generation settings. Use `--model` to override the model identifier.
+- `--max-candidates` limits generation attempts. The suggestion cache at `--cache` can contain text from the source.
+- `mcp` and `server` use `--root` to select the workspace. Use `--allow-config-commands` only for trusted configurations.
+
 ## Upgrade from 0.18.0 to 0.19.0
 
 If your script reads the JSON ledger from standard error, add `--accounting-report costs.json` and read that file.
@@ -387,10 +422,29 @@ Look for `unstarted` in the text report or `unstarted_comparisons` in the JSON c
 An unstarted comparison alone does not change the exit code.
 Check a file from the omitted pair to run that comparison.
 
-Run `omnicaliber check --error-on unstarted-comparison .` in CI to fail on any missed pair.
+<!-- TODO(release:0.25.0): Breaking change. Verify unstarted-comparison and coverage for disabled and unselected pairs. -->
+
+**Unreleased.** Check your [release](https://github.com/omnicaliber/omnicaliber/releases). Version 0.24.0 could omit pairs from coverage when no selected file used their options.
+Coverage and saved runs now include every declared pair, even in disabled overrides.
+
+Run this step from the checkout root on every CI run, including deletions that give a hook no filenames.
+
+```sh
+omnicaliber check --error-on unstarted-comparison --rule-coverage .
+```
+
+This also checks file paths, so drop `--error-on missing-comparison-file` from this command.
+Exclusions, disabled overrides and `--rule` can now leave a gap that exits 2.
+Restore the file or enable the rule on a member, then rerun and check both counts.
+Move optional pairs to another configuration.
+Leave the gate off staged checks and intentional subsets.
+
 Coverage shows `partial` when some pairs ran and `unstarted` when none ran.
-If either side requires a match, a directory check reports missing dotfiles even without this flag.
-Exclusions and ignore files still apply.
+Missing files, extraction failures and empty required selections also exit 2.
+Read `command.notifications` and `command.outcome` alongside findings in JSON.
+A disagreement normally exits 1.
+Exit 0 means every declared pair ran, required selectors found names and no finding blocked the check.
+The command cannot detect a pair you removed from the configuration.
 
 For a glossary, set `language.require_match` to `true` to require a sentence across files with the same rule options.
 The [sentence counts](#sentence-selection-counts) show how many sentences the filter excluded.
@@ -449,7 +503,7 @@ Use `--budget FILE` to share a budget across cases.
 
 List every primary line for each rule you want to check. Repeat a number for two findings on one line.
 An empty list requires evidence that the rule checked a target.
-For workers, [report a positive target count](/how-to/python-rule/#report-rule-coverage) for that file.
+For document workers, [report a positive target count](/how-to/python-rule/#report-rule-coverage) for that file.
 
 Other findings do not fail the case. Exit code 1 means an expectation failed.
 Invalid input or an unexpected incomplete check takes precedence and gives exit code 2.
@@ -478,6 +532,17 @@ With CLI 0.18.0 or later, run `omnicaliber test --list suite.json` to see the ca
 The command checks the suite without loading the configuration or reading fixture files.
 Run a separate command to use `--case` or `--budget`. The CLI rejects either option with `--list`.
 
+### Upgrade policy cases from CLI 0.23.0 to 0.24.0
+
+If a case has `files`, replace the case-level `"path": "a.md"` with `"check": ["a.md"]`.
+Keep the `path` in each member of `files`.
+Cases without `files` keep their syntax.
+
+Update the CLI and the suite together.
+CLI 0.23.0 rejects `check`. CLI 0.24.0 rejects a case-level `path` with `files`.
+Each error gives exit code 2.
+With one checked path, you can omit `path` from the expectation, as in the next example.
+
 ### Select rules for a case
 
 Use `--case` to choose a case. Add `rules` to that case to limit which rules run.
@@ -502,10 +567,19 @@ Path overrides still apply.
 For the comparison below, add `"rules": ["omnicaliber/name-sets"]` to check only the setting names.
 Use `"rules": ["omnicaliber/name-sets", "omnicaliber/no-em-dash"]` to check both names and prose.
 
+<!-- TODO(release:0.25.0): Verify comparison selection in policy cases. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+To [test one pair](https://github.com/omnicaliber/omnicaliber/blob/main/examples/name-sets/README.md#test-one-comparison), give it a unique `"id": "routes"`.
+Set `"comparison": "routes"` and `"rules": ["omnicaliber/name-sets"]` on the case.
+
+Check only members of that pair. Supply its peers even when other comparisons share the checked file.
+Omit both fields to test the full policy.
+
 ### Isolate a comparison or repeat a model check
 
 Put all inputs in `files`. List the paths to evaluate in `check`.
-Other files supply context. When you check multiple paths, give each expectation a checked `path`.
+Other files supply context. When you check multiple paths, give each member expectation a checked `path`.
 
 The paths in `files` and `check` start at the configuration directory.
 Paths in `name-sets` selectors start at the Git checkout root.
@@ -526,9 +600,59 @@ This example puts the configuration at that root and compares settings in the RE
 }
 ```
 
+<!-- TODO(release:0.25.0): Breaking change. Verify primary paths in project test assertions. -->
+
+**Unreleased.** This notice applies before publication.
+Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If your release lacks this feature, [build the CLI from `main`](/how-to/build-cli/).
+
+If you check only `README.md`, an extra setting in `config.ts` can still trigger a finding.
+Previously, `"lines": [1]` on the README could match line 1 in the server file.
+Now a `lines` assertion fails whenever that check reports a finding in another file.
+Replace it with `"findings": [{"path": "config.ts", "line": 1, "severity": "error"}]` in the README expectation.
+Use the severity your rule emits.
+Run `omnicaliber test suite.json` again and verify that changing the finding path to `README.md` fails.
+
+For a file-set worker, use `{"rule":"links/check","clean_comparison":true}` without a path.
+The comparison must finish, report a positive target count and produce no findings across all files.
+For `"lines": []` on one file, name that file in `examined_files` during comparison.
+In Python, call `sets.report_targets(1, files=[member])` after checking one target in that member.
+
 Use one checked path for `stop` or `--fresh-trials`.
 A missing peer fails the comparison even if it exists on disk.
 Workers that open files directly still see the checkout.
+
+### Verify the location of a missing name
+
+Suppose an `equal` comparison for `omnicaliber/name-sets` uses the files below.
+Only `y/a.txt` contains `TWO`.
+The command `omnicaliber check y/b.txt` reports the missing name as an error in these two versions.
+
+| CLI    | Location      | Exit code |
+| ------ | ------------- | --------- |
+| 0.23.0 | `y/b.txt:1:1` | 1         |
+| 0.24.0 | `y/a.txt:2:1` | 1         |
+
+CLI 0.24.0 shows where the name occurs, even if you check only the other file.
+Keep findings for paths outside the command arguments.
+In a policy case with only `y/b.txt` in `check`, the line number can come from `y/a.txt`.
+To verify the file and line together, put the two paths in `check`.
+Give each expectation its own checked path.
+
+```json
+{
+  "name": "missing name",
+  "check": ["y/a.txt", "y/b.txt"],
+  "files": [
+    { "path": "y/a.txt", "text": "ONE\nTWO\n" },
+    { "path": "y/b.txt", "text": "ONE\n" }
+  ],
+  "expect": [
+    { "path": "y/a.txt", "rule": "omnicaliber/name-sets", "lines": [2] },
+    { "path": "y/b.txt", "rule": "omnicaliber/name-sets", "lines": [] }
+  ]
+}
+```
 
 ### Test a missing link
 

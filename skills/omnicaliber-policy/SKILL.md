@@ -1,6 +1,6 @@
 ---
 name: omnicaliber-policy
-description: Turn a review correction, style guide clause or domain convention into a tested policy using the project's existing tools. Use for rule selection, regression tests, a corpus trial and a rollout decision.
+description: Turn a review correction, style guide clause or domain convention into a tested policy using the project's existing tools. Use for cross-file relationships, rule selection, regression tests, a corpus trial and a rollout decision.
 ---
 
 # Turn feedback into a tested policy
@@ -13,12 +13,30 @@ Look for a second occurrence or an explicit standing requirement. Keep a
 one-time edit local. If two readings flag different inputs, ask for a case
 that separates them. Does "use invoice" also apply to a support ticket?
 
+## Map a cross-file policy
+
+Before running a check, list each relationship the clause requires. For each,
+name the authoritative path, the eligible entries on both sides, what identifies
+a match and which direction must hold. Does every documented route need a
+handler? Must every handler appear in the guide? Cite the owner's exceptions.
+Keep missing evidence and disputed scope separate from allowed differences.
+
+Choose edits that separate the policy from plausible weaker checks. Spend
+the available cases across that map and mark gaps. For example, if a method
+and path identify a route together, change the method while keeping the path.
+Record the original, one edit, expected finding and primary location or reason
+for silence, and the clause supporting it. Include a legal close call. Decide
+what a lost dependency should prevent you from concluding. Keep these
+predictions separate from run results. Revisit an expectation only with new
+policy evidence.
+
 ## Choose who should enforce it
 
 Before editing, inspect the project's actual linter and type checker
 settings, tests, hooks and CI on the affected paths. Verify exclusions,
-versions and whether findings block changes. If the existing check catches
-the violation and permits the exception, cite the evidence and stop.
+versions and whether findings block changes. If the existing check covers
+the planned cases, cite the evidence and keep it. For requested tests,
+continue with the owning harness.
 Compare tuning it, extending its framework, using OmniCaliber, adding a
 test or keeping human review. Weigh the harm of a miss against accuracy,
 available semantic facts, rollout effort and ongoing cost. Explain the
@@ -73,9 +91,10 @@ with a reviewer.
 
 ## Prove the boundary
 
-1. Write the [regression cases](example/test_policy.py) first. Show the
-   original mistake escapes the current check. A configuration error proves
-   nothing. Make the smallest change that catches it.
+1. Write the [regression cases](example/test_policy.py) first. If the
+   existing check passes the cases, keep it unchanged. If it misses a
+   violation or flags an exception, reproduce that mismatch before making
+   the smallest correction. A configuration error proves nothing.
 2. Assert the qualified ID, file and source span. For a missing element, assert
    whole-file evidence when the rule reports it. Check the correction, near
    miss, limit on both sides, legitimate exception and unrelated input.
@@ -83,7 +102,10 @@ with a reviewer.
 3. For relationships, remove and corrupt a dependency. Check that failures
    or unknown results remain visible alongside valid findings. Never infer
    absence from an incomplete inventory.
-4. Follow the [trial and rollout procedure](trial.md) on actual project files.
+4. Keep the cases fixed and weaken one condition in a disposable copy.
+   Confirm the predicted assertion fails. Restore and rerun. See
+   `omnicaliber-regression` for the full procedure.
+5. Follow the [trial and rollout procedure](trial.md) on actual project files.
    Return the policy links, patch, test and trial commands, observed results,
    proposed gate and decisions left to the owner. Separate proposals from
    actions taken. Respect requests for design only.

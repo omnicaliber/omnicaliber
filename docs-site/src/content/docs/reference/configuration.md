@@ -210,7 +210,86 @@ Checking only the version file does not check the workflows.
 Each configured action must appear at least once across the YAML files you check.
 Set `"require_match": false` on a pin to allow a subset without that action.
 Each matching step still needs its input.
-For `actions/setup-node`, use `node-version` or point `node-version-file` at the configured single-version file.
+
+<!-- TODO(release:0.25.0): Breaking change. Verify workflow pin precision and file diagnostics. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for partial versions and required runtime files.
+If your release lacks these checks, [build the CLI from main](/how-to/build-cli/).
+
+To make every setup step read the same files, put `24` in `.nvmrc` and `3.14` in `.python-version`.
+Save this policy in `omnicaliber.json`.
+
+```json
+{
+  "rules": {
+    "omnicaliber/workflow-pins": {
+      "enabled": true,
+      "options": {
+        "pins": [
+          {
+            "action": "actions/setup-node",
+            "input": "node-version-file",
+            "file": ".nvmrc"
+          },
+          {
+            "action": "actions/setup-python",
+            "input": "python-version-file",
+            "file": ".python-version"
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
+Save this workflow as `.github/workflows/runtimes.yml`.
+
+```yaml
+on: push
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - run: node --version && python --version
+```
+
+A literal overrides the file even when both agree.
+Remove the literal and use the configured path exactly.
+
+To allow literals too, change only `input` in each policy.
+
+| Action                 | Require the file                 | Allow a literal or the file |
+| ---------------------- | -------------------------------- | --------------------------- |
+| `actions/setup-node`   | `"input": "node-version-file"`   | `"input": "node-version"`   |
+| `actions/setup-python` | `"input": "python-version-file"` | `"input": "python-version"` |
+
+Node `24.12.0` satisfies `24`. Python `'3.14'` allows any patch on that line.
+A job requesting `24` can leave a project pin of `24.12.0`.
+Quote two-part versions in YAML so `'3.10'` stays distinct from `'3.1'`.
+
+Other actions require identical numeric versions.
+The rule cannot check zero-padded calendar versions like `26.04` or date strings like `2026-04`.
+
+### Before you upgrade
+
+If you use workflow pins, earlier checks required three components and treated Python file inputs alone as missing.
+Major and minor lines now count, and both setup actions accept the configured file.
+
+A wrong Node file path used to leave the check incomplete (exit 2).
+It now produces a finding (exit 1 at error severity).
+Check scripts that distinguish these codes.
+
+If you need an exact release, keep all three components in the project file.
+For shared files, switch the policy inputs as shown above and remove literal overrides.
+Run `omnicaliber check .github/workflows` and confirm that replacing a required file input with a matching literal fails.
 
 ## Excluded files
 
@@ -439,6 +518,11 @@ The [structured data specification](https://github.com/omnicaliber/omnicaliber/b
 in the source repository gives the full contract.
 
 ## Suppression comments
+
+Prefer a comment next to the affected source when the file and policy permit it.
+The reason stays with the code when you move them together.
+If you need a record of who approved the exception, use a
+[separate approval](/how-to/github-pull-requests/#record-an-intentional-exception).
 
 A suppression comment in a document hides the findings of a rule for a part of the
 file. The comment contains a directive and the rule IDs, with spaces between them.

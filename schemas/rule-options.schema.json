@@ -1110,13 +1110,33 @@
     },
     "omnicaliber/name-sets": {
       "$defs": {
+        "CaseSensitivity": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            }
+          ]
+        },
         "Comparison": {
           "additionalProperties": false,
           "properties": {
             "case_sensitive": {
+              "$ref": "#/properties/omnicaliber~1name-sets/$defs/CaseSensitivity",
               "default": true,
-              "description": "Set to false to ignore ASCII case in every component on both sides.",
-              "type": "boolean"
+              "description": "Use one Boolean for all components or one per component in capture order."
+            },
+            "id": {
+              "description": "Stable selector for a focused project policy case.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "left": {
               "$ref": "#/properties/omnicaliber~1name-sets/$defs/Side"
@@ -2044,7 +2064,7 @@
               "type": "string"
             },
             "file": {
-              "description": "Exact checkout path to a text file containing one X.Y.Z version.",
+              "description": "Exact checkout path to a text file containing one X, X.Y or X.Y.Z version.",
               "type": "string"
             },
             "input": {

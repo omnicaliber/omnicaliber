@@ -47,7 +47,7 @@ impl Row {
                 } else {
                     "partial"
                 },
-                "Pass a member of each unstarted comparison.",
+                "Check exclusions and overrides. Select name-sets and pass a member of each missing pair.",
             )
         } else if self.completed > 0 {
             if id.starts_with("omnicaliber/") {
@@ -105,12 +105,9 @@ struct UnstartedComparison {
 
 fn expected_comparisons(plan: &RunPlan) -> Result<BTreeSet<UnstartedComparison>, String> {
     let mut expected = BTreeSet::new();
-    let mut seen = std::collections::HashSet::new();
-    for rule in plan.inputs().iter().flat_map(|input| &input.rules.builtin) {
-        if rule.id() != "omnicaliber/name-sets" || !seen.insert(rule.options()) {
-            continue;
-        }
-        let (_, pairs) = rules_engineering::comparison_paths(rule.options())?;
+    let config = plan.host().configuration();
+    for (_, options) in config.rule_option_sources("omnicaliber/name-sets") {
+        let (_, pairs) = rules_engineering::comparison_paths(options)?;
         for (index, pair) in pairs.into_iter().enumerate() {
             let [left, right] = pair.paths;
             expected.insert(UnstartedComparison {
@@ -247,8 +244,10 @@ impl Expected {
                 .target_selections
                 .push(selection);
         }
-        if let Some(row) = rows.get_mut("omnicaliber/name-sets") {
-            row.record_unstarted(self.comparisons);
+        if !self.comparisons.is_empty() {
+            rows.entry("omnicaliber/name-sets".into())
+                .or_default()
+                .record_unstarted(self.comparisons);
         }
         for (id, row) in &mut rows {
             row.describe(id);
@@ -277,7 +276,7 @@ impl Expected {
 pub(crate) fn unstarted(rows: &Summary) -> impl Iterator<Item = String> + '_ {
     rows.get("omnicaliber/name-sets").into_iter()
         .flat_map(|row| &row.unstarted_comparisons)
-        .map(|pair| format!("omnicaliber/name-sets comparisons[{}] (configuration {:.12}) never started: {:?} and {:?}", pair.index, pair.configuration, pair.left, pair.right))
+        .map(|pair| format!("omnicaliber/name-sets comparisons[{}] (configuration {:.12}) never started: {:?} and {:?}. Check exclusions and overrides, then run the rule on a member.", pair.index, pair.configuration, pair.left, pair.right))
 }
 
 pub(crate) fn print(rows: &Summary, report: &RunReport) {

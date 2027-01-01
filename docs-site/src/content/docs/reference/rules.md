@@ -548,8 +548,8 @@ Update either list or allow a deliberate extra on the side where it occurs.
 
 Limitations:
 
-- Check any member to compare both sets. A path such as \`specs/\*.md\` combines all matching files in that directory. Findings cite the file where the name occurs. Set \`options.max_files\` from 1 to 64 (default 32) to bound each group and the distinct peers across comparisons for one checked file.
-- Use \`equal\`, \`subset\` or \`superset\` from left to right. Names match exactly by default. Set \`case_sensitive\` to false on a comparison to ignore ASCII case in every component, including exceptions. On each side, \`allow_extra\` accepts strings, arrays of captures or objects with \`name\` and \`reason\`.
+- Check any member to compare both sets. A path such as \`specs/\*.md\` combines all matching files in that directory. Each ASCII digit range before the star requires one leading digit. Findings cite the file where the name occurs. Set \`options.max_files\` from 1 to 64 (default 32) to bound each group and the distinct peers across comparisons for one checked file.
+- Use \`equal\`, \`subset\` or \`superset\` from left to right. Names match exactly by default. Set \`case_sensitive\` to false on a comparison to ignore ASCII case in every component, including exceptions. For mixed case rules, supply one Boolean per capture in order. Give a comparison an \`id\` to select it in a policy case. On each side, \`allow_extra\` accepts strings, arrays of captures or objects with \`name\` and \`reason\`.
 - An exact path with a pattern and no section can read plain UTF-8 text, including .env.example or an extensionless inventory. Name either file explicitly to start the comparison when discovery skips it.
 - Compare all regex captures in order per match, optionally under a unique Markdown heading. Use \`items_at\` or \`keys_at\` with a JSON Pointer in YAML or JSON. Use \`keys\` for a named JavaScript, TypeScript or TSX object or Python dictionary. Later writes through a simple alias can make the registry ambiguous. Unresolved keys prevent claims of absence on that side.
 
@@ -1047,9 +1047,12 @@ Run \`omnicaliber check .github/workflows\` to check the workflows against the p
 
 Limitations:
 
-- Each matching YAML step needs the input. For actions/setup-node, node-version-file can name the configured single-version file.
-- Each action must appear across the selected YAML files. Set require_match to false for partial runs that may omit it.
-- Omit tool for a file containing just one X.Y.Z release. Expressions and version ranges leave the check incomplete.
+- Use one to three decimal components without leading zeros. Quote two-part YAML versions such as '3.10' because a number can lose the final zero.
+- The rule does not interpret CalVer or full SemVer syntax. Zero-padded dates (26.04), dashed dates (2026-04), prereleases, build metadata and v prefixes leave the check incomplete.
+- Only node-version for actions/setup-node and python-version for actions/setup-python allow narrower versions. For example, 24.12.0 satisfies 24. Other inputs require identical numeric declarations.
+- The rule checks declarations. It cannot resolve expressions, ranges or moving aliases such as latest, or verify which release a runner installs.
+- Select node-version-file or python-version-file to require the configured path and forbid literal overrides. File inputs need a single-version file without a tool selector. The rule checks both inputs when present.
+- Each matching YAML step needs its input. Each action must appear across the selected YAML files unless you set require_match to false.
 
 Suite: `engineering`. Maturity: `preview`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 

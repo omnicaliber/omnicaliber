@@ -277,6 +277,27 @@ impl RunPlan {
         proposed: &[PathBuf],
         incoming: Option<&str>,
     ) -> Result<Self, String> {
+        let due = request
+            .arguments
+            .map(|arguments| {
+                host.due_with_proposed(
+                    arguments,
+                    request.selected,
+                    proposed,
+                    request.reject == Reject::PolicyCase,
+                )
+            })
+            .transpose()?
+            .unwrap_or_default();
+        Self::plan_with_sets(host, request, due, incoming)
+    }
+
+    pub(super) fn plan_with_sets(
+        host: Host,
+        request: PlanRequest<'_>,
+        due: DueFileSets,
+        incoming: Option<&str>,
+    ) -> Result<Self, String> {
         let PlanRequest {
             inputs,
             arguments,
@@ -285,12 +306,6 @@ impl RunPlan {
             shows_skips,
             reject,
         } = request;
-        let due = arguments
-            .map(|arguments| {
-                host.due_with_proposed(arguments, selected, proposed, reject == Reject::PolicyCase)
-            })
-            .transpose()?
-            .unwrap_or_default();
         let mut skips = Applicability::for_run(&due);
         let mut planned = Vec::new();
         let mut members = BTreeMap::new();
@@ -478,6 +493,20 @@ impl RunPlan {
     #[must_use]
     pub fn inputs(&self) -> &[SelectedInput] {
         &self.inputs
+    }
+
+    pub(super) fn explain_unrecognized_inputs(&mut self, message: &str) {
+        for selected in &mut self.inputs {
+            if let Err(error) = &mut selected.format
+                && selected.rejected.is_none()
+                && selected
+                    .input
+                    .path()
+                    .is_some_and(|path| self.host.unrecognized(path))
+            {
+                message.clone_into(error);
+            }
+        }
     }
 
     /// The file-set rules that the run needs.

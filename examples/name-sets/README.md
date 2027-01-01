@@ -81,8 +81,79 @@ omnicaliber check guide.md methods.md
 Only the first comparison reports differences. Replace `get` with `PUT`
 and both comparisons fail. The second ignores ASCII case in every
 component and in `allow_extra`. It leaves selectors and filenames alone.
-For a case-sensitive path paired with a lowercase method, use the
-[Python worker](../file-sets/README.md#normalize-framework-methods).
+For a case-sensitive path paired with a lowercase method, use
+`"case_sensitive": [false, true]` with the method first.
+
+## Test one comparison
+
+Run this in an empty directory outside Git with a build from source.
+
+```sh
+cat > omnicaliber.json <<'JSON'
+{
+  "rules": {
+    "omnicaliber/name-sets": {
+      "options": {
+        "comparisons": [
+          {
+            "id": "routes",
+            "relation": "equal",
+            "case_sensitive": [false, true],
+            "left": {"file": "index.md", "select": {"pattern": "(GET|PUT) (/[A-Za-z]+)"}, "require_match": true},
+            "right": {"file": "server.md", "select": {"pattern": "(get|put) (/[A-Za-z]+)"}, "require_match": true}
+          },
+          {
+            "id": "decisions",
+            "relation": "equal",
+            "left": {"file": "index.md", "select": {"pattern": "ADR-([0-9]+)"}},
+            "right": {"file": "[0-9]*.md", "select": {"pattern": "ADR-([0-9]+)"}, "require_match": true}
+          }
+        ]
+      }
+    }
+  }
+}
+JSON
+cat > suite.json <<'JSON'
+{
+  "config": "omnicaliber.json",
+  "cases": [{
+    "name": "preserve path case",
+    "rules": ["omnicaliber/name-sets"],
+    "comparison": "routes",
+    "check": ["index.md", "server.md"],
+    "files": [
+      {"path": "index.md", "text": "GET /Users"},
+      {"path": "server.md", "text": "get /Users"}
+    ],
+    "expect": [
+      {"path": "index.md", "rule": "omnicaliber/name-sets", "lines": []},
+      {"path": "server.md", "rule": "omnicaliber/name-sets", "lines": []}
+    ]
+  }]
+}
+JSON
+omnicaliber test suite.json
+```
+
+The case passes without a decision file. Change the server path to
+`/users` and both lines fail. Removing `comparison` makes the missing
+decision file an error. Omit `rules` too for a whole-policy case.
+
+Try the full check with files on disk. The digit prefix keeps the index
+out of the decision inventory. Each `[0-9]` matches one ASCII digit.
+The star matches the rest of the stem in that directory.
+
+```sh
+printf 'GET /Users\nADR-01\n' > index.md
+echo 'get /Users' > server.md
+echo ADR-01 > 01-first.md
+omnicaliber check --error-on unstarted-comparison --rule-coverage .
+echo ADR-02 > 02-next.md
+omnicaliber check 02-next.md
+```
+
+The last command reports the new decision missing from the index.
 
 ## Compare hooks and routes
 
@@ -203,6 +274,20 @@ version and run the check again to see a completed comparison.
 Delete either file and the directory check exits 2. In CI, use
 `omnicaliber check --error-on unstarted-comparison .` to catch a pair
 that the walk skipped, even when both files exist.
+
+With the CLI on PATH, add this step after checkout and installation
+in a GitHub Actions job that runs on every pull request.
+
+```yaml
+- name: Check every declared comparison
+  run: omnicaliber check --error-on unstarted-comparison --rule-coverage .
+```
+
+Try the step locally with the files above. Matching versions exit 0,
+24 against 25 exits 1, and renaming `.nvmrc` exits 2. Restore the file
+and replace its contents with `latest`. The comparison starts but selects
+zero digits, so the command exits 2 again. Keep the gate off staged
+checks. A commit that only deletes a file can skip the hook entirely.
 
 ## Check each workflow runtime
 

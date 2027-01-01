@@ -8,6 +8,7 @@ pub(crate) struct OutputArguments {
     #[arg(long, value_enum, value_name = "LEVEL")]
     min_severity: Option<MinSeverity>,
     /// Show only error findings. Hide URL progress.
+    /// Conflicts with --min-severity.
     #[arg(long, conflicts_with = "min_severity")]
     pub(super) quiet: bool,
 }

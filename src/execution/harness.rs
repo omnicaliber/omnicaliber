@@ -938,20 +938,47 @@ impl Suite {
             Texts::new(sources)
         };
         let arguments = run::named(&inputs);
-        let plan = RunPlan::new(
-            host.with_texts(texts.clone()),
-            PlanRequest {
-                inputs,
-                arguments: Some(&arguments),
-                selected: std::slice::from_ref(&case.rule),
-                offered: RuleServices::of(&RuleService::ALL),
-                shows_skips: true,
-                reject: Reject::Plan,
-            },
-        )?;
-        if case.files.is_some() && plan.file_sets().rules.is_empty() {
-            return Err(format!("{}: files requires a file-set rule", case.rule));
-        }
+        let host = host.with_texts(texts.clone());
+        let request = PlanRequest {
+            inputs,
+            arguments: Some(&arguments),
+            selected: std::slice::from_ref(&case.rule),
+            offered: RuleServices::of(&RuleService::ALL),
+            shows_skips: true,
+            reject: Reject::Plan,
+        };
+        let plan = if case.files.is_some() {
+            const OUTSIDE: &str = "outside the selected file sets. Correct the fixture path or change the set pattern to include it";
+            let due = host.due_with_proposed(&arguments, request.selected, &[], true)?;
+            if let Some(rule) = due.skipped.first() {
+                let paths = fixtures
+                    .iter()
+                    .map(|file| file.path.display().to_string())
+                    .collect::<Vec<_>>();
+                return Err(format!(
+                    "{rule}: {}; {}: {OUTSIDE}",
+                    super::file_sets::NO_MEMBERS,
+                    paths.join(", ")
+                ));
+            }
+            let incomplete = due
+                .rules
+                .iter()
+                .any(|rule| rule.inventory_error().is_some());
+            let mut plan = RunPlan::plan_with_sets(host, request, due, None)?;
+            if plan.file_sets().rules.is_empty() {
+                return Err(format!("{}: files requires a file-set rule", case.rule));
+            }
+            // The planner keeps members without a format separate from unreadable inputs.
+            plan.explain_unrecognized_inputs(if incomplete {
+                "could not confirm file-set membership because discovery was incomplete"
+            } else {
+                OUTSIDE
+            });
+            plan
+        } else {
+            RunPlan::new(host, request)?
+        };
         let config = plan.host().configuration();
         let mut project_inputs = config.project_inputs();
         if let Some(path) = &project_inputs
@@ -1498,6 +1525,7 @@ fn an_unread_member_prevents_assessing_a_matched_collection_stop() {
             withheld: 0,
             suppressed: 0,
             worker_targets: None,
+            examined_files: std::collections::BTreeSet::new(),
             sets: [("jobs".into(), jobs)].into(),
             failures: vec!["incomplete collection".into()],
         }],

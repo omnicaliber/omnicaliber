@@ -180,15 +180,23 @@ pub struct ValueCheck {
     pub snapshot: Option<Snapshot>,
 }
 
-/// Match a literal path or a leading star in the final path component.
+/// Match a literal path or a filename pattern with optional leading digits.
 #[must_use]
 pub fn matches_member(pattern: &str, path: &str) -> bool {
     let (dir, leaf) = pattern.rsplit_once('/').unwrap_or(("", pattern));
-    let Some(suffix) = leaf.strip_prefix('*') else {
+    let rest = leaf.trim_start_matches("[0-9]");
+    let Some(suffix) = rest.strip_prefix('*') else {
         return pattern == path;
     };
     let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
-    dir == parent && !name.starts_with('.') && name.ends_with(suffix)
+    let digits = (leaf.len() - rest.len()) / "[0-9]".len();
+    dir == parent
+        && !name.starts_with('.')
+        && name.strip_suffix(suffix).is_some_and(|stem| {
+            stem.as_bytes()
+                .get(..digits)
+                .is_some_and(|prefix| prefix.iter().all(u8::is_ascii_digit))
+        })
 }
 
 /// Bounded access to linked files.

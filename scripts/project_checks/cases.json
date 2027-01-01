@@ -1,0 +1,166 @@
+{
+  "config": "policy.json",
+  "cases": [
+    {
+      "name": "quoted ampersand and comment",
+      "rules": ["project-checks/cli-examples"],
+      "path": "example.md",
+      "text": "```sh\nomnicaliber check --old-flag \"x&y.md\" # a | b\n```",
+      "expect": [{"rule": "project-checks/cli-examples", "lines": [2]}]
+    },
+    {
+      "name": "skip variable and check literal",
+      "rules": ["project-checks/cli-examples"],
+      "path": "example.md",
+      "text": "```sh\nomnicaliber check --jobs \"$JOBS\" file.md\nomnicaliber check --old-flag file.md\n```",
+      "expect": [{"rule": "project-checks/cli-examples", "lines": [3]}]
+    },
+    {
+      "name": "cache before invalid rules",
+      "rules": ["project-checks/configuration"],
+      "path": "example.md",
+      "text": "```json\n{\"cache\": {}, \"rules\": false}\n```",
+      "expect": [{"rule": "project-checks/configuration", "lines": [2]}]
+    },
+    {
+      "name": "ignore JSON5 and check JSON",
+      "rules": ["project-checks/configuration"],
+      "path": "example.md",
+      "text": "```json5\n{\"rules\": {},}\n```\n```json\n{\"rules\": false}\n```",
+      "expect": [{"rule": "project-checks/configuration", "lines": [5]}]
+    },
+    {
+      "name": "check \"two files.md\" --output-format json",
+      "rules": ["project-checks/cli-examples"],
+      "path": "example.md",
+      "text": "```sh\nomnicaliber check \"two files.md\" --output-format json\n```",
+      "expect": [{"rule": "project-checks/cli-examples", "lines": []}]
+    },
+    {
+      "name": "check a.md --old-flag",
+      "rules": ["project-checks/cli-examples"],
+      "path": "example.md",
+      "text": "```sh\nomnicaliber check a.md --old-flag\n```",
+      "expect": [{"rule": "project-checks/cli-examples", "lines": [2]}]
+    },
+    {
+      "name": "check a.md --output-format bogus",
+      "rules": ["project-checks/cli-examples"],
+      "path": "example.md",
+      "text": "```sh\nomnicaliber check a.md --output-format bogus\n```",
+      "expect": [{"rule": "project-checks/cli-examples", "lines": [2]}]
+    },
+    {
+      "name": "obsolete",
+      "rules": ["project-checks/cli-examples"],
+      "path": "example.md",
+      "text": "```sh\nomnicaliber obsolete\n```",
+      "expect": [{"rule": "project-checks/cli-examples", "lines": [2]}]
+    },
+    {
+      "name": "shared flags",
+      "rules": ["project-checks/cli-design"],
+      "path": "input.txt",
+      "text": "{\"command\": \"check\", \"name\": \"wait\", \"values\": [\"N\"], \"help\": \"Wait in seconds. Conflicts with --fast.\", \"conflicts\": [\"fast\"]}\n{\"command\": \"test\", \"name\": \"wait\", \"values\": [\"N\"], \"help\": \"Wait in seconds. Conflicts with --fast.\", \"conflicts\": [\"fast\"]}\n{\"command\": \"check\", \"name\": \"summary\", \"values\": null, \"help\": \"Show byte ranges.\", \"conflicts\": []}\n{\"command\": \"check\", \"name\": \"summary\", \"values\": null, \"help\": \"Show details.\", \"conflicts\": []}\n",
+      "expect": [{"rule": "project-checks/cli-design", "lines": []}]
+    },
+    {
+      "name": "changed units",
+      "rules": ["project-checks/cli-design"],
+      "path": "input.txt",
+      "text": "{\"command\": \"check\", \"name\": \"wait\", \"values\": [\"N\"], \"help\": \"Wait in seconds. Conflicts with --fast.\", \"conflicts\": [\"fast\"]}\n{\"command\": \"test\", \"name\": \"wait\", \"values\": [\"N\"], \"help\": \"Wait in milliseconds. Conflicts with --fast.\", \"conflicts\": [\"fast\"]}\n",
+      "expect": [{"rule": "project-checks/cli-design", "lines": [2]}]
+    },
+    {
+      "name": "missing help",
+      "rules": ["project-checks/cli-design"],
+      "path": "input.txt",
+      "text": "{\"command\": \"check\", \"name\": \"summary\", \"values\": null, \"help\": null, \"conflicts\": []}\n",
+      "expect": [{"rule": "project-checks/cli-design", "lines": [1]}]
+    },
+    {
+      "name": "missing conflict",
+      "rules": ["project-checks/cli-design"],
+      "path": "input.txt",
+      "text": "{\"command\": \"check\", \"name\": \"wait\", \"values\": [\"N\"], \"help\": \"Wait in seconds.\", \"conflicts\": [\"fast\"]}\n",
+      "expect": [{"rule": "project-checks/cli-design", "lines": [1]}]
+    },
+    {
+      "name": "different value names",
+      "rules": ["project-checks/cli-design"],
+      "path": "input.txt",
+      "text": "{\"command\": \"check\", \"name\": \"wait\", \"values\": [\"N\"], \"help\": \"Wait in seconds. Conflicts with --fast.\", \"conflicts\": [\"fast\"]}\n{\"command\": \"test\", \"name\": \"wait\", \"values\": [\"MS\"], \"help\": \"Wait in seconds. Conflicts with --fast.\", \"conflicts\": [\"fast\"]}\n",
+      "expect": [{"rule": "project-checks/cli-design", "lines": [2]}]
+    },
+    {
+      "name": "exact option",
+      "rules": ["project-checks/option-reference"],
+      "path": "input.txt",
+      "text": "Use --jobs",
+      "expect": [{"rule": "project-checks/option-reference", "lines": []}]
+    },
+    {
+      "name": "longer option",
+      "rules": ["project-checks/option-reference"],
+      "path": "input.txt",
+      "text": "Use --jobs-max",
+      "expect": [{"rule": "project-checks/option-reference", "lines": [1]}]
+    },
+    {
+      "name": "valid configuration",
+      "rules": ["project-checks/configuration"],
+      "path": "policy.md",
+      "text": "```json\n{\"rules\":{\"omnicaliber/no-em-dash\":{}}}\n```\n```json\n{\"rules\":{\"example\":{\"sets\":{},\"options_schema\":{}}}}\n```",
+      "expect": [{"rule": "project-checks/configuration", "lines": []}]
+    },
+    {
+      "name": "valid navigation",
+      "rules": ["project-checks/navigation"],
+      "path": "docs-site/src/content/docs/valid.md",
+      "text": "See /guide/#old",
+      "expect": [{"rule": "project-checks/navigation", "lines": []}]
+    },
+    {
+      "name": "valid fragments",
+      "rules": ["project-checks/fragments"],
+      "path": "docs-site/src/content/docs/valid.md",
+      "text": "See /guide/#old",
+      "expect": [{"rule": "project-checks/fragments", "lines": []}]
+    },
+    {
+      "name": "valid outcome",
+      "rules": ["project-checks/tutorial-outcome"],
+      "path": "tutorial.json",
+      "text": "{\"path\": \"example.md\", \"text\": \"Expect a spelling warning.\"}",
+      "expect": [{"rule": "project-checks/tutorial-outcome", "lines": []}]
+    },
+    {
+      "name": "invalid configuration",
+      "rules": ["project-checks/configuration"],
+      "path": "policy.md",
+      "text": "```json\n{\"rules\":false}\n```\n```json\n{\"rules\":{\"example\":{\"sets\":{},\"options_schema\":{}}}}\n```",
+      "expect": [{"rule": "project-checks/configuration", "lines": [2]}]
+    },
+    {
+      "name": "invalid navigation",
+      "rules": ["project-checks/navigation"],
+      "path": "docs-site/src/content/docs/invalid.md",
+      "text": "See /guide/#old",
+      "expect": [{"rule": "project-checks/navigation", "lines": [1]}]
+    },
+    {
+      "name": "invalid fragments",
+      "rules": ["project-checks/fragments"],
+      "path": "docs-site/src/content/docs/invalid.md",
+      "text": "See /guide/#old",
+      "expect": [{"rule": "project-checks/fragments", "lines": [1]}]
+    },
+    {
+      "name": "invalid outcome",
+      "rules": ["project-checks/tutorial-outcome"],
+      "path": "tutorial.json",
+      "text": "{\"path\": \"example.md\", \"text\": \"Run the check.\"}",
+      "expect": [{"rule": "project-checks/tutorial-outcome", "lines": [1]}]
+    }
+  ]
+}

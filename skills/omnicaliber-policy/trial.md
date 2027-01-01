@@ -63,6 +63,15 @@ Close the ticket.
 
 ## Check a baseline with an equal-count swap
 
+Use this ratchet for existing debt. Prefer a narrow inline suppression with
+a reason for an intentional exception when policy permits it. If a reviewer
+must authorize the exception, request a separate decision. See the
+[JSON approval workflow](../../scripts/approvals/README.md) for a Git example. Keep review notes
+outside images, videos and posts where comments would reach readers.
+Identify the artifact, rule, exact evidence and expiry. For a templated
+link, ask which destination the route tests cover. A baseline entry alone
+cannot answer that question.
+
 Use disposable copies for this exercise. In a project, run the gate from the
 same root on the same scope in CI. Review every unsuppressed finding first.
 A write accepts all of them, including unrelated rules and warnings. Avoid
@@ -98,5 +107,8 @@ omnicaliber baseline-diff old.json next.json
 
 The gate passed. The diff showed zero additions and one removal. After
 review, replace the tracked baseline with the candidate and rerun the gate.
+Leave any independent approval record untouched. Compare its revision before
+and after refresh. Verify in a disposable copy that withdrawing an exception
+still blocks a rule that requires review, even with the new baseline.
 Repeat for each batch. When no debt remains, remove the baseline and run
 the ordinary check.

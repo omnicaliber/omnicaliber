@@ -1,6 +1,7 @@
 //! Compare each selected action input with its project's runtime pin.
 use omnicaliber_core::{
     artifacts::structured::{Document, StructuredData},
+    artifacts::text::TextSource,
     execution::{
         ExecutionError, Finding, RelatedLocation,
         linked_source::{Linked, LinkedFiles, MAX_LINKED_FILES, is_plain_text_peer},
@@ -14,7 +15,14 @@ use omnicaliber_core::{
 use serde_json::Value;
 use std::{collections::HashSet, sync::Arc};
 
-use super::version_pins::release;
+fn runtime_version(value: &str) -> bool {
+    (1..=3).contains(&value.split('.').count())
+        && value.split('.').all(|part| {
+            !part.is_empty()
+                && (part == "0" || !part.starts_with('0'))
+                && part.bytes().all(|b| b.is_ascii_digit())
+        })
+}
 
 const RULE: &str = "omnicaliber/workflow-pins";
 
@@ -32,7 +40,7 @@ struct Pin {
     action: String,
     /// Input name under the step's with mapping.
     input: String,
-    /// Exact checkout path to a text file containing one X.Y.Z version.
+    /// Exact checkout path to a text file containing one X, X.Y or X.Y.Z version.
     file: String,
     /// Select a tool from a .tool-versions file instead of reading the entire value.
     tool: Option<String>,
@@ -50,7 +58,7 @@ omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
     const SOURCE_REQUIREMENTS: SourceRequirements = SourceRequirements::Comments;
     const GUIDANCE: Option<&'static str> =
-        Some("Match each configured workflow input to the project's exact runtime version.");
+        Some("Match each configured workflow input to the project's runtime version line.");
     type Options = Options;
     type Prepared = PreparedLinkedSource;
     fn metadata() -> Metadata {
@@ -63,9 +71,12 @@ impl RuleDefinition for Definition {
 {"rules":{"omnicaliber/workflow-pins":{"enabled":true,"options":{"pins":[{"action":"oven-sh/setup-bun","input":"bun-version","file":".tool-versions","tool":"bun"}]}}}}
 Run `omnicaliber check .github/workflows` to check the workflows against the pin."#,
                 limitations: &[
-                    "Each matching YAML step needs the input. For actions/setup-node, node-version-file can name the configured single-version file.",
-                    "Each action must appear across the selected YAML files. Set require_match to false for partial runs that may omit it.",
-                    "Omit tool for a file containing just one X.Y.Z release. Expressions and version ranges leave the check incomplete.",
+                    "Use one to three decimal components without leading zeros. Quote two-part YAML versions such as '3.10' because a number can lose the final zero.",
+                    "The rule does not interpret CalVer or full SemVer syntax. Zero-padded dates (26.04), dashed dates (2026-04), prereleases, build metadata and v prefixes leave the check incomplete.",
+                    "Only node-version for actions/setup-node and python-version for actions/setup-python allow narrower versions. For example, 24.12.0 satisfies 24. Other inputs require identical numeric declarations.",
+                    "The rule checks declarations. It cannot resolve expressions, ranges or moving aliases such as latest, or verify which release a runner installs.",
+                    "Select node-version-file or python-version-file to require the configured path and forbid literal overrides. File inputs need a single-version file without a tool selector. The rule checks both inputs when present.",
+                    "Each matching YAML step needs its input. Each action must appear across the selected YAML files unless you set require_match to false.",
                 ],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::LinkedSource,
@@ -78,7 +89,7 @@ Run `omnicaliber check .github/workflows` to check the workflows against the pin
             available_in_browser: true,
             supports_comment_bodies: false,
             on_by_default: false,
-            semantics: "2".into(),
+            semantics: "3".into(),
         }
     }
 
@@ -99,13 +110,22 @@ Run `omnicaliber check .github/workflows` to check the workflows against the pin
                     && s.bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
             };
+            let (literal, reference) = pin.inputs();
+            if pin.tool.is_some()
+                && reference.is_some_and(|key| pin.input.eq_ignore_ascii_case(key))
+            {
+                return Err(format!(
+                    "{} requires a single-version file without tool",
+                    pin.input
+                ));
+            }
             if !pin.action.contains('/')
                 || !pin.action.split('/').all(name)
                 || !name(&pin.input)
                 || pin.tool.as_deref().is_some_and(|tool| !name(tool))
                 || !seen.insert((
                     pin.action.to_ascii_lowercase(),
-                    pin.input.to_ascii_lowercase(),
+                    literal.to_ascii_lowercase(),
                 ))
             {
                 return Err("provide a unique owner/action and input without a revision, and a valid tool name".into());
@@ -234,6 +254,25 @@ fn linked_error(error: &str, span: std::ops::Range<usize>) -> ExecutionError {
 type ProjectVersion = Result<(String, RelatedLocation), String>;
 
 impl Pin {
+    fn inputs(&self) -> (&str, Option<&str>) {
+        for (action, literal, reference) in [
+            ("actions/setup-node", "node-version", "node-version-file"),
+            (
+                "actions/setup-python",
+                "python-version",
+                "python-version-file",
+            ),
+        ] {
+            if self.action.eq_ignore_ascii_case(action)
+                && (self.input.eq_ignore_ascii_case(literal)
+                    || self.input.eq_ignore_ascii_case(reference))
+            {
+                return (literal, Some(reference));
+            }
+        }
+        (&self.input, None)
+    }
+
     fn check_step(
         &self,
         doc: &Document<'_>,
@@ -254,36 +293,69 @@ impl Pin {
             );
             return;
         };
+        let (literal, reference) = self.inputs();
+        let require_file = !literal.eq_ignore_ascii_case(&self.input);
         let mut found = false;
-        for (key, value) in inputs {
-            let reference = self.action.eq_ignore_ascii_case("actions/setup-node")
-                && self.input.eq_ignore_ascii_case("node-version")
-                && key.eq_ignore_ascii_case("node-version-file");
-            if !reference && !key.eq_ignore_ascii_case(&self.input) {
+        for name in std::iter::once(literal).chain(reference) {
+            let mut matches = inputs
+                .iter()
+                .filter(|(key, _)| key.eq_ignore_ascii_case(name));
+            let Some((key, value)) = matches.next() else {
                 continue;
-            }
+            };
             found = true;
             let pointer = format!("{step_path}/with/{}", pointer_key(key));
             let span = doc.location(&pointer);
-            if reference {
-                if self.tool.is_some() || value.as_str() != Some(&self.file) {
-                    report.errors.push(
+            if matches.next().is_some() {
+                report
+                    .errors
+                    .push(ExecutionError::from(format!("ambiguous action input {key}")).at(span));
+                continue;
+            }
+            if Some(name) == reference {
+                match value.as_str().filter(|path| {
+                    !path.trim().is_empty() && !path.contains("${{") && self.tool.is_none()
+                }) {
+                    Some(path) if path == self.file => {
+                        if let Err(error) = cached.get_or_insert_with(|| self.read(files)) {
+                            report.errors.push(linked_error(error, span));
+                        }
+                    }
+                    Some(path) => {
+                        self.wrong_source(&format!("{key} names {path:?}"), key, span, report);
+                    }
+                    None => report.errors.push(
                         ExecutionError::from(format!(
-                            "{key} must name the single-version file {:?}",
-                            self.file
+                            "{key} needs a literal path to a single-version file without tool"
                         ))
                         .at(span),
-                    );
-                } else if let Err(error) = cached.get_or_insert_with(|| self.read(files)) {
-                    report.errors.push(linked_error(error, span));
+                    ),
                 }
-            } else if let Some(actual) = value.as_str().filter(|s| release(s)) {
-                let result = cached.get_or_insert_with(|| self.read(files));
-                self.compare(actual, span, result, report);
+                continue;
+            }
+            let actual = value
+                .as_str()
+                .or_else(|| value.is_u64().then(|| &doc.source()[span.clone()]));
+            if let Some(actual) = actual.filter(|s| runtime_version(s)) {
+                if require_file {
+                    self.wrong_source(
+                        &format!("{key} overrides the project file"),
+                        &self.input,
+                        span,
+                        report,
+                    );
+                } else {
+                    self.compare(
+                        actual,
+                        span,
+                        cached.get_or_insert_with(|| self.read(files)),
+                        report,
+                    );
+                }
             } else {
                 report.errors.push(
                     ExecutionError::from(format!(
-                        "expected an exact X.Y.Z version for {key} at {pointer}"
+                        "expected X, X.Y or X.Y.Z for {key} at {pointer}. Quote two-part versions to preserve precision."
                     ))
                     .at(span),
                 );
@@ -294,11 +366,41 @@ impl Pin {
         }
     }
 
+    fn wrong_source(
+        &self,
+        problem: &str,
+        key: &str,
+        span: std::ops::Range<usize>,
+        report: &mut CheckResult,
+    ) {
+        report.findings.push(Finding {
+            rule_id: omnicaliber_core::rule_id::RuleId::from_static(RULE),
+            finding_code: Some("source".into()),
+            reference_type: None,
+            structured: None,
+            message: format!("{}: {problem}. Use only {key}: {}.", self.action, self.file),
+            span,
+            related: vec![],
+            frequency: None,
+            confidence: None,
+            fix: None,
+        });
+    }
+
     fn missing(&self, doc: &Document<'_>, path: &str, report: &mut CheckResult) {
         report.errors.push(
             ExecutionError::from(format!("{} requires with.{}", self.action, self.input))
                 .at(doc.location(&format!("{path}/uses"))),
         );
+    }
+
+    fn accepts(&self, actual: &str, project: &str) -> bool {
+        let (_, file_input) = self.inputs();
+        actual == project
+            || (file_input.is_some()
+                && actual
+                    .strip_prefix(project)
+                    .is_some_and(|suffix| suffix.starts_with('.')))
     }
 
     fn compare(
@@ -309,21 +411,23 @@ impl Pin {
         report: &mut CheckResult,
     ) {
         match expected {
-            Ok((version, related)) if version != actual => report.findings.push(Finding {
-                rule_id: omnicaliber_core::rule_id::RuleId::from_static(RULE),
-                finding_code: Some("mismatch".into()),
-                reference_type: None,
-                structured: None,
-                message: format!(
-                    "{} sets {} to {actual}. Use {version} from {}.",
-                    self.action, self.input, self.file
-                ),
-                span,
-                related: vec![related.clone()],
-                frequency: None,
-                confidence: None,
-                fix: None,
-            }),
+            Ok((version, related)) if !self.accepts(actual, version) => {
+                report.findings.push(Finding {
+                    rule_id: omnicaliber_core::rule_id::RuleId::from_static(RULE),
+                    finding_code: Some("mismatch".into()),
+                    reference_type: None,
+                    structured: None,
+                    message: format!(
+                        "{} sets {} to {actual}. Use '{version}' from {}.",
+                        self.action, self.input, self.file
+                    ),
+                    span,
+                    related: vec![related.clone()],
+                    frequency: None,
+                    confidence: None,
+                    fix: None,
+                });
+            }
             Ok(_) => {}
             Err(error) => report.errors.push(linked_error(error, span)),
         }
@@ -345,8 +449,8 @@ impl Pin {
         };
         let version = self
             .version(&file.text)
-            .filter(|v| release(v))
-            .ok_or_else(|| format!("{}: expected one exact X.Y.Z version", source()))?;
+            .filter(|v| runtime_version(v))
+            .ok_or_else(|| format!("{}: expected one X, X.Y or X.Y.Z version", source()))?;
         let start = version.as_ptr() as usize - file.text.as_ptr() as usize;
         Ok((version.to_owned(), file.cited(start..start + version.len())))
     }

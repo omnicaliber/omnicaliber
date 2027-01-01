@@ -119,6 +119,19 @@ on each document check and prose adapter result. Use
 `"dependencies": {"values": {}}` for a document-only check.
 Omitting the field leaves the scope unknown.
 
+## Markdown nodes
+
+<!-- TODO(release:0.25.0): Breaking change. Verify Markdown node constructors and collapsed ranges. -->
+
+**Unreleased.** Workers requesting `markdown_tree@1` with `source` receive
+[link and image destinations](../../docs/requirements/rules.md#where-does-a-markdown-link-point)
+in both check and collect requests. Regenerate strict validators. Rust
+`MarkdownNode` literals need `destination`, `link_kind` and `definition_span`.
+Set them to `None` for other kinds. In `[page][]` followed by a blank line
+and `[page]: a`, verify that the use now includes the trailing `[]` and
+the destination is `a`. Recheck stored spans and fixes that used to add
+two bytes to the parser range.
+
 ## Structural capabilities
 
 Exports requiring `omnicaliber/fact-inputs@1` receive `InputCheckRequest` with

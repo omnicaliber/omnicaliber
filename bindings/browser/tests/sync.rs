@@ -289,3 +289,26 @@ fn loaded_groups_count_the_checked_member_once_and_bound_peer_reads() -> Result<
     assert!(checks(&result).is_empty(), "{result}");
     Ok(())
 }
+
+#[test]
+fn numbered_inventory_keeps_path_case() -> Result<(), String> {
+    let config = r#"{"rules":{"omnicaliber/name-sets":{"options":{"comparisons":[{
+        "left":{"file":"index.md","select":{"pattern":"(GET) (/Users)"}},
+        "relation":"equal","case_sensitive":[false,true],
+        "right":{"file":"[0-9]*.md","select":{"pattern":"(get) (/users)"}}
+    }]}}}}"#;
+    let result = lint_json(
+        "GET /Users",
+        config,
+        &options(
+            "index.md",
+            &[("1.md", "get /users"), ("other.md", "get /users")],
+        ),
+    )?;
+    assert_eq!(
+        checks(&result),
+        ["missing-name", "missing-name"],
+        "{result}"
+    );
+    Ok(())
+}

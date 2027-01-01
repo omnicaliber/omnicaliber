@@ -164,6 +164,16 @@ returns 0 even for differences and 2 on failure. Inspect additions, removals
 and uncertain matches. A removal proves neither repair nor execution.
 Check unfiltered results without baseline acceptance when permitted.
 
+Audit exceptions separately. For the [local approval gate](../../scripts/approvals/README.md),
+inspect the decision file and JSON report. A baseline shows grandfathered debt. An inline
+reason explains an omission. Neither proves that an authorized reviewer
+agreed. Check the independent review history for actor, authority, rationale,
+time, expiry and revocation. Compare the approved project, path, rule and
+evidence with the current finding. Report both matches when debt and approval
+overlap. In a copy, test an expired decision with the baseline still present.
+Flag a pass if policy requires approval. Call an exception unused only after
+a complete check of its scope and dependencies. List gaps as unassessed.
+
 ## Try to disprove each suspicion
 
 Check how the tool learns which items exist. Compare the policy scope

@@ -99,7 +99,7 @@
                 "relation": "equal",
                 "right": {
                   "file": "playground/tests/sync.spec.js",
-                  "select": {"pattern": "selectOption\\(\\s*['\"](sync-[^'\"]+)['\"]"}
+                  "select": {"pattern": "(?m)^[ \\t]*await[ \\t]+page\\.locator\\(['\"]#examples['\"]\\)\\.selectOption\\(\\s*['\"](sync-[^'\"]+)['\"]"}
                 }
               },
               {
@@ -110,7 +110,7 @@
                 "relation": "equal",
                 "right": {
                   "file": "playground/tests/sync.spec.js",
-                  "select": {"pattern": "\\[\\s*['\"](names-[^'\"]+)['\"]"}
+                  "select": {"pattern": "(?m)^[ \\t]*\\[\\s*['\"](names-[^'\"]+)['\"]"}
                 }
               }
             ]

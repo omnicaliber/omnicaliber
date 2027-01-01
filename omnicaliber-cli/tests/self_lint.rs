@@ -79,7 +79,7 @@ const COPIED: &[(&str, &str)] = &[
     ),
     (
         "playground/tests/sync.spec.js",
-        "selectOption('sync-code');\nconst names = ['names-registry'];\n",
+        "await page.locator('#examples').selectOption('sync-code');\nconst names = [\n['names-registry']\n];\n",
     ),
     ("ci-versions.txt", "nodejs 24.1.0\nbun 1.3.0\n"),
     (

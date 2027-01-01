@@ -40,6 +40,8 @@ mod output_args;
 mod output_format;
 mod packs;
 mod plugin_cli;
+#[cfg(test)]
+mod project_checks;
 mod project_tests;
 mod rule_coverage;
 mod run_diff;
@@ -94,7 +96,8 @@ enum DiscoveryWarning {
     /// A name-sets comparison names a missing file. Check paths even outside
     /// the selected inputs. Conflicts with --watch.
     MissingComparisonFile,
-    /// An effective name-sets comparison never started. Conflicts with --watch.
+    /// Audit files and require every declared name-sets comparison to run,
+    /// even with exclusions, disabled overrides or --rule. Conflicts with --watch.
     UnstartedComparison,
 }
 
@@ -146,18 +149,22 @@ struct Arguments {
     #[arg(long, value_name = "FILE.json5")]
     budget: Option<PathBuf>,
     /// Estimate full base cost without host model calls. Warn over cap. Runs configured workers.
+    /// Conflicts with --baseline, --write-baseline, --accounting-report.
     #[arg(long, requires = "budget", conflicts_with_all = ["baseline", "write_baseline", "accounting_report"])]
     plan: bool,
     /// Print compact base totals, price gaps and conditional stages. Omit --summary for the ledger.
     #[arg(long, requires = "plan")]
     summary: bool,
     /// Verify remote access and print JSON without checking files or calling providers.
+    /// Conflicts with --plan, --cache-only, --watch, --files-from, --accounting-report.
     #[arg(long, value_parser = ["reader","publisher"], conflicts_with_all = ["plan","cache_only","enabled","files","files_from","accounting_report"])]
     cache_access: Option<String>,
     /// Reject local cache overrides and bypasses before provider work.
+    /// Conflicts with --plan, --watch.
     #[arg(long, conflicts_with_all = ["plan","enabled"])]
     require_remote: bool,
     /// Look up remote decisions without provider requests. Save misses in the accounting report.
+    /// Conflicts with --plan, --watch, --fix, --fix-dry-run, --write-baseline, --save-run, --decision-trace, --cache-diagnostics.
     #[arg(long, requires = "accounting_report", conflicts_with_all = ["plan","enabled","fix","fix_dry_run","write_baseline","save_run","study"])]
     cache_only: bool,
     #[arg(skip)]
@@ -195,12 +202,14 @@ struct Arguments {
     #[arg(long)]
     fix: bool,
     /// Compute fixes and print a unified diff without writing any file.
+    /// Conflicts with --fix.
     #[arg(long, conflicts_with = "fix")]
     fix_dry_run: bool,
     /// Also apply unsafe-tier fixes; requires --fix or --fix-dry-run.
     #[arg(long)]
     unsafe_fixes: bool,
     /// Report only findings absent from this baseline.
+    /// Conflicts with --write-baseline.
     #[arg(long, value_name = "FILE.json", conflicts_with = "write_baseline")]
     baseline: Option<PathBuf>,
     /// Record current unsuppressed findings and exit successfully if all files were checked.
@@ -214,6 +223,7 @@ struct Arguments {
     #[arg(long, value_enum)]
     output_format: Option<OutputFormat>,
     /// Save the unfiltered evaluation for run-diff alongside normal output.
+    /// Conflicts with --watch, --plan.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["enabled", "plan"])]
     save_run: Option<PathBuf>,
     #[command(flatten)]
@@ -224,6 +234,7 @@ struct Arguments {
     #[arg(long)]
     verbose: bool,
     /// Summarize rule coverage for this run on stderr or in the JSON report.
+    /// Conflicts with --watch, --plan.
     #[arg(long, conflicts_with_all = ["enabled", "plan"])]
     rule_coverage: bool,
     /// When expanding directory and glob inputs, do not read .gitignore or
@@ -248,19 +259,24 @@ struct Arguments {
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..=256))]
     jobs: Option<u16>,
     /// Share cached views, decisions and network observations across trusted Git worktrees.
+    /// Conflicts with --cache-dir, --plugin-override.
     #[arg(long, value_name = "LABEL", conflicts_with_all = ["cache_dir", "plugin_override"], group = "worker_storage")]
     worktree_cache: Option<String>,
     /// Allow document workers to cache values in this private host directory.
+    /// Conflicts with --no-cache, --plugin-override.
     #[arg(long, group = "worker_storage", requires = "worker_cache_scope", conflicts_with_all = ["no_cache", "plugin_override"])]
     worker_cache: Option<PathBuf>,
     /// Identify the trust context for local worker data.
+    /// Conflicts with --no-cache, --plugin-override.
     #[arg(long, conflicts_with_all = ["no_cache", "plugin_override"], value_parser = clap::builder::NonEmptyStringValueParser::new())]
     worker_cache_scope: Option<String>,
     /// Record pseudonymous cache lookups in a new file for offline replay.
+    /// Conflicts with --no-cache, --plan, --watch.
     #[arg(long, value_name="FILE", requires="trace_salt", conflicts_with_all=["no_cache","plan","enabled"])]
     #[arg(group = "study")]
     decision_trace: Option<PathBuf>,
     /// Write private diagnostics for rule evaluations, views and decisions.
+    /// Conflicts with --plan, --watch, --fix, --fix-dry-run, --decision-trace.
     #[arg(long,value_name="FILE",requires="trace_salt",conflicts_with_all=["plan","enabled","fix","fix_dry_run","decision_trace"])]
     #[arg(group = "study")]
     cache_diagnostics: Option<PathBuf>,
@@ -274,9 +290,11 @@ struct Arguments {
     #[command(flatten)]
     watch: WatchArguments,
     /// Read literal file paths, one per line, from FILE or - for stdin.
+    /// Conflicts with --watch.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["files", "enabled"])]
     files_from: Option<PathBuf>,
     /// Separate paths in --files-from with NUL bytes instead of newlines.
+    /// Conflicts with --watch.
     #[arg(long, requires = "files_from", conflicts_with_all = ["files", "enabled"])]
     null: bool,
     /// Markdown, MDX, JSON, JSONL, CSV, YAML, HTML, SVG, EML, PDF, DOCX, PNG, JPEG, or audio (WAV, MP3, M4A, FLAC, OGG) files; use - to read stdin once.
@@ -287,6 +305,7 @@ struct Arguments {
 #[derive(clap::Args)]
 struct HostArguments {
     /// Read credentials from this dotenv file instead of .env; MCP paths use --root.
+    /// Conflicts with --no-env-file.
     #[arg(long, conflicts_with = "no_env_file")]
     env_file: Option<PathBuf>,
     /// Ignore dotenv files; read credentials only from the process environment.
@@ -327,6 +346,7 @@ struct CacheArguments {
 #[derive(clap::Args)]
 struct WatchArguments {
     /// Re-run the per-file checks whenever an input, the config, or a file that it names changes.
+    /// Conflicts with --plan, --accounting-report, --estimate-reuse-from, --write-baseline.
     #[arg(long = "watch", conflicts_with_all = ["plan", "accounting_report", "estimate_reuse_from", "write_baseline"])]
     enabled: bool,
     /// Coalesce a burst of filesystem events for this many milliseconds before re-running.
@@ -947,7 +967,8 @@ fn audit_comparison_files(
     notes: &mut DiscoveryNotes,
 ) {
     const ID: &str = "omnicaliber/name-sets";
-    if !warnings.contains(&DiscoveryWarning::MissingComparisonFile) {
+    let all = warnings.contains(&DiscoveryWarning::UnstartedComparison);
+    if !all && !warnings.contains(&DiscoveryWarning::MissingComparisonFile) {
         return;
     }
     let config = plan.host().configuration();
@@ -974,8 +995,11 @@ fn audit_comparison_files(
             let groups = pair
                 .each_ref()
                 .map(|pattern| checkout.audit_members(pattern));
-            let mut active = false;
+            let mut active = all;
             for (pattern, paths) in pair.iter().zip(&groups) {
+                if active {
+                    break;
+                }
                 let Ok(paths) = paths else {
                     // The failed listing might contain the only applicable override.
                     active = true;
@@ -2541,12 +2565,14 @@ async fn prepare_run(
     loaded: Option<(Config, PathBuf)>,
     account: Option<&omnicaliber_core::accounting::Account>,
     cache: &model_services::SharedCache,
-    fixture: Option<(&Texts, &project_tests::Policy<'_>, &[String])>,
+    fixture: Option<(&Texts, &project_tests::Policy<'_>, &project_tests::Case)>,
 ) -> Result<PreparedRun, String> {
-    let selected = fixture.map_or(args.selected.as_slice(), |(_, _, rules)| rules);
-    let (host, providers, search, fixture) = if let Some((texts, policy, _)) = fixture {
+    let selected = fixture.map_or(args.selected.as_slice(), |(_, _, case)| {
+        case.rules.as_deref().unwrap_or_default()
+    });
+    let (host, providers, search, fixture) = if let Some((texts, policy, case)) = fixture {
         (
-            policy.workers.case_host()?,
+            case.case_host(policy)?,
             policy.providers.clone(),
             None,
             Some(texts),

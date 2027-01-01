@@ -1943,6 +1943,13 @@ impl ::std::convert::From<&CompareResponse> for CompareResponse {
 #[doc = "        \"type\": \"string\""]
 #[doc = "      }"]
 #[doc = "    },"]
+#[doc = "    \"examined_files\": {"]
+#[doc = "      \"description\": \"Paths of members on which the comparison evaluated at least one target.\","]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"type\": \"string\""]
+#[doc = "      }"]
+#[doc = "    },"]
 #[doc = "    \"findings\": {"]
 #[doc = "      \"type\": \"array\","]
 #[doc = "      \"items\": {"]
@@ -1979,6 +1986,9 @@ pub struct Compared {
     #[doc = "What the rule couldn't decide. The rule is incomplete, and its findings stay."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub errors: ::std::vec::Vec<::std::string::String>,
+    #[doc = "Paths of members on which the comparison evaluated at least one target."]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub examined_files: ::std::vec::Vec<::std::string::String>,
     pub findings: ::std::vec::Vec<SetFinding>,
     #[doc = "Additional external inputs per checked subject, including clean subjects."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -7502,6 +7512,14 @@ impl ::std::convert::From<&MappedText> for MappedText {
 #[doc = "    \"span\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"definition_span\": {"]
+#[doc = "      \"description\": \"Full source range of the effective reference definition.\","]
+#[doc = "      \"$ref\": \"#/$defs/Span\""]
+#[doc = "    },"]
+#[doc = "    \"destination\": {"]
+#[doc = "      \"description\": \"Decoded target on every link and image, including empty destinations.\","]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
 #[doc = "    \"kind\": {"]
 #[doc = "      \"anyOf\": ["]
 #[doc = "        {"]
@@ -7615,6 +7633,34 @@ impl ::std::convert::From<&MappedText> for MappedText {
 #[doc = "      \"maximum\": 6.0,"]
 #[doc = "      \"minimum\": 1.0"]
 #[doc = "    },"]
+#[doc = "    \"link_kind\": {"]
+#[doc = "      \"anyOf\": ["]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"inline\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"reference\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"collapsed\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"shortcut\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"autolink\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"email\""]
+#[doc = "        }"]
+#[doc = "      ]"]
+#[doc = "    },"]
 #[doc = "    \"parent\": {"]
 #[doc = "      \"type\": \"integer\","]
 #[doc = "      \"minimum\": 0.0"]
@@ -7628,9 +7674,17 @@ impl ::std::convert::From<&MappedText> for MappedText {
 #[doc = r" </details>"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct MarkdownNode {
+    #[doc = "Full source range of the effective reference definition."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub definition_span: ::std::option::Option<Span>,
+    #[doc = "Decoded target on every link and image, including empty destinations."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub destination: ::std::option::Option<::std::string::String>,
     pub kind: MarkdownNodeKind,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub level: ::std::option::Option<::std::num::NonZeroU64>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub link_kind: ::std::option::Option<MarkdownNodeLinkKind>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub parent: ::std::option::Option<u64>,
     pub span: Span,
@@ -7907,6 +7961,120 @@ impl ::std::convert::TryFrom<&::std::string::String> for MarkdownNodeKind {
     }
 }
 impl ::std::convert::TryFrom<::std::string::String> for MarkdownNodeKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "`MarkdownNodeLinkKind`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"anyOf\": ["]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"inline\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"reference\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"collapsed\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"shortcut\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"autolink\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"email\""]
+#[doc = "    }"]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum MarkdownNodeLinkKind {
+    #[serde(rename = "inline")]
+    Inline,
+    #[serde(rename = "reference")]
+    Reference,
+    #[serde(rename = "collapsed")]
+    Collapsed,
+    #[serde(rename = "shortcut")]
+    Shortcut,
+    #[serde(rename = "autolink")]
+    Autolink,
+    #[serde(rename = "email")]
+    Email,
+}
+impl ::std::convert::From<&Self> for MarkdownNodeLinkKind {
+    fn from(value: &MarkdownNodeLinkKind) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for MarkdownNodeLinkKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Inline => f.write_str("inline"),
+            Self::Reference => f.write_str("reference"),
+            Self::Collapsed => f.write_str("collapsed"),
+            Self::Shortcut => f.write_str("shortcut"),
+            Self::Autolink => f.write_str("autolink"),
+            Self::Email => f.write_str("email"),
+        }
+    }
+}
+impl ::std::str::FromStr for MarkdownNodeLinkKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "inline" => Ok(Self::Inline),
+            "reference" => Ok(Self::Reference),
+            "collapsed" => Ok(Self::Collapsed),
+            "shortcut" => Ok(Self::Shortcut),
+            "autolink" => Ok(Self::Autolink),
+            "email" => Ok(Self::Email),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for MarkdownNodeLinkKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for MarkdownNodeLinkKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MarkdownNodeLinkKind {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,

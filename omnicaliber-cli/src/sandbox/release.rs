@@ -22,7 +22,7 @@ pub(crate) struct Selection {
     #[arg(long = "export", value_delimiter = ',')]
     exports: Vec<String>,
     /// Approve the exact SHA-256 printed by the review command.
-    #[arg(long)]
+    #[arg(long, value_name = "SHA256")]
     approve: Option<String>,
 }
 

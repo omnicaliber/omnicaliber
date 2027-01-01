@@ -64,6 +64,27 @@ def respond(request, collect=nothing, compare=nothing):
 
 
 class FileSetTests(unittest.TestCase):
+    def test_markdown_image_fact(self):
+        tree = [
+            {"kind": "document", "span": {"start": 0, "end": 7}},
+            {
+                "kind": "image",
+                "parent": 0,
+                "span": {"start": 0, "end": 7},
+                "link_kind": "inline",
+                "destination": "b",
+            },
+        ]
+
+        def collect(member, _options):
+            node = member.markdown_tree[1]
+            yield member.source_fact(node.start, node.end, node.destination)
+
+        request = dict(COLLECT, source="![a](b)", markdown_tree=tree)
+        (fact,) = respond(request, collect)["result"]["facts"]
+        self.assertEqual(fact["value"], "b")
+        self.assertEqual(fact["location"]["span"], tree[1]["span"])
+
     def test_stage_declarations_and_subjects(self):
         def compare(sets, _options):
             sets.declare_dependencies({"catalog": "r7"})
@@ -90,6 +111,15 @@ class FileSetTests(unittest.TestCase):
         self.assertIn("CollectedSets.report_targets", collected["result"]["errors"][0])
         compared = respond(COMPARE, compare=lambda sets, _: sets.report_targets(0))
         self.assertEqual(compared["result"]["targets_examined"], 0)
+
+    def test_comparison_names_only_examined_files(self):
+        def compare(sets, _options):
+            member = sets["usages"].files[0]
+            sets.report_targets(1, files=[member, member])
+
+        result = respond(COMPARE, compare=compare)["result"]
+        self.assertEqual(result["targets_examined"], 1)
+        self.assertEqual(result["examined_files"], ["a.ts"])
 
     def test_reference_fact_keeps_byte_offsets_without_source(self):
         span = {"start": 3, "end": 11}
