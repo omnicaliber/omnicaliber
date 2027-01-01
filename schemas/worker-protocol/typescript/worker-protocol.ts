@@ -141,7 +141,8 @@ export type InputCheckRequest = ExportRequest & {
       | RelationshipFacts
       | DependencyFacts
       | CodeDiagnostics
-      | MappedProse;
+      | MappedProse
+      | SourceText;
   };
 };
 export type InputCheckResponse = Response & {
@@ -900,12 +901,21 @@ export interface ProseSegment {
   span: Span;
   confidence?: number;
 }
+export interface SourceText {
+  source: SourceIdentity;
+  identity: string;
+  snapshot: Snapshot;
+  capability: 'omnicaliber/source-text@1';
+  complete: boolean;
+  text: string;
+}
 export interface InputIdentity {
   identity: string;
   capability:
     | 'omnicaliber/code-diagnostics@1'
     | 'omnicaliber/code-dependencies@1'
     | 'omnicaliber/structured-records@1'
+    | 'omnicaliber/source-text@1'
     | 'omnicaliber/mapped-prose@1'
     | 'omnicaliber/relationships@1'
     | 'omnicaliber/headings@1'

@@ -22,6 +22,9 @@ that no rule covers yet.
 [Add skills to your coding agent](/how-to/agent-skills/)
 to find corrections in Git, write rules or check that rules agree.
 
+[How OmniCaliber uses OmniCaliber](/explanation/using-omnicaliber/)
+shows the rules we use for code, workflows and documentation.
+
 [Give feedback](/how-to/give-feedback/) about a check you kept or a step that stopped you.
 
 ## Why a new linter?

@@ -164,6 +164,103 @@ fn rule_coverage_does_not_repeat_worker_calls() {
 }
 
 #[test]
+fn audit_distinguishes_skipped_rules_from_partial_coverage() {
+    let project = Project::new(
+        &json!({"rules":{"team/fields":{}, "team/code":{}}}),
+        FIND_NOTHING,
+    );
+    project.write("a.txt", "one");
+    project.write("b.json", r#"{"name":"two"}"#);
+    let ordinary = project.json(&["--rule-coverage", "a.txt"]);
+    assert_eq!(ordinary.code, Some(0), "{}", ordinary.stderr);
+    assert!(
+        ordinary.report()["rule_coverage"]["team/fields"]["advice"]
+            .as_str()
+            .unwrap()
+            .contains("--rule")
+    );
+    let audit = ["--error-on", "ineligible-rule", "a.txt"];
+    let failed = project.json(&audit);
+    assert_eq!(failed.code, Some(2), "{}", failed.stderr);
+    let command = &failed.report()["command"];
+    assert_eq!(command["outcome"], "failed");
+    let note = &command["notifications"][0];
+    assert_eq!(note["kind"], "rule_coverage");
+    assert_eq!(note["rule"], "team/fields");
+    assert_eq!(note["requirement"], "eligible_input");
+    let text = project.run(&audit);
+    assert!(
+        text.stderr.contains("team/fields: no eligible input") && text.stderr.contains("--rule"),
+        "{}",
+        text.stderr
+    );
+    let mixed = ["--error-on", "ineligible-rule", "a.txt", "b.json"];
+    let partial = project.run(&mixed);
+    assert_eq!(partial.code, Some(0), "{}", partial.stderr);
+    let strict = project.run(&["--require-complete", "team/fields", "a.txt", "b.json"]);
+    assert_eq!(strict.code, Some(2));
+    assert!(
+        strict.stderr.contains("completed on 1 of 2"),
+        "{}",
+        strict.stderr
+    );
+}
+
+#[test]
+fn worker_minimum_uses_reported_counts_across_the_run() {
+    let project = Project::new(
+        &json!({"rules":{"team/count":{}}}),
+        &format!(
+            "{FIND_NOTHING}
+if r['source'] != 'missing': result['targets_examined'] = int(r['source'])"
+        ),
+    );
+    for (name, value) in [
+        ("a.txt", "0"),
+        ("b.txt", "missing"),
+        ("c.txt", "2"),
+        ("d.txt", "3"),
+    ] {
+        project.write(name, value);
+    }
+    for (name, reason) in [("a.txt", "a count of 0"), ("b.txt", "no count")] {
+        assert_eq!(
+            project
+                .run(&["--require-complete", "team/count", name])
+                .code,
+            Some(0)
+        );
+        let failed = project.run(&["--min-worker-targets", "team/count=1", name]);
+        assert_eq!(failed.code, Some(2));
+        assert!(failed.stderr.contains(reason), "{}", failed.stderr);
+    }
+    let run = project.json(&[
+        "--rule-coverage",
+        "--require-complete",
+        "team/count",
+        "--min-worker-targets",
+        "team/count=5",
+        "a.txt",
+        "b.txt",
+        "c.txt",
+        "d.txt",
+    ]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(
+        run.report()["rule_coverage"]["team/count"]["status"],
+        "unknown"
+    );
+    let failed = project.json(&["--min-worker-targets", "team/count=6", "c.txt", "d.txt"]);
+    assert_eq!(failed.code, Some(2));
+    assert_eq!(
+        failed.report()["command"]["notifications"][0]["requirement"],
+        "worker_targets"
+    );
+    let absent = project.run(&["--require-complete", "team/absent", "c.txt"]);
+    assert_eq!(absent.code, Some(2));
+}
+
+#[test]
 fn worker_counts_survive_partial_failure_and_saving() {
     let worker = format!(
         "{FIND_NOTHING}
@@ -187,6 +284,8 @@ elif r['export'] == 'mapped' and r['inputs']['text']['segments'][0]['text'] == '
     project.write("b.txt", "beta");
     let run = project.json(&[
         "--rule-coverage",
+        "--require-complete",
+        "team/code",
         "--save-run",
         "saved.json",
         "a.txt",
@@ -195,6 +294,11 @@ elif r['export'] == 'mapped' and r['inputs']['text']['segments'][0]['text'] == '
     assert_eq!(run.code, Some(2), "{}", run.stderr);
     let report = run.report();
     let saved: Value = serde_json::from_str(&project.read("saved.json")).unwrap();
+    assert!(
+        run.stderr.contains("team/code: completed on 0 of 2"),
+        "{}",
+        run.stderr
+    );
     let rows = &report["rule_coverage"];
     assert_eq!(saved["rule_coverage"], *rows);
     assert_eq!(

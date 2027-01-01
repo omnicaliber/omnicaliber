@@ -281,6 +281,7 @@ fn command_notifications(
         match notification.condition {
             Condition::UnmatchedOverride { .. } => configuration.push(value),
             Condition::NoApplicableRule { .. }
+            | Condition::RuleCoverage { .. }
             | Condition::DiscoveryError
             | Condition::SkippedSymlink { .. }
             | Condition::RedundantPath { .. }

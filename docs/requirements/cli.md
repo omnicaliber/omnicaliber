@@ -975,7 +975,7 @@ The total for all three remains unknown. Counts cannot establish that
 a finding disappeared because someone fixed it.
 
 The summary shall never run a check or request a judgment. Suppression,
-baselines and display filters shall have no effect on coverage. Coverage
+baselines and display filters shall have no effect on coverage. The summary alone
 shall change neither gate nor exit code.
 
 We adopt pytest's distinction between empty and successful work and adapt
@@ -984,6 +984,62 @@ default warning because a hook often supplies a single unrelated file.
 An effective profile explains intent. Only execution evidence can distinguish
 a clean check from an empty selection. See the
 comparison and trials.
+
+#### Require rule coverage
+
+A tutorial check can skip every Markdown file because the worker needs
+mapped prose. The frontmatter check still runs, so no file looks unchecked.
+The CLI shall mention `--rule` in coverage advice for skipped rules and
+file sets without members. Naming a rule already requires an eligible input.
+It cannot catch a worker that completes on an empty inventory.
+
+Apply these options to the final check, without changing rule selection.
+Reject them with `--plan`, `--watch` or `--cache-access`. An access probe
+checks no inputs. Repeat the last two coverage options for different rules.
+
+- `--error-on ineligible-rule` shall report each rule skipped on every
+  intended input and each file set with no requested member. Use the coverage
+  rows above. Include the skip reasons and advice. A completed check with
+  an empty selector had an eligible input. An incomplete check already fails.
+  Run on `.` for a repository audit. A focused run audits only its selection.
+  Use `--error-on unmatched-override` separately for patterns that match nothing.
+- `--require-complete ID` shall require a document rule to record a
+  `completed` result for every selected input, including paths where an
+  override disables it. Fail on zero inputs, absent rules, skips, empty
+  selections or incomplete checks. A worker can complete without reporting
+  a count. A file-set comparison cannot attest to per-file completion
+  ([ADR 0064](../decisions/0064-worker-rules-over-file-sets.md)).
+- `--min-worker-targets ID=N` shall require a worker rule to report at
+  least N targets in total. Require a positive integer. A missing count
+  supplies no evidence. In the example above, four meets a minimum of four
+  despite the missing count. Distinguish no reports from an explicit zero.
+  A cached decision can satisfy both requirements without a provider call.
+
+On failure, print the rule, reason and remedy on standard error and emit a
+`rule_coverage` command error with the rule ID and requirement
+(`eligible_input`, `complete` or `worker_targets`). Exit 2 and preserve
+findings and evaluation errors. Keep the finding gate and coverage status
+unchanged. Only `--rule-coverage` requests the full summary in the check report.
+
+[pre-commit](https://pre-commit.com/#meta-hooks) separates its repository
+audit from ordinary hook skips. We follow that split. Even a single default
+summary on a root scan would flag optional formats such as audio in a
+text-only project. [ESLint](https://eslint.org/docs/latest/use/command-line-interface#--no-warn-ignored)
+lets hooks suppress ignored-file warnings under a warning limit. A file
+warning misses the tutorial case on both staged files and a full scan.
+[Snyk Test](https://docs.snyk.io/developer-tools/snyk-cli/commands/test)
+uses exit 3 when no project qualifies. Here another rule can succeed in
+either run, so use the existing command failure with a rule ID.
+
+[ArchUnit](https://www.archunit.org/userguide/html/000_Index.html#_fail_rules_on_empty_should)
+rejects empty class selections by default and allows per-rule exceptions.
+We adapt its per-rule control. A hook can legitimately see no commands,
+while the job that generates the command inventory can require one.
+[Beer and colleagues](https://research.ibm.com/publications/efficient-detection-of-vacuity-in-temporal-model-checking)
+show how a valid temporal formula can hide a condition that never arises.
+This motivates asking for evidence that a check ran. Their work gives no
+threshold for lint jobs, and none of these comparisons establishes that
+a worker counted the intended targets.
 
 #### What a selector matched
 
@@ -1156,6 +1212,7 @@ The JSON report from `check` shall carry a `command` object with two fields:
 | `no_applicable_rule`     | `warning`                                                    | `path`                                     | `toolExecutionNotifications`     |
 | `redundant_path`         | `warning`                                                    | `path`, `alternate`                        | `toolExecutionNotifications`     |
 | `skipped_symlink`        | `error` with `--error-on skipped-symlink`, else `warning`    | `path`, `reason`                           | `toolExecutionNotifications`     |
+| `rule_coverage`          | `error`                                                      | `rule`, `requirement`                      | `toolExecutionNotifications`     |
 | `discovery_error`        | `error`                                                      | None                                       | `toolExecutionNotifications`     |
 | `interrupted`            | `error`                                                      | None                                       | `toolExecutionNotifications`     |
 | `baseline_not_generated` | `error`                                                      | None                                       | `toolExecutionNotifications`     |

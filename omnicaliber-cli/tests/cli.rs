@@ -390,7 +390,18 @@ async fn partial_checks_reuse_decisions_and_views() {
 
 #[cfg(unix)]
 fn check_access_and_lookup(root: &std::path::Path, run: impl Fn(&[&str], &str, &str) -> Output) {
+    for flag in [
+        "--require-complete=team/check",
+        "--min-worker-targets=team/check=1",
+        "--error-on=ineligible-rule",
+    ] {
+        let rejected = run(&["--cache-access", "reader", flag], "0", "");
+        assert_eq!(rejected.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("cannot enforce rule coverage"));
+        assert!(!root.join("probed").exists());
+    }
     let reader = run(&["--cache-access", "reader"], "0", "");
+    assert!(root.join("probed").exists());
     assert!(reader.status.success(), "{:?}", reader.stderr);
     for (code, reason) in [("10", "denied"), ("11", "connectivity"), ("0", "unknown")] {
         let failed = run(&["--cache-access", "publisher"], code, "");
@@ -466,7 +477,7 @@ fn remote_cache_automation_uses_only_protocol_data() {
         r#"#!/bin/sh
 echo 'secret, error!' >&2
 case "$1" in
-probe-reader) echo allowed ;;
+probe-reader) touch probed; echo allowed ;;
 probe-publisher) exit "$CODE" ;;
 pull)
     [ "$CODE" != pull ] || exit 1
@@ -745,6 +756,8 @@ fn rule_coverage_distinguishes_empty_skipped_checked_and_incomplete() {
     settings["structured"] = serde_json::json!({"records": "$[*]", "fields": ["$.title"]});
     std::fs::write(&config, settings.to_string()).unwrap();
     assert_eq!(scan(&["a.json"], 0)["rule_coverage"][id]["status"], "empty");
+    scan(&["--error-on", "ineligible-rule", "a.json"], 0);
+    scan(&["--require-complete", id, "a.json"], 2);
     std::fs::write(root.join("a.json"), r#"[{"title":"Clean"}]"#).unwrap();
     assert_eq!(
         scan(&["a.json"], 0)["rule_coverage"][id]["status"],
@@ -6399,7 +6412,7 @@ async fn named_image_coverage_tracks_selection_across_requests_and_cache_hits() 
         }}});
         std::fs::write(root.join("budget.json"), prices.to_string()).unwrap();
     };
-    let check = async |format: &str, mixed: bool, code: i32| {
+    let check = async |format: &str, mixed: bool, require_complete: bool, code: i32| {
         let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
         cmd.current_dir(root)
             .env("OPENROUTER_API_KEY", "stub-key")
@@ -6417,6 +6430,12 @@ async fn named_image_coverage_tracks_selection_across_requests_and_cache_hits() 
                 format,
                 "checked.png",
             ]);
+        if require_complete {
+            cmd.args([
+                "--require-complete",
+                "omnicaliber/image-visual-decision-model",
+            ]);
+        }
         if mixed {
             cmd.arg("other.png");
         }
@@ -6430,28 +6449,13 @@ async fn named_image_coverage_tracks_selection_across_requests_and_cache_hits() 
             String::from_utf8_lossy(&result.stdout),
             String::from_utf8_lossy(&result.stderr)
         );
-        assert_eq!(
-            output.matches("no content rule applies").count(),
-            usize::from(mixed),
-            "{output}"
-        );
-        assert_eq!(
-            output.matches("no_applicable_rule").count(),
-            usize::from(mixed && format != "text"),
-            "{output}"
-        );
-        if mixed {
-            assert!(
-                output.contains("other.png: no content rule applies"),
-                "{output}"
-            );
-        }
+        assert_image_warning(&output, mixed, format);
         let ledger: Value =
             serde_json::from_slice(&std::fs::read(root.join("ledger.json")).unwrap()).unwrap();
         (output, ledger)
     };
     budget(0);
-    let (output, ledger) = check("json", false, 2).await;
+    let (output, ledger) = check("json", false, true, 2).await;
     assert!(
         output.contains("budget exhausted") && output.contains("incomplete"),
         "{output}"
@@ -6462,19 +6466,43 @@ async fn named_image_coverage_tracks_selection_across_requests_and_cache_hits() 
     budget(1);
     for format in ["text", "json", "sarif"] {
         let ((_, fresh), ()) = tokio::time::timeout(std::time::Duration::from_secs(25), async {
-            tokio::join!(check(format, false, 0), respond_to_visual_check(&listener))
+            tokio::join!(
+                check(format, false, true, 0),
+                respond_to_visual_check(&listener)
+            )
         })
         .await
         .unwrap();
         assert_eq!(fresh["entries"].as_array().unwrap().len(), 1);
         assert_eq!(fresh["accounted_usd"], 0.01);
         assert_eq!(fresh["cached_decisions"], 0);
+        let (failed, _) = check(format, true, true, 2).await;
+        assert!(failed.contains("completed on 1 of 2"), "{failed}");
         for mixed in [false, true] {
-            let (_, cached) = check(format, mixed, 0).await;
+            let (_, cached) = check(format, mixed, !mixed, 0).await;
             assert_eq!(cached["entries"], json!([]));
             assert_eq!(cached["accounted_usd"], 0.0);
             assert_eq!(cached["cached_decisions"], 1);
         }
+    }
+}
+
+fn assert_image_warning(output: &str, mixed: bool, format: &str) {
+    assert_eq!(
+        output.matches("no content rule applies").count(),
+        usize::from(mixed),
+        "{output}"
+    );
+    assert_eq!(
+        output.matches("no_applicable_rule").count(),
+        usize::from(mixed && format != "text"),
+        "{output}"
+    );
+    if mixed {
+        assert!(
+            output.contains("other.png: no content rule applies"),
+            "{output}"
+        );
     }
 }
 

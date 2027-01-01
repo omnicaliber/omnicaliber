@@ -145,6 +145,10 @@ export default defineConfig({
               slug: 'explanation/key-concepts',
             },
             {
+              label: 'How OmniCaliber uses OmniCaliber',
+              slug: 'explanation/using-omnicaliber',
+            },
+            {
               label: 'Design choices and prior art',
               slug: 'explanation/design-choices',
             },

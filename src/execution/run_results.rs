@@ -857,6 +857,13 @@ pub enum Condition {
     },
     /// The CLI could not traverse part of a directory or glob.
     DiscoveryError,
+    /// The run missed a coverage requirement.
+    RuleCoverage {
+        /// Qualified rule ID.
+        rule: String,
+        /// The coverage check that failed.
+        requirement: &'static str,
+    },
     /// Discovery skipped a symbolic link.
     SkippedSymlink {
         /// The link as encountered during traversal.

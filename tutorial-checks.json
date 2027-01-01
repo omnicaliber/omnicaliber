@@ -1,0 +1,27 @@
+{
+  "plugins": [
+    {
+      "manifest": "scripts/project_checks/plugin.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {},
+  "decisions": {
+    "model": "typesafe/jev-1.14"
+  },
+  "overrides": [
+    {
+      "files": [
+        "docs-site/src/content/docs/tutorials/*.md"
+      ],
+      "rules": {
+        "project-checks/tutorial-outcome": {
+          "severity": "warning",
+          "options": {
+            "threshold": 0.85
+          }
+        }
+      }
+    }
+  ]
+}

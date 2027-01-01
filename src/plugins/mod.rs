@@ -318,13 +318,18 @@ impl Host {
                     .and_then(|s| s.to_str())
                     .unwrap_or("")
                     .to_ascii_lowercase();
-                if !self.settings().formats.contains_key(&extension)
-                    && omnicaliber_syntax::Language::from_path(path)
-                        == Some(omnicaliber_syntax::Language::TypeScriptDefinition)
-                {
-                    format!("d.{extension}")
-                } else {
-                    extension
+                if self.settings().formats.contains_key(&extension) {
+                    return extension;
+                }
+                match Format::from_path(path) {
+                    Some(Format::Code(omnicaliber_syntax::Language::TypeScriptDefinition)) => {
+                        format!("d.{extension}")
+                    }
+                    Some(format) if Format::from_extension(&extension) != Some(format) => format
+                        .extensions()
+                        .first()
+                        .map_or(extension, |ext| (*ext).to_owned()),
+                    _ => extension,
                 }
             }
         }

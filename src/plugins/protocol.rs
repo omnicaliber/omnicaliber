@@ -6271,6 +6271,9 @@ impl ::std::convert::From<&HeadingFacts> for HeadingFacts {
 #[doc = "          },"]
 #[doc = "          {"]
 #[doc = "            \"$ref\": \"#/$defs/MappedProse\""]
+#[doc = "          },"]
+#[doc = "          {"]
+#[doc = "            \"$ref\": \"#/$defs/SourceText\""]
 #[doc = "          }"]
 #[doc = "        ]"]
 #[doc = "      }"]
@@ -6342,6 +6345,9 @@ impl ::std::convert::From<&InputCheckRequest> for InputCheckRequest {
 #[doc = "    },"]
 #[doc = "    {"]
 #[doc = "      \"$ref\": \"#/$defs/MappedProse\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/SourceText\""]
 #[doc = "    }"]
 #[doc = "  ]"]
 #[doc = "}"]
@@ -6360,6 +6366,7 @@ pub enum InputCheckRequestInputsValue {
     DependencyFacts(DependencyFacts),
     CodeDiagnostics(CodeDiagnostics),
     MappedProse(MappedProse),
+    SourceText(SourceText),
 }
 impl ::std::convert::From<&Self> for InputCheckRequestInputsValue {
     fn from(value: &InputCheckRequestInputsValue) -> Self {
@@ -6414,6 +6421,11 @@ impl ::std::convert::From<CodeDiagnostics> for InputCheckRequestInputsValue {
 impl ::std::convert::From<MappedProse> for InputCheckRequestInputsValue {
     fn from(value: MappedProse) -> Self {
         Self::MappedProse(value)
+    }
+}
+impl ::std::convert::From<SourceText> for InputCheckRequestInputsValue {
+    fn from(value: SourceText) -> Self {
+        Self::SourceText(value)
     }
 }
 #[doc = "`InputCheckRequestOperation`"]
@@ -6602,6 +6614,10 @@ impl ::std::convert::From<&InputFinding> for InputFinding {
 #[doc = "        },"]
 #[doc = "        {"]
 #[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"omnicaliber/source-text@1\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
 #[doc = "          \"const\": \"omnicaliber/mapped-prose@1\""]
 #[doc = "        },"]
 #[doc = "        {"]
@@ -6674,6 +6690,10 @@ impl ::std::convert::From<&InputIdentity> for InputIdentity {
 #[doc = "    },"]
 #[doc = "    {"]
 #[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"omnicaliber/source-text@1\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
 #[doc = "      \"const\": \"omnicaliber/mapped-prose@1\""]
 #[doc = "    },"]
 #[doc = "    {"]
@@ -6723,6 +6743,8 @@ pub enum InputIdentityCapability {
     OmnicaliberCodeDependencies1,
     #[serde(rename = "omnicaliber/structured-records@1")]
     OmnicaliberStructuredRecords1,
+    #[serde(rename = "omnicaliber/source-text@1")]
+    OmnicaliberSourceText1,
     #[serde(rename = "omnicaliber/mapped-prose@1")]
     OmnicaliberMappedProse1,
     #[serde(rename = "omnicaliber/relationships@1")]
@@ -6749,6 +6771,7 @@ impl ::std::fmt::Display for InputIdentityCapability {
             Self::OmnicaliberCodeDiagnostics1 => f.write_str("omnicaliber/code-diagnostics@1"),
             Self::OmnicaliberCodeDependencies1 => f.write_str("omnicaliber/code-dependencies@1"),
             Self::OmnicaliberStructuredRecords1 => f.write_str("omnicaliber/structured-records@1"),
+            Self::OmnicaliberSourceText1 => f.write_str("omnicaliber/source-text@1"),
             Self::OmnicaliberMappedProse1 => f.write_str("omnicaliber/mapped-prose@1"),
             Self::OmnicaliberRelationships1 => f.write_str("omnicaliber/relationships@1"),
             Self::OmnicaliberHeadings1 => f.write_str("omnicaliber/headings@1"),
@@ -6766,6 +6789,7 @@ impl ::std::str::FromStr for InputIdentityCapability {
             "omnicaliber/code-diagnostics@1" => Ok(Self::OmnicaliberCodeDiagnostics1),
             "omnicaliber/code-dependencies@1" => Ok(Self::OmnicaliberCodeDependencies1),
             "omnicaliber/structured-records@1" => Ok(Self::OmnicaliberStructuredRecords1),
+            "omnicaliber/source-text@1" => Ok(Self::OmnicaliberSourceText1),
             "omnicaliber/mapped-prose@1" => Ok(Self::OmnicaliberMappedProse1),
             "omnicaliber/relationships@1" => Ok(Self::OmnicaliberRelationships1),
             "omnicaliber/headings@1" => Ok(Self::OmnicaliberHeadings1),
@@ -10475,6 +10499,59 @@ impl ::std::convert::TryFrom<::std::string::String> for SourceLocationKind {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
+    }
+}
+#[doc = "`SourceText`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"capability\","]
+#[doc = "    \"complete\","]
+#[doc = "    \"identity\","]
+#[doc = "    \"snapshot\","]
+#[doc = "    \"source\","]
+#[doc = "    \"text\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"capability\": {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"omnicaliber/source-text@1\""]
+#[doc = "    },"]
+#[doc = "    \"complete\": {"]
+#[doc = "      \"type\": \"boolean\""]
+#[doc = "    },"]
+#[doc = "    \"identity\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"snapshot\": {"]
+#[doc = "      \"$ref\": \"#/$defs/Snapshot\""]
+#[doc = "    },"]
+#[doc = "    \"source\": {"]
+#[doc = "      \"$ref\": \"#/$defs/SourceIdentity\""]
+#[doc = "    },"]
+#[doc = "    \"text\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct SourceText {
+    pub capability: ::std::string::String,
+    pub complete: bool,
+    pub identity: ::std::string::String,
+    pub snapshot: Snapshot,
+    pub source: SourceIdentity,
+    pub text: ::std::string::String,
+}
+impl ::std::convert::From<&SourceText> for SourceText {
+    fn from(value: &SourceText) -> Self {
+        value.clone()
     }
 }
 #[doc = "Half-open UTF-8 byte range `[start, end)` within the text that its owner names."]

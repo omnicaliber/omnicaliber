@@ -76,13 +76,17 @@ fn worker_capabilities_do_not_overstate_runner_support() {
                 .contains(&"omnicaliber/structured-records@1")
         );
     }
-    for format in [Format::Jsonl, Format::Csv, Format::Image] {
-        assert!(!format.worker_supported());
-        assert_eq!(format.capabilities(), [""; 0]);
+    for format in Format::all() {
+        assert_eq!(
+            format.capabilities().contains(&"omnicaliber/source-text@1"),
+            format.is_text()
+        );
+        if format.is_text() {
+            assert!(format.worker_supported());
+        }
     }
-    for format in [Format::Text, Format::Audio] {
-        assert!(format.worker_supported());
-    }
+    assert!(!Format::Image.worker_supported());
+    assert!(Format::Audio.worker_supported());
     assert!(Format::Audio.cli_supported());
 }
 

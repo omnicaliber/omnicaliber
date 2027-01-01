@@ -723,13 +723,13 @@ model StructuredRecords {
 model InputCheckRequest extends ExportRequest {
   operation: "check-inputs@1";
   plan?: string;
-  inputs: Record<HeadingFacts | EmailAddresses | StructuredFields | StructuredRecords | CodeComments | Declarations | RelationshipFacts | DependencyFacts | CodeDiagnostics | MappedProse>;
+  inputs: Record<HeadingFacts | EmailAddresses | StructuredFields | StructuredRecords | CodeComments | Declarations | RelationshipFacts | DependencyFacts | CodeDiagnostics | MappedProse | SourceText>;
 }
 
 /** Echo every supplied projection, including for zero findings. */
 model InputIdentity {
   identity: string;
-  capability: "omnicaliber/code-diagnostics@1" | "omnicaliber/code-dependencies@1" | "omnicaliber/structured-records@1" | "omnicaliber/mapped-prose@1" | "omnicaliber/relationships@1" | "omnicaliber/headings@1" | "omnicaliber/email-addresses@1" | "omnicaliber/structured-fields@1" | "omnicaliber/code-comments@1" | "omnicaliber/declarations@1";
+  capability: "omnicaliber/code-diagnostics@1" | "omnicaliber/code-dependencies@1" | "omnicaliber/structured-records@1" | "omnicaliber/source-text@1" | "omnicaliber/mapped-prose@1" | "omnicaliber/relationships@1" | "omnicaliber/headings@1" | "omnicaliber/email-addresses@1" | "omnicaliber/structured-fields@1" | "omnicaliber/code-comments@1" | "omnicaliber/declarations@1";
   snapshot: Snapshot;
 }
 model InputReference {
@@ -753,6 +753,14 @@ model TargetOutcome {
   reason: string;
 }
 model ProseSegment { id: string; text: string; span: Span; confidence?: float64; }
+model SourceText {
+  source: SourceIdentity;
+  identity: string;
+  snapshot: Snapshot;
+  capability: "omnicaliber/source-text@1";
+  complete: boolean;
+  text: string;
+}
 model MappedProse {
   source: SourceIdentity;
   identity: string;

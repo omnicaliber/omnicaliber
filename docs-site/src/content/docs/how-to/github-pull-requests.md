@@ -48,6 +48,17 @@ To reuse model decisions, add [`github/setup-cache`](/how-to/github-cache/) befo
 Give the job `actions: read` and `checks: read` permissions.
 Use a trusted workflow to publish decisions on pushes to the default branch.
 
+## Require a rule to run
+
+Use `omnicaliber check --rule omnicaliber/heading-increment docs/` to check headings.
+The command exits 2 if the rule cannot check any input.
+Another rule can check the same files without checking headings.
+
+For a repository audit or a minimum worker count, see
+[Require coverage in CI](/reference/command-line/#require-coverage-in-ci).
+Keep the audit in a separate step that checks the whole project.
+A commit can contain only files that the rule skips.
+
 ## Add the workflow
 
 The reporting action reads the CLI report and adds comments to new lines.

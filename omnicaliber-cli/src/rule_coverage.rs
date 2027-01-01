@@ -3,6 +3,7 @@ use omnicaliber_core::execution::{
     run::RunPlan,
     run_results::{RunReport, SelectionFailure},
 };
+use omnicaliber_core::rule_id::RuleId;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -64,7 +65,10 @@ impl Row {
                 "Check the input content, selectors and extraction settings.",
             )
         } else {
-            ("skipped", "Check formats, types and configured fields.")
+            (
+                "skipped",
+                "Check formats, types and configured fields. Use --rule to require an eligible input.",
+            )
         };
     }
 
@@ -167,7 +171,7 @@ impl Expected {
         for id in &plan.file_sets().skipped {
             sets.insert(id.to_string(), Row {
                 status: "no_members",
-                advice: "No requested file belongs to the sets. Check the patterns or pass a member.",
+                advice: "No requested file belongs to the sets. Check the patterns or pass a member. Use --rule to require an eligible input.",
                 ..Row::default()
             });
         }
@@ -270,6 +274,111 @@ impl Expected {
         }
         rows.extend(self.sets);
         rows
+    }
+}
+
+pub(crate) fn parse_rule(value: &str) -> Result<RuleId, String> {
+    RuleId::new(value)
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Minimum {
+    rule: RuleId,
+    count: std::num::NonZeroU64,
+}
+
+pub(crate) fn minimum(value: &str) -> Result<Minimum, String> {
+    let (id, count) = value.split_once('=').ok_or("expected owner/rule=COUNT")?;
+    Ok(Minimum {
+        rule: RuleId::external(id)?,
+        count: count
+            .parse()
+            .map_err(|_| "expected a positive target count")?,
+    })
+}
+
+pub(crate) fn enforce(
+    args: &crate::Arguments,
+    rows: &Summary,
+    inputs: usize,
+    notes: &mut crate::DiscoveryNotes,
+) {
+    let mut fail = |rule: &str, requirement, detail: String| {
+        let message = crate::escape_line(&format!("{rule}: {detail}"));
+        eprintln!("{message}");
+        notes.notifications.push(crate::Notification {
+            level: crate::NotificationLevel::Error,
+            message,
+            condition: crate::Condition::RuleCoverage {
+                rule: rule.into(),
+                requirement,
+            },
+        });
+    };
+    if args
+        .error_on
+        .contains(&crate::DiscoveryWarning::IneligibleRule)
+    {
+        for (id, row) in rows {
+            if row.completed == 0
+                && row.empty == 0
+                && row.incomplete == 0
+                && (row.skipped > 0 || row.status == "no_members")
+            {
+                let mut reasons = String::new();
+                for reason in &row.reasons {
+                    let _ = write!(reasons, "{reason}. ");
+                }
+                fail(
+                    id,
+                    "eligible_input",
+                    format!("no eligible input. {reasons}{}", row.advice),
+                );
+            }
+        }
+    }
+    for rule in &args.require_complete {
+        let id = rule.as_str();
+        let Some(row) = rows.get(id) else {
+            fail(
+                id,
+                "complete",
+                "no checks recorded. Check the rule ID, inputs and overrides.".into(),
+            );
+            continue;
+        };
+        if matches!(row.status, "compared" | "no_members") {
+            fail(id, "complete", "file sets compare once per run. Use --error-on ineligible-rule to require a member.".into());
+        } else if inputs == 0
+            || row.completed != inputs
+            || row.skipped + row.incomplete + row.empty > 0
+        {
+            fail(
+                id,
+                "complete",
+                format!(
+                    "completed on {} of {inputs} selected inputs ({} skipped, {} empty, {} incomplete). Check --rule-coverage and overrides.",
+                    row.completed, row.skipped, row.empty, row.incomplete
+                ),
+            );
+        }
+    }
+    for Minimum { rule, count } in &args.min_worker_targets {
+        let id = rule.as_str();
+        let reported = rows.get(id).and_then(|row| row.worker_targets.as_ref());
+        if reported.is_none_or(|targets| targets.examined < count.get()) {
+            let actual = reported.map_or_else(
+                || "no count".into(),
+                |targets| format!("a count of {}", targets.examined),
+            );
+            fail(
+                id,
+                "worker_targets",
+                format!(
+                    "worker reported {actual}, required at least {count}. Check the selection and report targets_examined."
+                ),
+            );
+        }
     }
 }
 

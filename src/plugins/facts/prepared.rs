@@ -242,6 +242,8 @@ impl PreparedFacts {
                 .ok_or("missing prepared outcomes")
         };
         Ok(match self.data.capability {
+            Capability::OmnicaliberSourceText1 => input!(SourceText, "omnicaliber/source-text@1",
+                text: self.wire_field("text")?),
             Capability::OmnicaliberHeadings1 => input!(HeadingFacts, "omnicaliber/headings@1",
                 headings: self.wire_field("headings")?),
             Capability::OmnicaliberEmailAddresses1 => {
@@ -409,6 +411,7 @@ mod tests {
     #[test]
     fn all_capabilities_serialize_without_changing_projection_identity() {
         let cases = [
+            ("source-text", json!({"text":"hi"})),
             (
                 "headings",
                 json!({"headings":[{"id":"h","scope":"document","text":"Title","top_level":true,"level":1,"span":{"start":0,"end":2}}]}),

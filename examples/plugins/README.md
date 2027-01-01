@@ -538,13 +538,18 @@ a count from requests, charges or findings. A refused request can leave a
 selected target unevaluated. Discovery and input selection examine no targets.
 See [how workers count targets](../../docs/requirements/rules.md#how-workers-count-targets).
 
-Allow empty selections by default. If the policy needs a nonempty
-selection, declare a boolean `require_match` in the selector's options
-schema and check it in the worker. Report an error for an unmet requirement
-so the command exits 2. Document whether the requirement applies to each
-file or to a collection. A document worker sees one call at a time. For a
-minimum across files, use a file-set comparison with complete membership.
-The host doesn't apply built-in selector options to worker results.
+Allow empty selections by default. To require a document check on each
+page and at least one link across the run, use both options below.
+Replace `team/links` with the rule ID in your policy.
+
+```sh
+omnicaliber check --config policy.json --require-complete team/links --min-worker-targets team/links=1 docs/
+```
+
+One page with links can meet the minimum for the entire directory. If
+every page must contain links, enforce that condition inside the worker.
+Use a file-set comparison when the rule needs facts from several files
+together. See [coverage requirements](../../docs/requirements/cli.md#require-rule-coverage).
 
 Test a valid empty selection, a populated clean check, a violation and a
 failed input. Check `worker_targets` with `--rule-coverage`. The host
@@ -1096,6 +1101,50 @@ call `facts.decide(text, questions)`; TypeScript workers can use `WorkerDecision
 with their transport. Credentials stay out of messages. The host owns
 attribution and the shared budget, but trusted workers still have ambient network
 and environment access. Only host-managed calls appear in this account.
+
+## Ask about a whole text file
+
+A tutorial may show the expected output only in a code fence.
+The [Python rule](../../scripts/project_checks/tutorial_outcome.py) checks
+the command and its result together. Its [manifest](../../scripts/project_checks/plugin.json)
+declares `omnicaliber/fact-inputs@1`, the `omnicaliber/decisions@1` service
+and a `tutorial` input with capability `omnicaliber/source-text@1`.
+Register the function with `InputRule`.
+
+The capability also accepts code and data files. Enable this rule only in
+a [path override](../../tutorial-checks.json) for Markdown tutorials.
+A neighboring CSV file then incurs no charge for this rule.
+
+```python
+def tutorial(invocation, options):
+    text = invocation.source_text("tutorial")
+    if not text.strip():
+        raise ValueError("Expected tutorial text")
+    scores = invocation.decide(text, {"missing": QUESTION})
+    invocation.report_targets(1)
+    if scores["missing"] >= options.get("threshold", 0.85):
+        yield invocation.finding(
+            "Describe the expected result.",
+            invocation.evidence("tutorial", "document"),
+        )
+```
+
+Run the [cases](../../scripts/project_checks/cases.json) from the repository
+root with a local provider. This command makes no paid calls.
+
+```sh
+cargo build --locked -p omnicaliber-cli --bin omnicaliber
+npm --prefix docs-site ci
+export PYTHONPATH="$PWD/python:$PWD/scripts"
+uv run --locked --only-group dev python scripts/project_checks/test_rules.py
+```
+
+Look for `PASS valid outcome (tutorial.md)`. The provider checks the exact
+text, including the frontmatter, link and fence.
+[Run on real tutorials](../../scripts/project_checks/README.md#check-tutorial-outcomes)
+only if the provider may see all that content. The host checks the budget
+and reuses cached answers. The same input works for other text files,
+including code. It cannot send a screenshot to a vision model.
 
 ## Reuse a model observation
 

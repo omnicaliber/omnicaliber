@@ -97,6 +97,40 @@ impl Drop for Fixture {
 }
 
 #[tokio::test]
+async fn source_text_retains_original_bytes_across_formats() {
+    let fixture = Fixture::new("heading-increment");
+    fixture.edit("facts.json", |manifest| {
+        manifest["rules"]["heading-increment"]["inputs"]["document"]["capability"] =
+            json!("omnicaliber/source-text@1");
+    });
+    fixture.response("result['findings'] = [{'message':f['text'], 'facts':[ref('document')]}]");
+    for (name, source) in [
+        (
+            "example.md",
+            "---\r\ntitle: Café\r\n---\r\n```\r\nok\r\n```",
+        ),
+        ("example.csv", "name,value\nCafé,1"),
+        ("example.rs", "fn main() { /* Café */ }"),
+        ("example.py.lock", "name = 'Café'"),
+        ("example.json", r#"{"name": "Café"}"#),
+        ("example.svg", "<svg><text>Café</text></svg>"),
+    ] {
+        let report = fixture.run(name, source).await;
+        let artifact = &report.artifacts()[0];
+        assert_eq!(
+            artifact.findings().len(),
+            1,
+            "{name}: {:?}",
+            artifact.failures()
+        );
+        let finding = &artifact.findings()[0];
+        assert_eq!(finding.message, source);
+        assert_eq!(finding.primary().span, 0..source.len());
+        assert_eq!(finding.primary().excerpt, source);
+    }
+}
+
+#[tokio::test]
 async fn heading_worker_matches_native_order_and_original_witnesses() {
     let fixture = Fixture::new("heading-increment");
     for (extension, source) in [
@@ -1091,7 +1125,7 @@ async fn planning_discovery_distinguishes_vocabulary_from_custom_adapter_support
 request = json.loads(sys.stdin.readline())
 assert request['operation'] == 'plan-inputs@1'
 assert {item['capability'] for item in request['capabilities']} >= {'omnicaliber/headings@1', 'omnicaliber/structured-fields@1'}
-assert not any(item['supported'] for item in request['capabilities'])
+assert {item['capability'] for item in request['capabilities'] if item['supported']} == {'omnicaliber/source-text@1'}
 print(json.dumps({'protocol':2,'request':request['request'],'export':request['export'],'id':'planning','version':'1.0.0','result':{
     'request_identity':request['request_identity'],
     'requests':[{'name':'record','capability':'omnicaliber/structured-fields@1','fields':{'value':'$.value'}}]

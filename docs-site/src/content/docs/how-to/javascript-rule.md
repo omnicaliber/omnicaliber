@@ -153,7 +153,7 @@ it runs the check. See [When to write custom guidance](/how-to/configure-rules/#
 2. Run the rule on your files. Give the path of a file or a directory. In a
    directory, the CLI finds the documents and code files that Git does not ignore. It
    also obeys the [`exclude` array](/reference/configuration/#excluded-files).
-   If the rule cannot check a type of file, the CLI reports the skip.
+   Use `--verbose` to see which files the rule skipped.
 
    ```sh
    omnicaliber check --config policy.json notes.md
@@ -177,6 +177,32 @@ it runs the check. See [When to write custom guidance](/how-to/configure-rules/#
 
    If the worker fails, the message includes the text that the worker wrote to
    standard error. This text can come from a different rule in the same worker.
+
+## Check that the rule ran
+
+Remove the `TODO` from `notes.md`. Check the file again.
+
+```sh
+omnicaliber check --config policy.json --rule project/no-todo --rule-coverage notes.md
+```
+
+Expect one completed check and no findings. The command exits 2 if no input qualifies for `--rule`.
+The JavaScript `documentRule` helper does not report target counts.
+The CLI shows `unknown` because it cannot verify which targets the worker examined.
+
+<!-- TODO(release:0.25.0): Verify the completion requirement for JavaScript rules. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If necessary, [build the CLI from `main`](/how-to/build-cli/).
+
+To require completion on each selected document, run this command.
+
+```sh
+omnicaliber check --config policy.json --require-complete project/no-todo notes.md
+```
+
+A skipped document now causes exit 2.
+A [minimum worker target count](/reference/command-line/#require-coverage-in-ci) would fail even on a clean file because this worker supplies no count.
 
 ## Check the name, the source, or the frontmatter
 
@@ -335,6 +361,27 @@ function* check(document) {
 The path is a JSON Pointer. Use `/teams/0` for the first item in `teams` and
 `""` for the root. The CLI reports a skip for other formats. Invalid YAML or
 JSON fails the rule.
+
+## Scope a model decision to Markdown
+
+<!-- TODO(release:0.25.0): Verify sourceText in the TypeScript worker. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+Use the CLI and worker from the same checkout.
+
+A TypeScript worker can read any supported text format through `omnicaliber/source-text@1`.
+Use a [configuration override](/how-to/configure-rules/#limit-model-calls-to-markdown-tutorials)
+to enable a tutorial rule only for `docs/tutorials/*.md`.
+That keeps nearby data files out of the model request.
+
+For a named input called `tutorial`, pass the original Markdown to the host.
+
+```ts
+const text = invocation.sourceText('tutorial');
+const scores = await invocation.decide(text, {
+  missing: 'Does this tutorial omit an expected result?',
+});
+```
 
 ## Compare files
 

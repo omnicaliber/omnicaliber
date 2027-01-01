@@ -130,8 +130,8 @@
     {
       "name": "valid outcome",
       "rules": ["project-checks/tutorial-outcome"],
-      "path": "tutorial.json",
-      "text": "{\"path\": \"example.md\", \"text\": \"Expect a spelling warning.\"}",
+      "path": "tutorial.md",
+      "text": "---\ntitle: Try it\n---\n[Run](guide.md)\n```console\n$ omnicaliber check README.md\nExpect a spelling warning.\n```\n",
       "expect": [{"rule": "project-checks/tutorial-outcome", "lines": []}]
     },
     {
@@ -156,10 +156,24 @@
       "expect": [{"rule": "project-checks/fragments", "lines": [1]}]
     },
     {
+      "name": "plain text tutorial",
+      "rules": ["project-checks/tutorial-outcome"],
+      "path": "tutorial.txt",
+      "text": "Run the check.",
+      "expect": [{"rule": "project-checks/tutorial-outcome", "lines": [1]}]
+    },
+    {
+      "name": "unavailable tutorial text",
+      "rules": ["project-checks/tutorial-outcome"],
+      "path": "empty.md",
+      "text": "   ",
+      "stop": {"rule": "project-checks/tutorial-outcome", "status": "failed", "reason_contains": "Expected tutorial text"}
+    },
+    {
       "name": "invalid outcome",
       "rules": ["project-checks/tutorial-outcome"],
-      "path": "tutorial.json",
-      "text": "{\"path\": \"example.md\", \"text\": \"Run the check.\"}",
+      "path": "tutorial.md",
+      "text": "Run the check.",
       "expect": [{"rule": "project-checks/tutorial-outcome", "lines": [1]}]
     }
   ]

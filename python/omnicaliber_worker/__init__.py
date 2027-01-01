@@ -297,7 +297,9 @@ class Invocation(_TargetCount):
                 "omnicaliber/code-dependencies@1",
             } and not isinstance(projection.get("outcomes"), list):
                 raise ValueError("projection outcomes must be an array")
-            if capability == "omnicaliber/mapped-prose@1":
+            if capability == "omnicaliber/source-text@1":
+                ids = targets = ["document"]
+            elif capability == "omnicaliber/mapped-prose@1":
                 ids = [item["id"] for item in projection["segments"]]
                 targets = ids + [
                     item["target"] for item in projection.get("outcomes", [])
@@ -393,6 +395,14 @@ class Invocation(_TargetCount):
         if projection["capability"] != capability:
             raise ValueError(f"{name}: expected {capability}")
         return projection
+
+    def source_text(self, input_name: str) -> str:
+        projection = self._projection(input_name, "omnicaliber/source-text@1")
+        if projection.get("complete") is not True or not isinstance(
+            projection.get("text"), str
+        ):
+            raise ValueError(f"{input_name}: expected complete source text")
+        return projection["text"]
 
     def records(self, input_name: str) -> tuple[RecordView, ...]:
         projection = self._projection(input_name, RECORD_CAPABILITY)
@@ -626,6 +636,7 @@ class Invocation(_TargetCount):
                     "omnicaliber/code-comments@1",
                     "omnicaliber/declarations@1",
                     "omnicaliber/mapped-prose@1",
+                    "omnicaliber/source-text@1",
                 }
                 and projection["complete"] is not True
             ):

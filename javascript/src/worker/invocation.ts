@@ -142,6 +142,7 @@ export class Invocation {
       }
       if (
         [
+          'omnicaliber/source-text@1',
           'omnicaliber/mapped-prose@1',
           'omnicaliber/code-comments@1',
           'omnicaliber/declarations@1',
@@ -169,6 +170,9 @@ export class Invocation {
       throw new TypeError('projection outcomes must be an array');
     }
     switch (projection.capability) {
+      case 'omnicaliber/source-text@1': {
+        return { ids: ['document'], targets: ['document'] };
+      }
       case 'omnicaliber/mapped-prose@1': {
         const ids = projection.segments.map((segment) => segment.id);
         const targets = [
@@ -318,6 +322,14 @@ export class Invocation {
       },
     );
     return Object.freeze(rows);
+  }
+
+  sourceText(name: string): string {
+    const projection = this.#projection(name, 'omnicaliber/source-text@1');
+    if (projection.complete !== true || typeof projection.text !== 'string') {
+      throw new TypeError(`${name}: expected complete source text`);
+    }
+    return projection.text;
   }
 
   prose(name: string) {

@@ -2529,6 +2529,9 @@
               },
               {
                 "$ref": "#/$defs/MappedProse"
+              },
+              {
+                "$ref": "#/$defs/SourceText"
               }
             ]
           }
@@ -3023,6 +3026,38 @@
         "span"
       ]
     },
+    "SourceText": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/SourceIdentity"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "capability": {
+          "type": "string",
+          "const": "omnicaliber/source-text@1"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "identity",
+        "snapshot",
+        "capability",
+        "complete",
+        "text"
+      ]
+    },
     "InputIdentity": {
       "type": "object",
       "properties": {
@@ -3042,6 +3077,10 @@
             {
               "type": "string",
               "const": "omnicaliber/structured-records@1"
+            },
+            {
+              "type": "string",
+              "const": "omnicaliber/source-text@1"
             },
             {
               "type": "string",

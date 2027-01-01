@@ -533,6 +533,25 @@ impl Host {
     ) -> Result<PreparedFacts, String> {
         let format = self.format(path)?;
         match capability {
+            "omnicaliber/source-text@1" => {
+                if !self.supports_fact(path, capability)? {
+                    return Err("source-text@1 requires a text file".into());
+                }
+                PreparedFacts::new(
+                    json!({"capability": capability, "snapshot": snapshot,
+                        "complete": true, "text": source}),
+                    BTreeMap::from([(
+                        "document".into(),
+                        FactEvidence {
+                            span: 0..source.len(),
+                            source: None,
+                            mapped: None,
+                            role: "primary".into(),
+                            structured: None,
+                        },
+                    )]),
+                )
+            }
             "omnicaliber/headings@1" => {
                 let facts = match Format::from_extension(&format) {
                     Some(Format::Markdown) => {

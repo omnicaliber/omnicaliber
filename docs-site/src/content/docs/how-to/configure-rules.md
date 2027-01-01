@@ -122,9 +122,69 @@ omnicaliber check --selection configured --rule omnicaliber/required-sections --
 Read `rule_coverage` for the run. Check the guide alone for evidence about
 that file. A guide without a `## Usage` heading should have a finding.
 
+## Require a check on every guide
+
+<!-- TODO(release:0.25.0): Verify the required sections example with a disabled override. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If necessary, [build the CLI from `main`](/how-to/build-cli/).
+
+Use the configuration above. Give `docs/guide.md` a `## Usage` heading.
+Run these commands separately.
+
+```sh
+omnicaliber check --require-complete omnicaliber/required-sections docs/guide.md
+omnicaliber check --require-complete omnicaliber/required-sections docs/guide.md docs/draft.md
+```
+
+The first command should pass. The second exits 2 because the override excludes the draft.
+Use `--require-complete` only on files that must pass through the rule.
+It leaves other enabled rules active. Use `--rule` to select just one rule.
+
+For [a repository audit](/tutorials/first-check/#require-the-check-to-run), check the project root.
+A successful audit can still include skipped files when the rule ran elsewhere.
+For worker rules, you can also [require a minimum target count](/reference/command-line/#require-coverage-in-ci).
+
+## Limit model calls to Markdown tutorials
+
+A tutorial rule can read both Markdown and comma-separated values (CSV).
+Asking whether a table explains how to verify success wastes a model call and can produce misleading findings.
+
+Keep the rule out of the top-level `rules` object.
+Add this override to the configuration that loads your worker and sets the model.
+The pattern starts at the configuration directory.
+
+```json
+{
+  "rules": {},
+  "overrides": [
+    {
+      "files": ["docs/tutorials/*.md"],
+      "rules": {
+        "team/tutorial-outcome": { "severity": "warning" }
+      }
+    }
+  ]
+}
+```
+
+With this pattern, only Markdown files directly under `docs/tutorials` qualify.
+Use `docs/tutorials/**/*.md` to include subdirectories.
+Check the selection before making paid requests.
+
+```sh
+omnicaliber describe --config omnicaliber.json --output-format text docs/tutorials/start.md
+omnicaliber describe --config omnicaliber.json --output-format text docs/tutorials/results.csv
+```
+
+Look for `team/tutorial-outcome` only in the first report.
+Check both files together without `--rule` so the configuration selects rules for each path.
+Explicitly requesting a rule disabled for the table causes an error.
+
 ## Test an exemption before a full run
 
-Use the configuration above. Save this case in `suite.json` beside `omnicaliber.json`.
+Use the [required sections configuration](#enable-a-rule-for-some-files).
+Save this case in `suite.json` beside `omnicaliber.json`.
 It tests the draft without creating the file on disk.
 
 ```json

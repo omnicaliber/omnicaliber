@@ -9,16 +9,23 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
+from typing import ClassVar
 
 from project_checks import cli, cli_examples, configuration, report
 
 
 class Decisions(BaseHTTPRequestHandler):
+    requests: ClassVar[list[dict]] = []
+
     def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers["Content-Length"]))
+        self.requests.append(json.loads(body))
         if b"Run the check." in body:
             score = 0.95
-        elif b"Expect a spelling warning." in body:
+        elif self.requests[-1]["state"] == (
+            "---\ntitle: Try it\n---\n[Run](guide.md)\n```console\n"
+            "$ omnicaliber check README.md\nExpect a spelling warning.\n```\n"
+        ):
             score = 0.02
         else:
             self.send_error(400)
@@ -63,7 +70,7 @@ class Fixture:
             )
         )
 
-    def invoke(self, *args: str) -> str:
+    def invoke(self, *args: str, expected_status: int = 0) -> str:
         result = subprocess.run(  # noqa: S603 - local CLI and synthetic fixtures
             [str(report.BINARY), *args],
             cwd=self.root,
@@ -78,9 +85,11 @@ class Fixture:
             timeout=60,
             check=False,
         )
-        if result.returncode:
+        if result.returncode != expected_status:
             sys.stdout.write(result.stdout)
-            raise SystemExit(result.returncode)
+            raise ValueError(
+                f"Expected exit {expected_status}, got {result.returncode}"
+            )
         return result.stdout
 
     def run_cases(self, server: HTTPServer) -> None:
@@ -112,8 +121,9 @@ class Fixture:
             (page / "index.html").write_text(html)
         policy = json.loads((self.plugin / "policy.json").read_text())
         policy["plugins"][0]["manifest"] = "scripts/project_checks/plugin.json"
-        model = json.loads((self.plugin / "tutorial.json").read_text())
-        policy["rules"].update(model["rules"])
+        model = json.loads((report.ROOT / "tutorial-checks.json").read_text())
+        # The case suite exercises the worker on formats outside the project policy.
+        policy["rules"].update(model["overrides"][0]["rules"])
         policy["decisions"] = dict(
             model["decisions"],
             provider="system-one",
@@ -121,6 +131,8 @@ class Fixture:
             timeout_seconds=5,
             max_retries=0,
         )
+        model["decisions"] = policy["decisions"]
+        (self.root / "tutorial-checks.json").write_text(json.dumps(model))
         (self.root / "policy.json").write_text(json.dumps(policy))
         Thread(target=server.serve_forever, daemon=True).start()
         try:
@@ -134,8 +146,125 @@ class Fixture:
                     *sys.argv[1:],
                 )
             )
+            self.verify_tutorial_scope()
+            self.verify_decisions()
         finally:
             server.shutdown()
+
+    def verify_tutorial_scope(self) -> None:
+        directory = self.root / report.DOCS.relative_to(report.ROOT) / "tutorials"
+        directory.mkdir(parents=True)
+        page = directory / "guide.md"
+        table = directory / "results.csv"
+        page.write_text("Run the check. Verify the output.")
+        table.write_text("action,result\nRun the check.,ok\n")
+        rule = "project-checks/tutorial-outcome"
+        start = len(Decisions.requests)
+        result = json.loads(
+            self.invoke(
+                "check",
+                "--no-env-file",
+                "--config",
+                "tutorial-checks.json",
+                "--budget",
+                str(report.ROOT / "examples/plugins/review-budget.json5"),
+                "--rule-coverage",
+                "--output-format",
+                "json",
+                str(page.relative_to(self.root)),
+                str(table.relative_to(self.root)),
+            )
+        )
+        completed = [
+            item["path"] for item in result["artifacts"] if rule in item["completed"]
+        ]
+        states = [request["state"] for request in Decisions.requests[start:]]
+        if completed != [str(page.relative_to(self.root))] or states != [
+            page.read_text()
+        ]:
+            raise ValueError(
+                f"Expected only the Markdown tutorial, got {completed} and {states}"
+            )
+
+    def verify_decisions(self) -> None:
+        rule = "project-checks/tutorial-outcome"
+        page = self.root / "guide.md"
+        source = "Run the check.\n"
+        page.write_text(source)
+        budget = self.root / "budget.json"
+        prices = json.loads(
+            (report.ROOT / "examples/plugins/review-budget.json5").read_text()
+        )
+        budget.write_text(json.dumps(prices))
+        args = (
+            "check",
+            "--no-env-file",
+            "--config",
+            "policy.json",
+            "--budget",
+            budget.name,
+            "--cache-dir",
+            "cache",
+            "--output-format",
+            "json",
+        )
+        start = len(Decisions.requests)
+        image = self.root / "chart.png"
+        shutil.copyfile(report.ROOT / "examples/embedded-images/pie-chart.png", image)
+        skipped = json.loads(self.invoke(*args, "--rule-coverage", image.name))
+        if (
+            skipped["rule_coverage"][rule]["skipped"] != 1
+            or len(Decisions.requests) != start
+        ):
+            raise ValueError("Expected a skipped image without a provider call")
+        self.invoke(*args, "--rule", rule, image.name, expected_status=2)
+        args += ("--rule", rule, page.name)
+        self.invoke(*args, "--plan")
+        if len(Decisions.requests) != start:
+            raise ValueError("Planning contacted the provider")
+
+        args += ("--require-complete", rule, "--min-worker-targets", f"{rule}=1")
+
+        def check(calls: int) -> None:
+            result = json.loads(self.invoke(*args, "--rule-coverage"))
+            (artifact,) = result["artifacts"]
+            if artifact["path"] != page.name or not artifact["findings"]:
+                raise ValueError("Expected a finding on the original tutorial")
+            if result["rule_coverage"][rule]["worker_targets"]["examined"] != 1:
+                raise ValueError("Expected one tutorial target for each check")
+            if (
+                len(Decisions.requests) != start + calls
+                or Decisions.requests[-1]["state"] != source
+            ):
+                raise ValueError(f"Expected {calls} requests and exact tutorial text")
+
+        check(1)
+        check(1)
+        source += "See [résult](guide.md).\n"
+        page.write_text(source)
+        check(2)
+        worker = self.plugin / "tutorial_outcome.py"
+        worker.write_text(worker.read_text().replace("observable", "visible"))
+        check(3)
+
+        budget.write_text(json.dumps(prices | {"budget_usd": 0}))
+        page.write_text(source + "Another step.")
+        result = json.loads(
+            self.invoke(
+                *args,
+                "--rule-coverage",
+                "--accounting-report",
+                "ledger.json",
+                expected_status=2,
+            )
+        )
+        ledger = json.loads((self.root / "ledger.json").read_text())
+        if (
+            len(Decisions.requests) != start + 3
+            or ledger["budget_skipped"] != 1
+            or result["rule_coverage"][rule]["incomplete"] != 1
+        ):
+            raise ValueError("Expected one incomplete check without a provider call")
 
     def verify_fingerprints(self) -> None:
         def identities() -> dict[str, str]:
@@ -166,29 +295,19 @@ class Fixture:
             raise ValueError(f"Unexpected fingerprint changes: {changed}")
 
 
-def verify_runner() -> None:
-    row = {
-        "completed": 1,
-        "skipped": 0,
-        "incomplete": 0,
-        "worker_targets": {"examined": 1},
-    }
-    report.verify_coverage({"rule": row}, ["rule"], 1)
-    for change in (
-        {"skipped": 1},
-        {"incomplete": 1},
-        {"worker_targets": {"examined": 0}},
-        {"worker_targets": None},
-    ):
-        try:
-            report.verify_coverage({"rule": row | change}, ["rule"], 1)
-        except ValueError:
-            continue
-        raise ValueError(f"Accepted incomplete coverage: {change}")
+def verify_runner(directory: Path) -> None:
+    inventory = directory / "inventory.txt"
+    inventory.write_text("")
+    if report.check(["cli-design"], [inventory]) != 2:
+        raise ValueError("An empty inventory must fail the worker target minimum")
+    inventory.write_text(json.dumps({"command": "check", "about": "Check files."}))
+    if report.check(["cli-design"], [inventory]):
+        raise ValueError("The worker must complete and report one command")
 
 
 if __name__ == "__main__":
-    verify_runner()
+    with TemporaryDirectory(dir=report.ROOT / "target") as inputs:
+        verify_runner(Path(inputs))
     with (
         TemporaryDirectory() as directory,
         HTTPServer(("127.0.0.1", 0), Decisions) as provider,

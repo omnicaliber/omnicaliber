@@ -8,6 +8,7 @@ The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
 [Install the CLI](/how-to/install/) shows how to
 install it.
 Use Python 3.14 or later. The worker does not need Rust.
+The worker package includes type information for tools such as mypy.
 
 The examples use CLI 0.24.0 and `omnicaliber-worker` 0.24.0.
 Use `omnicaliber --version` to check the CLI version.
@@ -73,6 +74,7 @@ You can also [create a Python plugin with Cookiecutter](/how-to/plugin-template/
            end = start + len("TODO")
            yield document.prose_finding(start, end, "Resolve the TODO.")
            start = document.prose.find("TODO", end)
+       document.report_targets(1)
 
 
    Worker("project", "1.0.0", {"no-todo": DocumentRule(no_todo)}).serve()
@@ -152,7 +154,7 @@ it runs the check. See [When to write custom guidance](/how-to/configure-rules/#
 2. Run the rule on your files. Give the path of a file or a directory. In a
    directory, the CLI finds the documents and code files that Git does not ignore. It
    also obeys the [`exclude` array](/reference/configuration/#excluded-files).
-   If the rule cannot check a type of file, the CLI reports the skip.
+   Use `--verbose` to see which files the rule skipped.
 
    ```sh
    omnicaliber check --config policy.json notes.md
@@ -179,14 +181,42 @@ it runs the check. See [When to write custom guidance](/how-to/configure-rules/#
 
 ## Report rule coverage
 
-The worker package includes type information for tools such as mypy.
+This rule checks one document for unfinished work.
+It calls `document.report_targets(1)` after the search, outside the loop.
+Remove the `TODO` from `notes.md` and run this command.
 
-Call `document.report_targets(count)` once per rule invocation.
-Count the subjects you checked, including those that passed.
-For example, if you checked five headings and reported two problems, call `document.report_targets(5)`.
-Report zero if the document had no headings. Omit the call if the count is unknown.
+```sh
+omnicaliber check --config policy.json --rule project/no-todo --rule-coverage notes.md
+```
 
-Run `omnicaliber check --rule-coverage document.md` to see the [coverage summary](/reference/command-line/#rule-coverage).
+Expect one completed check, one reported target and no findings.
+The status stays `unknown` because the CLI cannot verify what the worker examined.
+With `--rule`, the command exits 2 if no input qualifies.
+
+Choose the unit that your rule checks. Call `report_targets` once per invocation.
+For example, a heading rule that checks five headings and finds two problems calls `document.report_targets(5)`.
+Call `document.report_targets(0)` if there are no headings.
+Omit the call if the count is unknown. Report evaluation failures separately.
+
+### Require the worker to check your files
+
+<!-- TODO(release:0.25.0): Verify the completion and target requirements for the Python worker. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If necessary, [build the CLI from `main`](/how-to/build-cli/).
+
+```sh
+omnicaliber check --config policy.json --require-complete project/no-todo --min-worker-targets project/no-todo=1 notes.md
+```
+
+`--require-complete` requires the rule to complete on each selected file.
+`--min-worker-targets` requires at least one reported target across all files.
+Change the count to zero or omit the call. The command exits 2 even when the file passes.
+Restore the call and run the command again. The corrected file passes with exit 0.
+
+For a heading rule, one page with five headings can satisfy the minimum for a whole directory.
+If every page needs a heading, check that condition inside the rule.
+See [Require coverage in CI](/reference/command-line/#require-coverage-in-ci).
 
 ## Compare saved findings
 
@@ -485,6 +515,25 @@ def check(document, _options):
 The path is a JSON Pointer. Use `/teams/0` for the first item in `teams` and
 `""` for the root. The CLI reports a skip for other formats. Invalid YAML or
 JSON fails the rule.
+
+## Ask a model about a whole file
+
+<!-- TODO(release:0.25.0): Verify the source text input in the CLI and Python worker. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+Use the CLI and worker from the same source checkout.
+
+A tutorial can show the expected output inside a code fence.
+Use `omnicaliber/source-text@1` to read the entire file, including frontmatter and link destinations.
+The [tutorial example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/README.md#ask-about-a-whole-text-file)
+runs with a local provider. It shows how to request a decision and report a finding on the original file.
+Review the text for secrets before sending it to a remote provider.
+
+The capability tells the host what the worker can read.
+[Limit model calls to Markdown tutorials](/how-to/configure-rules/#limit-model-calls-to-markdown-tutorials)
+with a `files` pattern such as `docs/tutorials/*.md`.
+Then `invocation.source_text("tutorial")` can supply the full page to `invocation.decide`.
+A data table beside the page never reaches this rule.
 
 ## Compare files
 

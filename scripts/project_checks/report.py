@@ -24,7 +24,7 @@ def publish(text: str) -> None:
 def check(rules: list[str], files: list[Path], model: bool = False) -> int:
     if not files:
         raise ValueError(f"No inputs for {rules}")
-    policy = "tutorial" if model else "policy"
+    policy = "tutorial-checks.json" if model else "scripts/project_checks/policy.json"
     names = [f"project-checks/{rule}" for rule in rules]
     extra = (
         [
@@ -47,9 +47,12 @@ def check(rules: list[str], files: list[Path], model: bool = False) -> int:
             "--output-format",
             "json",
             "--config",
-            f"scripts/project_checks/{policy}.json",
+            policy,
             "--rule",
             ",".join(names),
+            "--require-complete",
+            ",".join(names),
+            *(f"--min-worker-targets={name}=1" for name in names),
             *extra,
             *(str(path.relative_to(ROOT)) for path in files),
         ],
@@ -65,11 +68,9 @@ def check(rules: list[str], files: list[Path], model: bool = False) -> int:
     if not result.stdout:
         raise ValueError(f"Missing report for {names}")
     report = json.loads(result.stdout)
-    sources = {str(path.relative_to(ROOT)): path for path in files}
     for artifact in report["artifacts"]:
         if model and names[0] in artifact["completed"] and not artifact["findings"]:
-            source = json.loads(sources[artifact["path"]].read_text())["path"]
-            publish(f"{source}:1 No missing outcome flagged.")
+            publish(f"{artifact['path']}:1 No missing outcome flagged.")
         for finding in artifact["findings"]:
             line = finding["fragments"][0]["line"]
             publish(
@@ -92,35 +93,12 @@ def check(rules: list[str], files: list[Path], model: bool = False) -> int:
         if row.get("advice"):
             summary += f" | {row['advice']}"
         publish(summary)
-    if result.returncode:
-        return result.returncode
-    verify_coverage(coverage, names, len(files))
-    return 0
-
-
-def verify_coverage(coverage: dict, names: list[str], count: int) -> None:
-    for name in names:
-        row = coverage[name]
-        targets = row.get("worker_targets")
-        if (
-            row["completed"] != count
-            or row["skipped"]
-            or row["incomplete"]
-            or not targets
-            or not targets["examined"]
-        ):
-            raise ValueError(f"Incomplete coverage for {name}")
+    return result.returncode
 
 
 def model_check() -> int:
-    directory = DATA / "tutorials"
-    directory.mkdir(exist_ok=True, parents=True)
-    inputs = []
-    for page in sorted((DOCS / "tutorials").glob("*.md")):
-        path = page.relative_to(ROOT)
-        target = directory / (page.name + ".json")
-        target.write_text(json.dumps({"path": str(path), "text": page.read_text()}))
-        inputs.append(target)
+    DATA.mkdir(exist_ok=True, parents=True)
+    inputs = sorted((DOCS / "tutorials").glob("*.md"))
     publish(QUESTION)
     status = check(["tutorial-outcome"], inputs, model=True)
     if not status:

@@ -61,8 +61,12 @@ that JavaScript adds after page load.
 
 ## Check tutorial outcomes
 
+The [tutorial policy](../../tutorial-checks.json) enables the rule only for
+`docs-site/src/content/docs/tutorials/*.md`. The runner lists the same pages
+to verify coverage. A CSV file in that directory cannot trigger a model call.
+
 Set `OPENROUTER_API_KEY` in the environment. This command sends the text of
-each Markdown tutorial to the [configured model](tutorial.json) on a cache
+each Markdown tutorial to the [configured model](../../tutorial-checks.json) on a cache
 miss. It uses the [review budget](../../examples/plugins/review-budget.json5)
 with a USD 0.10 limit.
 
@@ -78,5 +82,5 @@ the procedure works.
 
 The CLI reuses decisions in `target/project-checks-cache`. A change to the text,
 question or model requires a new decision. The run summary reports estimated
-savings. The worker receives a JSON copy of each tutorial so it can request
-a decision on the full text. The finding names the original page.
+savings. The worker sends the original Markdown, including frontmatter,
+links and fenced examples. Findings point to the tutorial itself.

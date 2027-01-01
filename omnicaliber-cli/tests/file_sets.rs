@@ -858,6 +858,16 @@ fn rule_coverage_counts_one_comparison_even_for_multiple_members() {
         project.json(&["--rule-coverage", file]).report()["rule_coverage"][ACTIONS].clone()
     };
     assert_eq!(row("readme.md")["status"], "no_members");
+    let audit = project.json(&["--error-on", "ineligible-rule", "readme.md"]);
+    assert_eq!(audit.code, Some(2));
+    assert!(audit.stderr.contains(ACTIONS), "{}", audit.stderr);
+    let required = project.run(&["--require-complete", ACTIONS, "ci/a.yml"]);
+    assert_eq!(required.code, Some(2));
+    assert!(
+        required.stderr.contains("file sets compare once"),
+        "{}",
+        required.stderr
+    );
     let compared = row("ci");
     assert_eq!(compared["status"], "compared");
     assert_eq!(compared["completed"], 1);

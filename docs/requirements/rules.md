@@ -3622,6 +3622,12 @@ check that found no targets. A total cannot establish which units ran.
   list of expected links and results for each, the host cannot certify
   that the worker checked every link.
 
+The [CLI coverage requirements](cli.md#require-rule-coverage) can require
+a completed invocation per document and a minimum reported count across
+the run independently. If every page needs a link, enforce that condition
+in the worker. Ten links on one page can satisfy a run-wide minimum while
+another page has none.
+
 Keep the CLI comparison gate specific to name comparisons. Extending it
 to arbitrary worker checks would require a way to declare expected targets
 before selection and associate each result or failure with its target.
@@ -5815,6 +5821,52 @@ Implementation: [facts](../../src/artifacts/email_addresses.rs),
 Acceptance tests: [facts and policy](../../tests/email_addresses.rs) and
 [worker facts](../../tests/worker_facts.rs)
 (`email_addresses_reach_workers_with_labels_evidence_and_gaps`).
+
+### Whole text as a named input
+
+A fixed or planned input can request `omnicaliber/source-text@1` without
+selectors for any [source-text format](cli.md#format-views), including code
+and configured text formats. The host supplies the captured UTF-8 string
+as `text`, with the usual source role, path, snapshot and input identity.
+The fact `document` covers the full byte range. An unreadable source or
+a source over the input limits fails the check. Never truncate it.
+A rule that needs content must handle a blank file explicitly.
+
+The [tutorial rule](../../scripts/project_checks/tutorial_outcome.py) sends
+that string as the decision state. It includes frontmatter, link destinations,
+commands and fenced output in order. It neither follows links nor adds the
+path to the question. A command alone gives no success criterion. A warning
+shown only in a fence can supply one. The host can reuse the same answer for
+identical text and questions across paths while citing each file separately.
+
+[ESLint](https://eslint.org/docs/latest/extend/custom-rules#accessing-the-source-code)
+exposes source alongside syntax. [unified](https://github.com/unifiedjs/unified#transformer)
+passes a file alongside the tree. We separate source from parsed views too.
+Naming the input lets a rule combine it with headings or another source and
+use the [existing callback](#host-managed-decisions). A callback on document
+rules would duplicate that service across two execution paths. Extending
+mapped prose would blur the difference between original syntax and extracted
+segments, where omissions can prevent an absence judgment.
+
+[PR-Agent](https://github.com/The-PR-Agent/pr-agent/blob/main/pr_agent/algo/pr_processing.py)
+fits review context to a token budget and centralizes
+[provider settings](https://github.com/The-PR-Agent/pr-agent/blob/main/pr_agent/algo/ai_handlers/litellm_ai_handler.py).
+We keep credentials and spending limits in the host. Dropping a fence to
+fit a budget could create a false finding.
+[Copilot code review](https://docs.github.com/en/copilot/concepts/agents/code-review)
+can gather repository context. We require explicit inputs so a linked page
+cannot silently supply the missing explanation.
+[Liu et al.](https://aclanthology.org/2024.tacl-1.9/) found that models
+can miss information in the middle of long inputs. Their retrieval tasks
+and our offline tests do not establish accuracy on tutorials.
+
+[Aider](https://aider.chat/docs/usage/images-urls.html) accepts images with
+vision models. A screenshot requires [pixel evidence](images.md#visual-quality-review).
+A transcript loses layout, and a text span cannot identify an image rectangle.
+The text input excludes raster images and binary documents. For SVG it supplies
+the markup. A visual callback would need a separate reference to captured
+pixels so the host could check model support, meter the image and attribute
+the result to the original rectangle.
 
 ### Host-managed decisions
 

@@ -99,6 +99,9 @@ enum DiscoveryWarning {
     /// Audit files and require every declared name-sets comparison to run,
     /// even with exclusions, disabled overrides or --rule. Conflicts with --watch.
     UnstartedComparison,
+    /// Fail if a rule skips every input or no file-set member triggers it.
+    /// Use on the repository root. Conflicts with --watch and --plan.
+    IneligibleRule,
 }
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -237,6 +240,14 @@ struct Arguments {
     /// Conflicts with --watch, --plan.
     #[arg(long, conflicts_with_all = ["enabled", "plan"])]
     rule_coverage: bool,
+    /// Require a completed document check on every selected input. Repeat for more rules.
+    /// Conflicts with --watch and --plan.
+    #[arg(long, value_name="ID", value_delimiter=',', value_parser=rule_coverage::parse_rule, conflicts_with_all=["enabled","plan"])]
+    require_complete: Vec<omnicaliber_core::rule_id::RuleId>,
+    /// Require a positive minimum worker-reported total across this run. Repeat for more rules.
+    /// Conflicts with --watch and --plan.
+    #[arg(long, value_name="ID=COUNT", value_parser=rule_coverage::minimum, conflicts_with_all=["enabled","plan"])]
+    min_worker_targets: Vec<rule_coverage::Minimum>,
     /// When expanding directory and glob inputs, do not read .gitignore or
     /// .ignore files. Symlinks and version-control directories are still skipped.
     #[arg(long)]
@@ -578,6 +589,12 @@ async fn run(command: plugin_cli::Command) -> Result<u8, String> {
 }
 
 impl Arguments {
+    fn requires_coverage(&self) -> bool {
+        self.error_on.contains(&DiscoveryWarning::IneligibleRule)
+            || !self.require_complete.is_empty()
+            || !self.min_worker_targets.is_empty()
+    }
+
     fn resolve_git_baseline(&self) -> Result<Option<git_plan::GitBaseline>, String> {
         self.estimate_reuse_from
             .as_deref()
@@ -612,6 +629,14 @@ async fn run_check(mut args: Arguments, test: Option<PathBuf>) -> Result<u8, Str
             .contains(&DiscoveryWarning::UnstartedComparison)
     {
         return Err("--error-on unstarted-comparison cannot be combined with --watch".into());
+    }
+    if args.error_on.contains(&DiscoveryWarning::IneligibleRule)
+        && (args.watch.enabled || args.plan)
+    {
+        return Err("--error-on ineligible-rule cannot be combined with --watch or --plan".into());
+    }
+    if args.cache_access.is_some() && args.requires_coverage() {
+        return Err("--cache-access checks no files and cannot enforce rule coverage".into());
     }
     args.sandbox_only |=
         sandbox::external_only()? || args.local_test || args.plugin_override.is_some();
@@ -723,7 +748,7 @@ fn expected_coverage(
     let strict = args
         .error_on
         .contains(&DiscoveryWarning::UnstartedComparison);
-    (strict || args.rule_coverage || args.save_run.is_some())
+    (strict || args.requires_coverage() || args.rule_coverage || args.save_run.is_some())
         .then(|| rule_coverage::Expected::new(plan))
         .transpose()
 }
@@ -731,6 +756,7 @@ fn expected_coverage(
 fn summarize_coverage(
     args: &Arguments,
     expected: Option<rule_coverage::Expected>,
+    inputs: usize,
     report: &RunReport,
     discovery_notes: &mut DiscoveryNotes,
 ) -> Option<rule_coverage::Summary> {
@@ -743,6 +769,9 @@ fn summarize_coverage(
         for message in rule_coverage::unstarted(rows) {
             discovery_notes.error(message);
         }
+    }
+    if let Some(rows) = &coverage {
+        rule_coverage::enforce(args, rows, inputs, discovery_notes);
     }
     coverage
 }
@@ -817,7 +846,7 @@ async fn lint_once(
     discovery_notes.record_coverage(&named_keys, &report);
     // Checks without a cancellation point can finish after Ctrl-C.
     let interrupted = cancel.cancelled();
-    let coverage = summarize_coverage(&args, expected, &report, &mut discovery_notes);
+    let coverage = summarize_coverage(&args, expected, inputs.len(), &report, &mut discovery_notes);
     let finalized = finalize(&args, report, unmatched, interrupted, discovery_notes)?;
     if let Some(dependencies) = dependencies {
         dependencies.write(&host, &finalized.report)?;
@@ -940,6 +969,10 @@ fn finalize(
         interrupted,
     );
     let incomplete = discovery_notes.failed();
+    let coverage_failed = discovery_notes
+        .notifications
+        .iter()
+        .any(|note| matches!(note.condition, Condition::RuleCoverage { .. }));
     notifications.extend(discovery_notes.notifications);
     let mut finalized = omnicaliber_core::execution::sdk::finish_report(
         report,
@@ -947,7 +980,11 @@ fn finalize(
         generate_baseline && !incomplete,
     )?;
     if generate_baseline && incomplete {
-        finalized.baseline_error = Some("input discovery was incomplete".into());
+        finalized.baseline_error = Some(if coverage_failed {
+            "rule coverage requirements failed".into()
+        } else {
+            "input discovery was incomplete".into()
+        });
     }
     if let Some(error) = &finalized.baseline_error {
         notifications.push(Notification {
@@ -3462,7 +3499,7 @@ mod tests {
             rows.join("\n"),
             r"omnicaliber
 omnicaliber baseline-diff <old> <new> output-format=text|json
-omnicaliber check <files> accounting-report base baseline budget cache-access=reader|publisher cache-diagnostics cache-dir cache-namespace cache-only cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override|missing-comparison-file|unstarted-comparison estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet require-remote rule rule-coverage sandbox-only save-run selection=strict|configured show-low-confidence summary trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds worker-cache worker-cache-scope worktree-cache write-baseline
+omnicaliber check <files> accounting-report base baseline budget cache-access=reader|publisher cache-diagnostics cache-dir cache-namespace cache-only cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override|missing-comparison-file|unstarted-comparison|ineligible-rule estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error min-worker-targets no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet require-complete require-remote rule rule-coverage sandbox-only save-run selection=strict|configured show-low-confidence summary trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds worker-cache worker-cache-scope worktree-cache write-baseline
 omnicaliber component-host
 omnicaliber describe <files> check-guidance config format no-ignore output-format=json|text|markdown|guidance rule
 omnicaliber mcp allow-config-commands budget cache-dir cache-namespace cache-ttl-seconds env-file no-cache no-env-file root

@@ -560,10 +560,21 @@ class ProseSegment:
     confidence: float | None = None
 
 
+@dataclass
+class SourceText:
+    source: SourceIdentity
+    identity: str
+    snapshot: Snapshot
+    capability: Literal["omnicaliber/source-text@1"]
+    complete: bool
+    text: str
+
+
 class Capability(Enum):
     omnicaliber_code_diagnostics_1 = "omnicaliber/code-diagnostics@1"
     omnicaliber_code_dependencies_1 = "omnicaliber/code-dependencies@1"
     omnicaliber_structured_records_1 = "omnicaliber/structured-records@1"
+    omnicaliber_source_text_1 = "omnicaliber/source-text@1"
     omnicaliber_mapped_prose_1 = "omnicaliber/mapped-prose@1"
     omnicaliber_relationships_1 = "omnicaliber/relationships@1"
     omnicaliber_headings_1 = "omnicaliber/headings@1"
@@ -1206,7 +1217,8 @@ class InputCheckRequest(ExportRequest):
         | RelationshipFacts
         | DependencyFacts
         | CodeDiagnostics
-        | MappedProse,
+        | MappedProse
+        | SourceText,
     ]
     plan: str | None = None
 

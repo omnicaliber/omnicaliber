@@ -396,6 +396,42 @@ omnicaliber check --rule-coverage document.md
 With `--output-format json`, the report includes `rule_coverage` by rule ID.
 Other formats send the summary to standard error. Use `--verbose` for skip details.
 
+To require at least one eligible input, select the rule with `--rule`.
+The command exits 2 if the rule cannot check any input.
+
+### Require coverage in CI
+
+<!-- TODO(release:0.25.0): Breaking change. Verify the new coverage condition and options. -->
+
+**Unreleased.** Check the [release notes](https://github.com/omnicaliber/omnicaliber/releases) for your tag.
+If necessary, [build the CLI from `main`](/how-to/build-cli/).
+
+Run the first command at the project root.
+It fails if a rule skips every input or a file set has no selected member.
+Use the second command for a worker that must check every tutorial and report at least one target in total.
+Replace `team/tutorial` with your worker rule.
+
+```sh
+omnicaliber check --error-on ineligible-rule .
+omnicaliber check --require-complete team/tutorial --min-worker-targets team/tutorial=1 tutorials/
+```
+
+You can use either option alone. Repeat each option for other rules.
+`--require-complete` fails on skipped, empty, missing or incomplete document checks.
+A worker can complete and report zero targets.
+
+`--min-worker-targets` adds the counts that the worker reports.
+A missing count cannot satisfy the minimum by itself.
+A cached decision counts even if the provider receives no request.
+
+A failed requirement gives exit 2. Standard error identifies the rule and explains the failure.
+In JSON, `command.outcome` is `failed`.
+Look in `command.notifications` for `kind: rule_coverage`, `rule` and `requirement`.
+Add `--rule-coverage` for counts. The report keeps findings from other checks.
+
+If your Rust code matches every `Condition` variant, add an arm for `Condition::RuleCoverage { rule, requirement }`.
+Run `cargo check` to find matches that omit this variant.
+
 ### Check what a selector matched
 
 Two empty lists can agree even when a pattern no longer matches.

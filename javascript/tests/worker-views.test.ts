@@ -217,3 +217,23 @@ test('right operands and computed keys retain their own evidence', () => {
   assert.equal(view.operand[2].keyEvidence?.alias, 'token');
   assert.equal(part.evidence.alias, 'value');
 });
+
+test('source text preserves syntax and one document anchor', () => {
+  const text = 'Café\r\n```\nOK\n```';
+  const document = {
+    capability: 'omnicaliber/source-text@1' as const,
+    identity: 'a'.repeat(64),
+    source: { role: 'primary', path: 'guide.md' },
+    snapshot: { digest: 'b'.repeat(64), byte_length: Buffer.byteLength(text) },
+    complete: true,
+    text,
+  };
+  const invocation = new Invocation({ page: document });
+  assert.equal(invocation.sourceText('page'), text);
+  assert.equal(
+    invocation.evidence('page', 'document').identity,
+    document.identity,
+  );
+  const partial = new Invocation({ page: { ...document, complete: false } });
+  assert.throws(() => partial.sourceText('page'), /complete source text/);
+});

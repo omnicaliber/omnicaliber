@@ -23,6 +23,10 @@ const FACT_CAPABILITIES: &[(&str, &str)] = &[
         "bounded records with relative scalar selectors; errors preserved per record",
     ),
     (
+        "omnicaliber/source-text@1",
+        "original UTF-8 text; no selectors",
+    ),
+    (
         "omnicaliber/mapped-prose@1",
         "native mapped text segments; no selectors",
     ),
@@ -99,6 +103,7 @@ pub(crate) fn validate_inputs(inputs: &BTreeMap<String, FactInput>) -> Result<()
             | "omnicaliber/email-addresses@1"
             | "omnicaliber/code-comments@1"
             | "omnicaliber/declarations@1"
+            | "omnicaliber/source-text@1"
             | "omnicaliber/mapped-prose@1"
                 if input.fields.is_empty() => {}
             "omnicaliber/structured-fields@1" | "omnicaliber/structured-records@1"
@@ -135,6 +140,10 @@ impl Host {
         }
         if capability == super::declarations::CAPABILITY {
             return Ok(self.declaration_provider(path)?.is_some());
+        }
+        if capability == "omnicaliber/source-text@1" {
+            return Ok(self.settings().formats.contains_key(&format)
+                || Format::from_extension(&format).is_some_and(Format::is_text));
         }
         if self.code_format(&format) {
             return Ok(capability == "omnicaliber/code-comments@1" && self.comment_adapter(path)?);
